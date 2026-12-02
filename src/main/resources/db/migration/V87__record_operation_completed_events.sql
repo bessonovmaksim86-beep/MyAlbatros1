@@ -17,6 +17,12 @@
 -- SerialMovementJournalService#recordOperationCompleted из хука
 -- проведения WorkshopDistributionService#completeRow — из единой точки,
 -- как и все прочие события.
+--
+-- Строка графика везде названа alias schedule_row, а не row: ROW —
+-- зарезервированное слово MySQL 8.0.2+, и запрос с алиасом row не
+-- разбирается парсером (ERROR 1064), из-за чего миграция не проходила
+-- на чистой базе. Переименование ничего не меняет в результате: имена
+-- алиасов в схему не пишутся.
 -- ============================================================
 
 
@@ -102,8 +108,8 @@ SELECT
     serial.id,
     CONCAT(cl.code, LPAD(serial.serial, 5, '0')),
     'OPERATION_COMPLETED',
-    row.completed_at,
-    COALESCE(row.completed_by, row.executor_id),
+    schedule_row.completed_at,
+    COALESCE(schedule_row.completed_by, schedule_row.executor_id),
     NULL,
     serial.status,
     CASE WHEN serial.cell_ready_at IS NOT NULL
@@ -113,10 +119,10 @@ SELECT
     serial.product_classifier_id,
     serial.receiving_batch_id,
     name.name
-FROM order_schedule_rows row
+FROM order_schedule_rows schedule_row
 JOIN customer_order_items customer_item
-    ON customer_item.order_id = row.order_id
-   AND customer_item.position = row.item_position
+    ON customer_item.order_id = schedule_row.order_id
+   AND customer_item.position = schedule_row.item_position
 JOIN (
     SELECT
         item.customer_order_item_id AS customer_order_item_id,
@@ -130,17 +136,17 @@ JOIN (
       AND item.customer_order_item_id IS NOT NULL
 ) release_instance
     ON release_instance.customer_order_item_id = customer_item.id
-   AND release_instance.instance_index = row.instance_index
+   AND release_instance.instance_index = schedule_row.instance_index
 JOIN product_serials serial
     ON serial.id = release_instance.serial_id
 JOIN product_classifier cl
     ON cl.id = serial.product_classifier_id
 JOIN operations operation
-    ON operation.id = row.operation_id
+    ON operation.id = schedule_row.operation_id
 JOIN operation_names name
     ON name.id = operation.operation_name_id
-WHERE row.completed_at IS NOT NULL
-  AND row.order_id IS NOT NULL;
+WHERE schedule_row.completed_at IS NOT NULL
+  AND schedule_row.order_id IS NOT NULL;
 
 /* --- 2.2 Групповой ЗНП: экземпляр = i-я внесённая складом ячейка. */
 
@@ -152,9 +158,9 @@ SELECT
     serial.id,
     CONCAT(cl.code, LPAD(serial.serial, 5, '0')),
     'OPERATION_COMPLETED',
-    row.completed_at,
-    COALESCE(row.completed_by, row.executor_id),
-    row.production_order_id,
+    schedule_row.completed_at,
+    COALESCE(schedule_row.completed_by, schedule_row.executor_id),
+    schedule_row.production_order_id,
     serial.status,
     CASE WHEN serial.cell_ready_at IS NOT NULL
              THEN 'CELL'
@@ -163,7 +169,7 @@ SELECT
     serial.product_classifier_id,
     serial.receiving_batch_id,
     name.name
-FROM order_schedule_rows row
+FROM order_schedule_rows schedule_row
 JOIN (
     SELECT
         link.production_order_id AS production_order_id,
@@ -174,15 +180,15 @@ JOIN (
         )                        AS instance_index
     FROM serial_production_orders link
 ) attached_instance
-    ON attached_instance.production_order_id = row.production_order_id
-   AND attached_instance.instance_index = row.instance_index
+    ON attached_instance.production_order_id = schedule_row.production_order_id
+   AND attached_instance.instance_index = schedule_row.instance_index
 JOIN product_serials serial
     ON serial.id = attached_instance.serial_id
 JOIN product_classifier cl
     ON cl.id = serial.product_classifier_id
 JOIN operations operation
-    ON operation.id = row.operation_id
+    ON operation.id = schedule_row.operation_id
 JOIN operation_names name
     ON name.id = operation.operation_name_id
-WHERE row.completed_at IS NOT NULL
-  AND row.production_order_id IS NOT NULL;
+WHERE schedule_row.completed_at IS NOT NULL
+  AND schedule_row.production_order_id IS NOT NULL;

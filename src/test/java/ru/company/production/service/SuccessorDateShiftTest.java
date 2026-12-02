@@ -247,7 +247,12 @@ class SuccessorDateShiftTest {
         @Test
         @DisplayName("срок преемника остаётся прежним")
         void keepsLaterPlan() {
-            LocalDate planned = LocalDate.of(2026, 11, 25);
+            /*
+             * План берут относительно «сегодня»: проведение пишет факт
+             * текущим днём, и фиксированная дата однажды перестала бы
+             * быть позже факта — тест проверял бы уже случай переноса.
+             */
+            LocalDate planned = NOW.plusDays(14);
 
             Operation transferOperation =
                     operation(TRANSFER_OPERATION_ID, OperationTypeCode.TRANSFER);

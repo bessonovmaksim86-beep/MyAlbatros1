@@ -123,9 +123,14 @@ public class QualityViewAdvice {
 
         model.addAttribute("canViewUnit", canViewUnit);
         model.addAttribute("fullModule", staffService.hasFullModule(user));
+        /*
+         * Цифра у пункта «Сотрудники» — те, за кем не закреплено ни
+         * операции, ни рабочего места (тот же смысл, что в цеховом
+         * меню и в меню бюро).
+         */
         model.addAttribute(
                 "staffCount",
-                canViewUnit ? staffService.findEmployees(scope).size() : 0
+                canViewUnit ? staffService.countUnboundEmployees(scope) : 0L
         );
 
         model.addAttribute(

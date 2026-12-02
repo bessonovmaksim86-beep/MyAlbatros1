@@ -484,9 +484,14 @@ public class MyOperationsController {
                 : List.of();
 
         model.addAttribute("canViewUnit", canViewUnit);
+        /*
+         * Цифра у пункта «Сотрудники» — те, за кем не закреплено ни
+         * операции, ни рабочего места (тот же смысл, что в цеховом
+         * меню и в меню бюро).
+         */
         model.addAttribute(
                 "staffCount",
-                canViewUnit ? staffService.findEmployees(scope).size() : 0
+                canViewUnit ? staffService.countUnboundEmployees(scope) : 0L
         );
         model.addAttribute(
                 "unitOperationCount",
@@ -563,9 +568,6 @@ public class MyOperationsController {
             );
             model.addAttribute(
                     "returnCount", inputControlService.countReturns()
-            );
-            model.addAttribute(
-                    "quarantineCount", inputControlService.countQuarantine()
             );
         }
 

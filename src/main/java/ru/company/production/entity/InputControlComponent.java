@@ -35,6 +35,13 @@ import java.time.format.DateTimeFormatter;
  * control_type зафиксирован на уровне БД и сущности — всегда
  * «ВХОДНОЙ», поэтому отдельного поля выбора в форме нет:
  * журнал не смешивает виды, как это сделано в бумажном бланке.
+ *
+ * Запись бывает двух видов: строка, которую контролёр вписал сам
+ * ({@link JournalSource#MANUAL}), и заявка, занесённая диспетчером из
+ * выгрузки 1С ({@link JournalSource#ONEC_IMPORT}). Заявка — работа,
+ * которую ещё предстоит провести: она остаётся неотработанной, пока
+ * контролёр не нажмёт «Провести», и только такие строки перечень
+ * показывает при открытии раздела.
  */
 @Getter
 @Setter
@@ -135,6 +142,56 @@ public class InputControlComponent {
     )
     private AppUser checkedBy;
 
+    /*
+     * Откуда взялась запись: вручную вписал контролёр или её занёс
+     * диспетчер из выгрузки 1С.
+     *
+     * Знак держит отдельное поле, а не пустое «количество проверено»:
+     * заявка, по которой контроль ещё не вёлся, обязана отличаться от
+     * строки, где проверенное количество просто забыли вписать.
+     */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "source", nullable = false, length = 20)
+    private JournalSource source = JournalSource.MANUAL;
+
+    /*
+     * Момент, когда контролёр провёл заявку.
+     *
+     * Для строки, вписанной вручную, дата ставится при создании:
+     * контролёр уже и вёл контроль, и подписывает запись. Для заявки
+     * из выгрузки поле пусто, пока в карточке не нажмут «Провести», —
+     * по нему считаются и перечень раздела при открытии, и цифра у
+     * пункта меню.
+     */
+    @Column(name = "processed_at")
+    private LocalDateTime processedAt;
+
+    /** Контролёр, проведший заявку. */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(
+            name = "processed_by",
+            foreignKey = @ForeignKey(
+                    name = "fk_journal_processed_by"
+            )
+    )
+    private AppUser processedBy;
+
+    /**
+     * Строка буфера импорта, породившая эту запись.
+     *
+     * Нужна не для показа, а для сверки: по ней видно, что позиция
+     * из выгрузки уже оформлена заявкой, и повторная загрузка того же
+     * файла не разведёт вторую.
+     */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(
+            name = "import_row_id",
+            foreignKey = @ForeignKey(
+                    name = "fk_journal_import_row"
+            )
+    )
+    private OrderImportRow importRow;
+
     @UpdateTimestamp
     @Column(name = "updated_at")
     private LocalDateTime updatedAt;
@@ -198,6 +255,40 @@ public class InputControlComponent {
         return fullName != null && !fullName.isBlank()
                 ? fullName
                 : checkedBy.getUsername();
+    }
+
+    /**
+     * Заявка ещё не проведена.
+     *
+     * Единственная граница между «работой» и «архивом»: у строки,
+     * вписанной вручную, {@code processedAt} ставится при создании,
+     * поэтому она в неотработанные не попадает.
+     */
+    public boolean isUnprocessed() {
+        return processedAt == null;
+    }
+
+    /** Отметка о проведении: дата либо «не проведена». */
+    public String getProcessedLabel() {
+        return processedAt == null
+                ? "Не отработана"
+                : processedAt.format(DATE_FORMATTER);
+    }
+
+    /** Фамилия того, кто провёл заявку. */
+    public String getProcessedByName() {
+        if (processedBy == null) {
+            return "—";
+        }
+        String fullName = processedBy.getFullName();
+        return fullName != null && !fullName.isBlank()
+                ? fullName
+                : processedBy.getUsername();
+    }
+
+    /** Источник записи по-русски — подпись колонки «Источник». */
+    public String getSourceLabel() {
+        return source == null ? "—" : source.getDisplayName();
     }
 
     /** Имя поставщика для вывода. */

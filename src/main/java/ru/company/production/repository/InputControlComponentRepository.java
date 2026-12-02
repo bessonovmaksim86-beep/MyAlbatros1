@@ -37,6 +37,25 @@ public interface InputControlComponentRepository
     List<InputControlComponent> findAllDetailed();
 
     /**
+     * Неотработанные заявки — перечень раздела при его открытии.
+     *
+     * Сортировка обратная общей: первой показывается самая старая
+     * заявка, потому что она ждёт контроля дольше остальных. В
+     * архивной сортировке «новые сверху» очередь начала бы
+     * обрабатываться с хвоста, и первая поступившая заявка лежала бы
+     * незамеченной до конца смены.
+     */
+    @Query("""
+            select j
+            from InputControlComponent j
+            left join fetch j.checkedBy
+            left join fetch j.supplier
+            where j.processedAt is null
+            order by j.controlDate asc, j.id asc
+            """)
+    List<InputControlComponent> findAllUnprocessed();
+
+    /**
      * Одна запись вместе с поставщиком и контролёром.
      *
      * Поставщик нужен форме правки: из детальной записи берут его
@@ -55,7 +74,8 @@ public interface InputControlComponentRepository
     );
 
     /**
-     * Отбор записей по периоду, поставщику и наименованию.
+     * Отбор записей по периоду, поставщику, наименованию и признаку
+     * неотработанности.
      *
      * Границы периода приходят меткой времени, а не датой: колонка
      * {@code control_date} хранит {@code DATETIME}, и сравнение даты
@@ -67,6 +87,11 @@ public interface InputControlComponentRepository
      * выпадающего списка отдаёт пустую строку, и страница обязана
      * вернуть весь перечень, а не бросить исключение на разборе
      * запроса.
+     *
+     * Граница «{@code processedAt is null}» при {@code unprocessedOnly}
+     * отрезает проведённые заявки: отбор по неотработанным — тот же
+     * срез, что печатает цифра у пункта меню, и расходиться они не
+     * должны.
      */
     @Query("""
             select j
@@ -77,14 +102,36 @@ public interface InputControlComponentRepository
               and (:dateTo is null or j.controlDate < :dateTo)
               and (:supplierId is null or j.supplier.id = :supplierId)
               and (:productName is null or lower(j.productName) like lower(:productName))
+              and (:unprocessedOnly = false or j.processedAt is null)
             order by j.controlDate desc, j.id desc
             """)
     List<InputControlComponent> findFiltered(
             @Param("dateFrom") LocalDateTime dateFrom,
             @Param("dateTo") LocalDateTime dateTo,
             @Param("supplierId") Long supplierId,
-            @Param("productName") String productName
+            @Param("productName") String productName,
+            @Param("unprocessedOnly") boolean unprocessedOnly
     );
+
+    /**
+     * Неотработанных заявок из выгрузки 1С — цифра у пункта меню.
+     *
+     * Считаются только заявки, занесённые диспетчером
+     * ({@code source = ONEC_IMPORT}): строку, вписанную контролёром
+     * вручную, он провёл в момент внесения, и она не работа.
+     *
+     * Условие {@code processedAt is null} — та же граница, что у
+     * {@link #findAllUnprocessed()} и у перечня раздела: цифра обязана
+     * равняться числу кнопок «Провести», которые контролёр увидит,
+     * открыв пункт.
+     */
+    @Query("""
+            select count(j)
+            from InputControlComponent j
+            where j.processedAt is null
+              and j.source = ru.company.production.entity.JournalSource.ONEC_IMPORT
+            """)
+    long countUnprocessedImported();
 
     /** Записей в журнале — цифра у пункта меню. */
     long count();

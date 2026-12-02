@@ -720,6 +720,40 @@ public interface ProductSerialRepository
     );
 
     /**
+     * Выпущены ли заказом изделия подобранного из выгрузки изделия.
+     *
+     * Нужен отбору выпусков на странице привязки: в список попадают
+     * только те ЗП, чьи датчики или системы соответствуют изделию
+     * головного заказа выгрузки. Соответствие шире, чем равенство
+     * классификатора: найден род датчика («ДУУ2М»), а выпуск может
+     * выпускать любое его исполнение, поэтому род принимается тоже.
+     *
+     * Род берётся из самой строки серийника (sensor_catalog_id), а не
+     * через классификатор: у датчика он продублирован именно для
+     * того, чтобы область нумерации читалась без разыменования связи
+     * (V27), и здесь тот же случай.
+     *
+     * Род передаётся null, когда подбор дал изделие не-датчика
+     * (ячейка, прибор, система): тогда сравнивается только
+     * классификатор, иначе чужой род пропустил бы выпуск.
+     */
+    @Query("""
+            select count(serial) > 0
+            from ProductSerial serial
+            where serial.issuedProductionOrder.id = :releaseId
+              and (
+                    serial.productClassifier.id = :classifierId
+                 or (:sensorClassId is not null
+                     and serial.sensorCatalog.id = :sensorClassId)
+                  )
+            """)
+    boolean existsReleaseSerialOfProduct(
+            @Param("releaseId") Long releaseId,
+            @Param("classifierId") Long classifierId,
+            @Param("sensorClassId") Long sensorClassId
+    );
+
+    /**
      * Строка глобального поиска среди серийных номеров.
      *
      * Тип и статус отдаются перечислениями, как в

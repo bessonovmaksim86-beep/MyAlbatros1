@@ -22,6 +22,7 @@ import ru.company.production.repository.WorkPlaceRepository;
 import ru.company.production.repository.WorkshopStaffBindingRepository;
 
 import java.util.*;
+import java.util.stream.Collectors;
 
 /**
  * Сотрудники цеха и их привязки к операциям и рабочим местам.
@@ -233,6 +234,36 @@ public class WorkshopStaffService {
                 .findByOrganizationUnitIdInAndActiveTrueOrderByFullNameAscUsernameAsc(
                         ids
                 );
+    }
+
+    /**
+     * Сотрудники без единой привязки — сотрудники, у которых не
+     * закреплено ни операции, ни рабочего места.
+     *
+     * Считается за один запрос привязок по всем сотрудникам: привязки
+     * раскладываются в множество идентификаторов, и в списке остаются
+     * только те, чьих нет в множестве.
+     */
+    @Transactional(readOnly = true)
+    public long countUnboundEmployees(Collection<Long> unitIds) {
+
+        List<AppUser> employees = findEmployees(unitIds);
+
+        if (employees.isEmpty()) {
+            return 0L;
+        }
+
+        Set<Long> withBinding = bindingRepository
+                .findAllByEmployeeIds(
+                        employees.stream().map(AppUser::getId).toList()
+                )
+                .stream()
+                .map(binding -> binding.getEmployee().getId())
+                .collect(Collectors.toSet());
+
+        return employees.stream()
+                .filter(employee -> !withBinding.contains(employee.getId()))
+                .count();
     }
 
     /*

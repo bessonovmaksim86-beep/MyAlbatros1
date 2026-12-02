@@ -22,23 +22,55 @@
     <link rel="stylesheet"
           th:if="${isSKGeneral}"
           th:href="@{/quality/css/quality.css}">
+
+    <!--
+        Панель бюро рисуется поверх цеховой вёрстки, поэтому её стили
+        подключаются последними: иначе .sidebar из workshop.css остался
+        бы зелёным.
+    -->
+    <link rel="stylesheet"
+          th:if="${isBvkMaster}"
+          th:href="@{/input-control/css/input-control.css}">
 </head>
 
 <body>
 
 <div class="app-shell">
 
-    <aside th:replace="${isSKGeneral}
-            ? ~{quality/fragments/layout :: sidebar(${activePage})}
-            : ~{workshop/fragments/layout :: sidebar('staff')}">
-    </aside>
+    <!--
+        Обёртка модуля: цеховая панель, панель службы качества или
+        панель бюро входного контроля. Условие держится на th:block, а
+        не на самом aside: th:replace выполняется раньше th:if, и на
+        одном элементе условие бы не сработало.
+
+        Мастер БВК работает на этом адресе своими людьми и привязками,
+        но меню ему нужно бюро — с обзором, партиями и журналом:
+        цеховая панель уводила его в чужую палитру и теряла реестры
+        бюро из виду.
+    -->
+    <th:block th:if="${isBvkMaster}">
+        <aside th:replace="~{input-control/fragments/layout :: sidebar('staff')}">
+        </aside>
+    </th:block>
+    <th:block th:unless="${isBvkMaster}">
+        <aside th:replace="${isSKGeneral}
+                ? ~{quality/fragments/layout :: sidebar('staff')}
+                : ~{workshop/fragments/layout :: sidebar('staff')}">
+        </aside>
+    </th:block>
 
     <main class="main">
 
-        <header th:replace="${isSKGeneral}
-                ? ~{quality/fragments/layout :: topbar}
-                : ~{workshop/fragments/layout :: topbar}">
-        </header>
+        <th:block th:if="${isBvkMaster}">
+            <header th:replace="~{input-control/fragments/layout :: topbar}">
+            </header>
+        </th:block>
+        <th:block th:unless="${isBvkMaster}">
+            <header th:replace="${isSKGeneral}
+                    ? ~{quality/fragments/layout :: topbar}
+                    : ~{workshop/fragments/layout :: topbar}">
+            </header>
+        </th:block>
 
         <div class="page-content workshop-page">
 
@@ -485,10 +517,14 @@
 
 </div>
 
-<th:block th:replace="${isSKGeneral}
-        ? ~{quality/fragments/layout :: commonScripts}
-        : ~{workshop/fragments/layout :: commonScripts}">
+<th:block th:if="${isBvkMaster}">
+    <th:block th:replace="~{input-control/fragments/layout :: commonScripts}"></th:block>
 </th:block>
+<th:block th:unless="${isBvkMaster}">
+    <th:block th:replace="${isSKGeneral}
+            ? ~{quality/fragments/layout :: commonScripts}
+            : ~{workshop/fragments/layout :: commonScripts}">
+    </th:block>
 
 <script th:src="@{/workshop/js/staff.js}"></script>
 

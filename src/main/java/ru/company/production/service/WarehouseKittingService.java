@@ -592,8 +592,15 @@ public class WarehouseKittingService {
                 .toList();
     }
 
-    /** Наименование содержит обозначение, не продолженное цифрой. */
-    private static boolean designationIn(String name, String token) {
+    /**
+     * Наименование содержит обозначение, не продолженное цифрой.
+     *
+     * Публичный метод с расчётом на переиспользование в сопоставлении
+     * выгрузки 1С (ZnpImportProductMatcher): правило границы одно —
+     * «ЯПР2» не должно находить «ЯПР20М», — и дублировать его во
+     * втором сервисе значило бы разъехаться при первой правке.
+     */
+    public static boolean designationIn(String name, String token) {
 
         if (name == null) {
             return false;

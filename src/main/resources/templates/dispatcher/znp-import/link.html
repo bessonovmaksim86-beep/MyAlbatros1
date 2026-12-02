@@ -1,0 +1,593 @@
+<!DOCTYPE html>
+<html lang="ru"
+      xmlns:th="http://www.thymeleaf.org">
+
+<head>
+    <meta charset="UTF-8">
+
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1">
+
+    <title>Привязка ЗНП из 1С</title>
+
+    <link rel="stylesheet"
+          th:href="@{/technology/css/technology.css}">
+
+    <link rel="stylesheet"
+          th:href="@{/dispatcher/css/dispatcher.css}">
+</head>
+
+<body>
+
+<div class="app-shell">
+
+    <aside th:replace="~{dispatcher/fragments/layout
+            :: sidebar('znpImport')}">
+    </aside>
+
+    <main class="main">
+
+        <header th:replace="~{dispatcher/fragments/layout
+                :: topbar}">
+        </header>
+
+        <div class="page-content dispatcher-page">
+
+            <div class="page-head">
+
+                <div class="page-title">
+
+                    <h1>
+                        Привязка заказа
+                        <span th:text="${row.orderNumber()}">
+                            0000007711
+                        </span>
+                    </h1>
+
+                    <p>
+                        Производственный ЗНП вкладывается в датчик
+                        действующего выпуска. Вместе с головным
+                        заказом распределяются все входящие в него:
+                        каждый получает свою комплектовочную операцию
+                        того же датчика.
+                    </p>
+
+                </div>
+
+                <div class="page-head-actions create-actions">
+
+                    <a class="btn secondary"
+                       th:href="@{/dispatcher/znp-import/buffer}">
+                        К очереди
+                    </a>
+
+                </div>
+            </div>
+
+            <div class="alert success"
+                 th:if="${successMessage}"
+                 th:text="${successMessage}">
+            </div>
+
+            <div class="alert danger"
+                 th:if="${errorMessage}"
+                 th:text="${errorMessage}">
+            </div>
+
+            <!-- Реквизиты строки из выгрузки -->
+            <section class="card">
+
+                <div class="card-head">
+
+                    <div>
+
+                        <h2>Заказ из выгрузки</h2>
+
+                    </div>
+
+                </div>
+
+                <div class="card-body">
+
+                    <div class="table-wrap">
+
+                        <table class="data-table">
+
+                            <tbody>
+
+                            <tr>
+                                <th>Номер в 1С</th>
+                                <td th:text="${row.orderNumber()}">
+                                    0000007711
+                                </td>
+                            </tr>
+
+                            <tr>
+                                <th>Родитель по файлу</th>
+                                <td>
+                                    <span th:if="${row.parentNumber() != null}"
+                                          th:text="${row.parentNumber()}">
+                                        0000007710
+                                    </span>
+
+                                    <span th:unless="${
+                                            row.parentNumber() != null
+                                         }">
+                                        верхний уровень
+                                    </span>
+                                </td>
+                            </tr>
+
+                            <tr>
+                                <th>Изделие</th>
+                                <td th:text="${row.productDisplay()}">
+                                    Блок комбинированный БУЭП-2 · Изм.7
+                                </td>
+                            </tr>
+
+                            <tr>
+                                <th>Количество</th>
+                                <td th:text="${row.formattedQuantity()}">
+                                    5
+                                </td>
+                            </tr>
+
+                            <tr>
+                                <th>Входящие</th>
+                                <td>
+                                    <span th:if="${row.hasChildren()}"
+                                          th:text="${
+                                              #strings.listJoin(
+                                                  row.children(), ', '
+                                              )
+                                          }">
+                                        0000007992
+                                    </span>
+
+                                    <span th:unless="${row.hasChildren()}">
+                                        нет
+                                    </span>
+                                </td>
+                            </tr>
+
+                            <!--
+                                Размер дерева — сколько заказов будет
+                                создано и сколько комплектовочных
+                                операций датчика они займут.
+
+                                Цифра показана до выбора датчика:
+                                несовпадение количества диспетчер
+                                обязан видеть заранее, а не после
+                                отказа привязки.
+                            -->
+                            <tr>
+                                <th>Будет привязано</th>
+                                <td>
+
+                                    <strong th:text="${treeSize}">
+                                        2
+                                    </strong>
+
+                                    <span>
+                                        заказ(ов) — столько же
+                                        комплектовочных операций нужно
+                                        датчику
+                                    </span>
+
+                                </td>
+                            </tr>
+
+                            </tbody>
+                        </table>
+
+                    </div>
+
+                </div>
+            </section>
+
+            <!--
+                Разбор дерева выгрузки.
+
+                Привязка вкладывает в датчик всё дерево разом, и
+                диспетчер обязан видеть заранее, чем система считает
+                каждый входящий заказ и что из выгрузки не нашлось в
+                их номенклатуре. Молча распределить нерасшифрованное
+                значило бы отдать в производство чужое изделие.
+            -->
+            <section class="card">
+
+                <div class="card-head">
+
+                    <div>
+
+                        <h2>Разбор дерева по выгрузке</h2>
+
+                        <small>
+                            Порядок сверху вниз: головной заказ и
+                            входящие. Изделие сверяется с
+                            классификатором и номенклатурой датчиков,
+                            действующие техпроцессы учитываются при
+                            подборе.
+                        </small>
+
+                    </div>
+
+                </div>
+
+                <div class="card-body">
+
+                    <div class="table-wrap">
+
+                        <table class="data-table">
+
+                            <thead>
+                            <tr>
+                                <th>Номер в 1С</th>
+                                <th>Изделие по выгрузке</th>
+                                <th>Количество</th>
+                                <th>В номенклатуре</th>
+                                <th>Назначение</th>
+                            </tr>
+                            </thead>
+
+                            <tbody>
+
+                            <tr th:each="line : ${tree}">
+
+                                <td
+                                        th:style="|padding-left:${12 + line.depth() * 22}px|">
+
+                                    <th:block th:if="${line.depth() > 0}">
+                                        <span class="tree-indent">└─ </span>
+                                    </th:block>
+
+                                    <strong th:text="${line.orderNumber()}">
+                                        0000007711
+                                    </strong>
+
+                                </td>
+
+                                <td th:text="${line.productDisplay()}">
+                                    Подсборка ЯК10 468347.009
+                                </td>
+
+                                <td th:text="${line.quantity()}">1</td>
+
+                                <td>
+
+                                    <span th:if="${line.matched()}"
+                                          class="status ok"
+                                          th:text="${line.matchLabel()}">
+                                        5116 — ЯТВ11Р
+                                    </span>
+
+                                    <th:block th:unless="${line.matched()}">
+
+                                        <span class="status attention">
+                                            не расшифровано
+                                        </span>
+
+                                        <br>
+
+                                        <small th:if="${
+                                                line.problem() != null
+                                             }"
+                                               th:text="${line.problem()}"
+                                               class="field-hint">
+                                            обозначение не найдено в
+                                            классификаторе
+                                        </small>
+
+                                        <small th:if="${
+                                                !#lists.isEmpty(line.variants())
+                                             }"
+                                               th:text="'варианты: '
+                                                        + ${#strings.listJoin(
+                                                            line.variants(), '; '
+                                                        )}"
+                                               class="field-hint">
+                                            варианты: 5116 — ЯТВ11Р
+                                        </small>
+
+                                    </th:block>
+
+                                </td>
+
+                                <td th:text="${line.role()}">
+                                    ЗНП на датчик
+                                </td>
+
+                            </tr>
+
+                            </tbody>
+                        </table>
+
+                    </div>
+
+                </div>
+            </section>
+
+            <!-- Шаг 1: выбор выпуска -->
+            <section class="card">
+
+                <div class="card-head">
+
+                    <div>
+
+                        <h2>Шаг 1. Заказ на производство (ЗП)</h2>
+
+                        <small th:if="${allReleases}">
+                            Показаны все действующие выпуски, включая
+                            те, где комплектование уже начато, и чужие
+                            изделия. Датчики выбранного выпуска
+                            откроются на следующем шаге.
+                        </small>
+
+                        <small th:unless="${allReleases}">
+                            Показаны выпуски, где комплектование ещё не
+                            начиналось и которые выпускают изделие
+                            головного заказа выгрузки. Датчики
+                            выбранного выпуска откроются на следующем
+                            шаге.
+                        </small>
+
+                        <small th:if="${hiddenReleases > 0}"
+                               class="field-hint">
+                            <span th:text="${hiddenReleases}">
+                                12
+                            </span>
+                            выпусков скрыто фильтром —
+                            они уже начаты или выпускают другое
+                            изделие.
+                        </small>
+
+                    </div>
+
+                    <div class="page-head-actions create-actions"
+                         th:if="${tree != null}">
+
+                        <a class="btn secondary compact"
+                           th:if="${allReleases}"
+                           th:href="@{
+                               /dispatcher/znp-import/buffer/{id}/link(
+                                   id = ${row.id()}
+                               )
+                           }">
+                           Только подходящие
+                        </a>
+
+                        <a class="btn secondary compact"
+                           th:unless="${allReleases}"
+                           th:href="@{
+                               /dispatcher/znp-import/buffer/{id}/link(
+                                   id = ${row.id()},
+                                   all = 'true'
+                               )
+                           }">
+                           Показать все выпуски
+                        </a>
+
+                    </div>
+
+                </div>
+
+                <div class="card-body">
+
+                    <form method="get"
+                          th:action="@{
+                              /dispatcher/znp-import/buffer/{id}/link(
+                                  id = ${row.id()}
+                              )
+                          }">
+
+                        <input th:if="${allReleases}"
+                               type="hidden"
+                               name="all"
+                               value="true">
+
+                        <div class="field">
+
+                            <label for="zp">Выпуск</label>
+
+                            <select id="zp" name="zp">
+
+                                <option value="">
+                                    — выберите заказ на производство —
+                                </option>
+
+                                <option th:each="ord : ${releases}"
+                                        th:value="${ord.id}"
+                                        th:text="${
+                                            ord.number
+                                            + ' · ' + ord.customerOrderNumber
+                                            + ' · ' + ord.formattedOrderDate
+                                        }"
+                                        th:selected="${
+                                            selectedReleaseId != null
+                                            and selectedReleaseId == ord.id
+                                        }">
+                                    ЗП-2026-014 · ЗП-001 · 12.10.2026
+                                </option>
+
+                            </select>
+
+                        </div>
+
+                        <div class="form-actions">
+
+                            <button type="submit" class="btn primary">
+                                Показать датчики
+                            </button>
+
+                        </div>
+                    </form>
+
+                    <div class="alert"
+                         th:if="${#lists.isEmpty(releases)}">
+                        Подходящих выпусков нет: либо все уже начали
+                        комплектовать, либо ни один не выпускает
+                        изделие этой выгрузки. Нажмите «Показать все
+                        выпуски» и проверьте причину вручную.
+                    </div>
+
+                </div>
+            </section>
+
+            <!-- Шаг 2: выбор датчика и привязка -->
+            <section class="card"
+                     th:if="${serials != null}">
+
+                <div class="card-head">
+
+                    <div>
+
+                        <h2>Шаг 2. Датчик выпуска</h2>
+
+                        <small>
+                            В колонке «операции» показано: нужно /
+                            свободно комплектовочных операций. Датчик,
+                            где свободных меньше нужного, привязать
+                            нельзя.
+                        </small>
+
+                    </div>
+
+                </div>
+
+                <div class="card-body">
+
+                    <div class="alert"
+                         th:if="${#lists.isEmpty(serials)}">
+                        Выбранный выпуск ещё не выпустил ни одного
+                        датчика — привязывать заказ не к чему.
+                    </div>
+
+                    <!--
+                        Если подходящих датчиков нет вообще, привязка
+                        заведомо завернётся по количеству: предупреждаем
+                        до отправки формы.
+                    -->
+                    <div class="alert"
+                         th:unless="${
+                             #lists.isEmpty(serials)
+                             or !#lists.isEmpty(serials.?[fits()])
+                         }">
+                        Ни один датчик выпуска не принимает это дерево:
+                        везде заняты комплектовочные операции. Выберите
+                        другой выпуск или освободите операции.
+                    </div>
+
+                    <div class="table-wrap"
+                         th:unless="${#lists.isEmpty(serials)}">
+
+                        <form method="post"
+                              th:action="@{
+                                  /dispatcher/znp-import/buffer/{id}/attach(
+                                      id = ${row.id()}
+                                  )
+                              }">
+
+                            <input th:if="${_csrf != null}"
+                                   type="hidden"
+                                   th:name="${_csrf.parameterName}"
+                                   th:value="${_csrf.token}">
+
+                            <input type="hidden"
+                                   name="releaseId"
+                                   th:value="${selectedReleaseId}">
+
+                            <input th:if="${allReleases}"
+                                   type="hidden"
+                                   name="all"
+                                   value="true">
+
+                            <table class="data-table">
+
+                                <thead>
+                                <tr>
+                                    <th>Выбор</th>
+                                    <th>Номер изделия</th>
+                                    <th>Наименование</th>
+                                    <th>Операции (нужно / свободно)</th>
+                                </tr>
+                                </thead>
+
+                                <tbody>
+
+                                <tr th:each="option : ${serials}">
+
+                                    <td>
+
+                                        <input type="radio"
+                                               name="serialId"
+                                               th:value="${option.serialId()}"
+                                               th:disabled="${!option.fits()}">
+
+                                    </td>
+
+                                    <td>
+
+                                        <strong th:text="${option.fullNumber()}">
+                                            121200022
+                                        </strong>
+
+                                    </td>
+
+                                    <td th:text="${option.displayName()}">
+                                        Датчик давления ДМТ51
+                                    </td>
+
+                                    <td>
+
+                                        <span class="status"
+                                              th:classappend="${
+                                                  option.fits()
+                                                      ? 'ok'
+                                                      : 'attention'
+                                              }"
+                                              th:text="${option.capacityLabel()}">
+                                            2 / 4
+                                        </span>
+
+                                        <small th:unless="${option.fits()}"
+                                               class="field-hint">
+                                            свободных операций меньше,
+                                            чем заказов в дереве
+                                        </small>
+
+                                    </td>
+
+                                </tr>
+
+                                </tbody>
+                            </table>
+
+                            <div class="form-actions">
+
+                                <button type="submit" class="btn primary">
+                                    Привязать и распределить входящие
+                                </button>
+
+                                <a class="btn secondary"
+                                   th:href="@{/dispatcher/znp-import/buffer}">
+                                    Отмена
+                                </a>
+
+                            </div>
+                        </form>
+
+                    </div>
+
+                </div>
+            </section>
+
+        </div>
+    </main>
+</div>
+
+<th:block th:replace="~{dispatcher/fragments/layout
+        :: commonScripts}">
+</th:block>
+
+</body>
+</html>

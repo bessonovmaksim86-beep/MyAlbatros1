@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="ru"
+      xmlns:th="http://www.thymeleaf.org">
+
+<head>
+    <meta charset="UTF-8">
+
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1">
+
+    <title>Добавить ЗНП из 1С</title>
+
+    <link rel="stylesheet"
+          th:href="@{/technology/css/technology.css}">
+
+    <link rel="stylesheet"
+          th:href="@{/dispatcher/css/dispatcher.css}">
+</head>
+
+<body>
+
+<div class="app-shell">
+
+    <aside th:replace="~{dispatcher/fragments/layout
+            :: sidebar('znpImport')}">
+    </aside>
+
+    <main class="main">
+
+        <header th:replace="~{dispatcher/fragments/layout
+                :: topbar}">
+        </header>
+
+        <div class="page-content dispatcher-page">
+
+            <div class="page-head">
+
+                <div class="page-title">
+
+                    <h1>Добавить ЗНП из 1С</h1>
+
+                    <p>
+                        Выгрузка отчёта «Заказы на производство»
+                        разбирается на заказы, а подчинённость
+                        восстанавливается по строке «Заказ на
+                        производство … от …». Заказы попадают в буфер
+                        необработанных и ничего не создают в
+                        производстве, пока диспетчер не выберет их вид.
+                    </p>
+
+                </div>
+
+                <div class="page-head-actions create-actions">
+
+                    <span class="create-actions__label">
+                        Очередь обработки
+                    </span>
+
+                    <!--
+                        Ссылка на буфер стоит в шапке, а не только в
+                        меню: перед загрузкой диспетчер обязан видеть,
+                        что прошлая выгрузка ещё не разнесена, иначе
+                        очередь смешает два периода.
+                    -->
+                    <a class="btn kind-button"
+                       th:href="@{/dispatcher/znp-import/buffer}">
+
+                        <span class="kind-button__title">
+                            Необработанные ЗНП
+                        </span>
+
+                        <span class="kind-button__hint"
+                              th:if="${znpImportPendingCount != null
+                                      and znpImportPendingCount > 0}"
+                              th:text="${znpImportPendingCount}
+                                        + ' шт.'">
+                            12 шт.
+                        </span>
+
+                        <span class="kind-button__hint"
+                              th:unless="${znpImportPendingCount != null
+                                          and znpImportPendingCount > 0}">
+                            очередь пуста
+                        </span>
+
+                    </a>
+
+                </div>
+            </div>
+
+            <div class="alert success"
+                 th:if="${successMessage}"
+                 th:text="${successMessage}">
+            </div>
+
+            <div class="alert danger"
+                 th:if="${errorMessage}"
+                 th:text="${errorMessage}">
+            </div>
+
+            <section class="card">
+
+                <div class="card-head">
+
+                    <div>
+
+                        <h2>Файл выгрузки</h2>
+
+                        <small>
+                            Формат: .xls или .xlsx, сохранённый из окна
+                            отчёта 1С («Сохранить как…»), а не вставленный
+                            из буфера обмена.
+                        </small>
+
+                    </div>
+
+                </div>
+
+                <div class="card-body">
+
+                    <!--
+                        Форма POST и multipart: загрузка меняет
+                        состояние буфера, и повтор операции кнопкой
+                        «назад» удвоил бы очередь. Разбор файла в
+                        GET-обработчике был бы ошибкой ещё и потому,
+                        что ссылка на него попала бы в историю браузера
+                        вместе с именем выгрузки.
+                    -->
+                    <form th:action="@{/dispatcher/znp-import/upload}"
+                          method="post"
+                          enctype="multipart/form-data">
+
+                        <input th:if="${_csrf != null}"
+                               type="hidden"
+                               th:name="${_csrf.parameterName}"
+                               th:value="${_csrf.token}">
+
+                        <div class="field">
+
+                            <label for="file">Файл отчёта</label>
+
+                            <input id="file"
+                                   type="file"
+                                   name="file"
+                                   accept=".xls,.xlsx"
+                                   required>
+
+                            <small class="field-hint">
+                                Один файл — одна партия. Повтор того же
+                                номера заказа в очереди не удваивается:
+                                строка, уже ожидающая обработки,
+                                пропускается и попадает в счётчик
+                                повторов.
+                            </small>
+
+                        </div>
+
+                        <div class="form-actions">
+
+                            <button type="submit" class="btn primary">
+                                Разобрать и положить в буфер
+                            </button>
+
+                            <a class="btn secondary"
+                               th:href="@{/dispatcher/znp-import/buffer}">
+                                Открыть буфер
+                            </a>
+                        </div>
+                    </form>
+
+                </div>
+            </section>
+
+            <section class="card">
+
+                <div class="card-head">
+
+                    <div>
+
+                        <h2>Что делает разбор</h2>
+
+                    </div>
+
+                </div>
+
+                <div class="card-body">
+
+                    <div class="table-wrap">
+
+                        <table class="data-table">
+
+                            <thead>
+                            <tr>
+                                <th>Строка отчёта</th>
+                                <th>Как трактуется</th>
+                            </tr>
+                            </thead>
+
+                            <tbody>
+
+                            <tr>
+                                <td>
+                                    Десятизначный номер заказа
+                                </td>
+                                <td>
+                                    Начало блока: этот заказ попадает в
+                                    буфер отдельной строкой
+                                </td>
+                            </tr>
+
+                            <tr>
+                                <td>
+                                    «Заказ на производство 0000007710
+                                    от 12.10.2026 12:49:34»
+                                </td>
+                                <td>
+                                    Родитель блока. Подчинённость
+                                    восстанавливается ссылкой на строку
+                                    буфера, поэтому заказ попадает в
+                                    дерево, а не в плоский список
+                                </td>
+                            </tr>
+
+                            <tr>
+                                <td>
+                                    Пустая строка родителя
+                                </td>
+                                <td>
+                                    Заказ верхнего уровня: у него нет
+                                    родителя в этой выгрузке
+                                </td>
+                            </tr>
+
+                            <tr>
+                                <td>
+                                    Спецификация («Блок комбинированный
+                                    БУЭП-2 468369.012-01-КС»)
+                                </td>
+                                <td>
+                                    Изделие заказа: выводится в очереди
+                                    и служит подсказкой при выборе вида
+                                </td>
+                            </tr>
+
+                            <tr>
+                                <td>
+                                    «Изм.7», «(-7;-8;-pos.45)Лит.2»
+                                </td>
+                                <td>
+                                    Характеристика номенклатуры
+                                    (изменение, литера)
+                                </td>
+                            </tr>
+
+                            <tr>
+                                <td>
+                                    Количество больше 1 или слово
+                                    «Подсборка»
+                                </td>
+                                <td>
+                                    Система предлагает заказ как
+                                    групповой: предложение видно в
+                                    очереди, окончательный выбор делает
+                                    диспетчер
+                                </td>
+                            </tr>
+
+                            </tbody>
+                        </table>
+
+                    </div>
+
+                </div>
+            </section>
+
+        </div>
+    </main>
+</div>
+
+<th:block th:replace="~{dispatcher/fragments/layout
+        :: commonScripts}">
+</th:block>
+
+</body>
+</html>

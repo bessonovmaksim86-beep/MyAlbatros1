@@ -8,9 +8,13 @@ import ru.company.production.dto.InputControlComponentForm;
 import ru.company.production.entity.AppUser;
 import ru.company.production.entity.InputControlComponent;
 import ru.company.production.entity.JournalControlType;
+import ru.company.production.entity.JournalSource;
+import ru.company.production.entity.OrderImportRow;
+import ru.company.production.entity.OrderImportStatus;
 import ru.company.production.entity.Role;
 import ru.company.production.entity.WarehouseSupplier;
 import ru.company.production.repository.InputControlComponentRepository;
+import ru.company.production.repository.OrderImportRowRepository;
 import ru.company.production.repository.UserRepository;
 import ru.company.production.repository.WarehouseSupplierRepository;
 
@@ -55,6 +59,7 @@ public class InputControlComponentService {
     private final InputControlComponentRepository journalRepository;
     private final WarehouseSupplierRepository supplierRepository;
     private final UserRepository userRepository;
+    private final OrderImportRowRepository importRowRepository;
 
     /**
      * Перечень записей с отбором.
@@ -62,13 +67,19 @@ public class InputControlComponentService {
      * Пустые параметры означают «условие не задано»: если дата не
      * выбрана, фильтр по периоду опускается, а если поставщик
      * не выбран — отбор идёт по всем поставщикам.
+     *
+     * {@code unprocessedOnly} снимает проведённые заявки. По умолчанию
+     * страница открывает именно неотработанные: весь журнал — тысячи
+     * строк, и контролёр, которому нужно разобрать очередь, не должен
+     * пробираться сквозь архив, чтобы увидеть работу.
      */
     @Transactional(readOnly = true)
     public List<InputControlComponent> findFiltered(
             LocalDateTime dateFrom,
             LocalDateTime dateTo,
             Long supplierId,
-            String productName
+            String productName,
+            boolean unprocessedOnly
     ) {
         /*
          * Если productName не пустой — добавляем маску LIKE.
@@ -80,8 +91,20 @@ public class InputControlComponentService {
                 ? null
                 : "%" + productName + "%";
 
+        if (unprocessedOnly
+                && dateFrom == null && dateTo == null
+                && supplierId == null && likeProduct == null) {
+            /*
+             * Один только признак неотработанности — самый частый
+             * запрос раздела, и у него отдельный порядок: старые
+             * заявки первыми. Общий отбор сортирует новые сверху, и
+             * без этого ветка перечня открывалась бы с конца очереди.
+             */
+            return journalRepository.findAllUnprocessed();
+        }
+
         return journalRepository.findFiltered(
-                dateFrom, dateTo, supplierId, likeProduct
+                dateFrom, dateTo, supplierId, likeProduct, unprocessedOnly
         );
     }
 
@@ -99,6 +122,62 @@ public class InputControlComponentService {
     @Transactional(readOnly = true)
     public long count() {
         return journalRepository.count();
+    }
+
+    /**
+     * Неотработанных заявок, занесённых из выгрузки 1С — цифра у пункта
+     * меню и шапка перечня.
+     *
+     * Считается то же множество, что печатает раздел при открытии:
+     * цифра обязана равняться числу кнопок «Провести» на экране, иначе
+     * контролёр сверял бы очередь с числом, которому не верит.
+     */
+    @Transactional(readOnly = true)
+    public long countUnprocessedImported() {
+        return journalRepository.countUnprocessedImported();
+    }
+
+    /**
+     * Проводит заявку: фиксирует, что контролёр разобрался с позицией.
+     *
+     * Отметка ставится один раз: повторное нажатие — отказ, иначе
+     * вторая подпись перезаписала бы первую, и журнал потерял бы, кто
+     * именно вёл контроль.
+     *
+     * Проведение не меняет ни дату контроля, ни количества: заявка
+     * могла быть проведена без единой правки (позиция в порядке), и
+     * принуждать контролёра вписывать нули нельзя.
+     */
+    @Transactional
+    public InputControlComponent markProcessed(Long id, AppUser checker) {
+
+        InputControlComponent component = journalRepository
+                .findDetailedById(id)
+                .orElseThrow(() -> new EntityNotFoundException(
+                        "Запись журнала не найдена"
+                ));
+
+        if (component.getProcessedAt() != null) {
+            throw new IllegalStateException(
+                    "Заявка уже проведена "
+                            + component.getProcessedLabel()
+                            + ": повторное проведение невозможно"
+            );
+        }
+
+        component.setProcessedAt(LocalDateTime.now());
+        component.setProcessedBy(checker);
+
+        /*
+         * Подпись строки обязана остаться за контролёром, который её
+         * провёл: у заявки, занесённой диспетчером, подписанта нет, и
+         * без этого журнал показывал бы позицию без ответственного.
+         */
+        if (component.getCheckedBy() == null) {
+            component.setCheckedBy(checker);
+        }
+
+        return journalRepository.save(component);
     }
 
     /**
@@ -238,6 +317,68 @@ public class InputControlComponentService {
             component.setCheckedBy(checkedBy);
         }
 
+        /*
+         * Строка проведена в момент внесения: контролёр заполняет
+         * журнал по уже сделанной проверке, и отдельного «провести»
+         * для неё нет. Иначе вручную внесённая позиция навсегда
+         * осталась бы в очереди неотработанных, а цифра у пункта меню
+         * перестала бы означать работу.
+         *
+         * Источник при этом НЕ меняется. Для строки, занесённой из
+         * выгрузки, он и есть ответ на вопрос «откуда позиция»:
+         * сбросить его в «вручную» — значит выбросить заявку из
+         * очереди 1С, не проведя контроль, и колонка «Источник»
+         * солгала бы о происхождении строки. Новой записи источник и
+         * так принадлежит по умолчанию.
+         */
+        if (component.getProcessedAt() == null) {
+            component.setProcessedAt(LocalDateTime.now());
+            component.setProcessedBy(checkedBy);
+        }
+
+        return journalRepository.save(component);
+    }
+
+    /**
+     * Создаёт заявку из строки импорта приходных ордеров диспетчера.
+     *
+     * От ручного внесения отличается тремя вещами, и все три заданы
+     * тем, что строку принёс чужой раздел:
+     *
+     *  1) источником считается {@link JournalSource#ONEC_IMPORT} —
+     *     только такие строки попадают в очередь неотработанных и в
+     *     цифру у пункта меню;
+     *  2) отметки о проведении нет: контроль по позиции ещё не вёлся,
+     *     и появится она только когда контролёр откроет заявку и
+     *     сохранит её;
+     *  3) датой контроля служит дата сопроводительного документа, а
+     *     не момент сохранения: выгрузка относится к прошлой смене, и
+     *     строка обязана встать в журнале на своё место, иначе отбор
+     *     по периоду потерял бы её.
+     *
+     * Контролёр остаётся пустым. Строку принёс диспетчер, и подписать
+     * её его фамилией — значит показать в колонке «Контролёр» человека,
+     * который контроль не вёл: журнал сверяют с документом по этой
+     * подписи, и неверное имя в ней дороже пустой клетки. Фамилия
+     * появится, когда заявку проведёт контролёр (см. {@link
+     * #markProcessed} и {@link #save}).
+     */
+    @Transactional
+    public InputControlComponent createFromOrderImport(
+            InputControlComponent component
+    ) {
+        component.setControlDate(component.getDocDate() == null
+                ? LocalDateTime.now()
+                : component.getDocDate().atStartOfDay());
+
+        component.setControlType(JournalControlType.INPUT);
+        component.setSource(JournalSource.ONEC_IMPORT);
+        component.setProcessedAt(null);
+        component.setProcessedBy(null);
+        component.setCheckedBy(null);
+
+        validateQuantities(component);
+
         return journalRepository.save(component);
     }
 
@@ -368,16 +509,52 @@ public class InputControlComponentService {
      * Если запись не найдена — отказ без исключения: удаление из
      * шаблона идёт через ссылку, и пользователь не должен видеть
      * 500-ю ошибку из-за удалённой кем-то строки.
+     *
+     * Заявку, занесённую из выгрузки 1С, снимают и со строки буфера.
+     * На журнал ссылается {@code order_import_rows.journal_id} (ключ
+     * {@code fk_order_import_journal} без каскада), поэтому база
+     * отклонила бы удаление строкой об внешнем ключе. Снятая ссылка
+     * возвращает позицию в очередь импорта: документа под ней больше
+     * нет, и право провести её заново переходит к диспетчеру. Сама
+     * строка при этом остаётся в буфере, поэтому повторная загрузка
+     * того же файла её не удвоит — сверка по реквизитам отсечёт.
+     *
+     * @return {@code true}, если под записью была строка выгрузки и она
+     *         вернулась диспетчеру в очередь
      */
     @Transactional
-    public void delete(Long id) {
+    public boolean delete(Long id) {
         InputControlComponent component = journalRepository
                 .findDetailedById(id)
                 .orElseThrow(() -> new EntityNotFoundException(
                         "Запись журнала не найдена"
                 ));
 
+        Long importRowId = component.getImportRow() == null
+                ? null
+                : component.getImportRow().getId();
+
+        if (importRowId != null) {
+            importRowRepository.findDetailedById(importRowId)
+                    .ifPresent(row -> {
+                        row.setJournal(null);
+                        row.setStatus(OrderImportStatus.PENDING);
+                        row.setProcessedAt(null);
+                        importRowRepository.save(row);
+                    });
+
+            /*
+             * Ссылку снимаем до удаления записи: Hibernate выносит
+             * UPDATE раньше DELETE в общем flush'е, но зависеть от
+             * порядка его очередей не стоит — ключ на строке буфера
+             * отклонил бы удаление и откатил бы всю транзакцию.
+             */
+            importRowRepository.flush();
+        }
+
         journalRepository.delete(component);
+
+        return importRowId != null;
     }
 
     /**

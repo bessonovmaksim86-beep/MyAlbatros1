@@ -267,6 +267,34 @@ public interface ProductClassifierRepository extends JpaRepository<ProductClassi
     );
 
     /**
+     * Классификаторы указанного типа, в наименовании которых
+     * содержится обозначение (без учёта регистра).
+     *
+     * Нужен сопоставлению выгрузки 1С с номенклатурой: в тексте
+     * «Подсборка ЯТВ11Р 469155.037» обозначение «ЯТВ11Р» ищется среди
+     * ячеек, приборов и систем. Поиск по датчикам не идёт: датчик
+     * разбирается матчером номенклатуры по полному обозначению, где
+     * важна позиция параметров, а не просто вхождение подстроки.
+     *
+     * Граница вхождения (за обозначением не должна идти цифра)
+     * проверяется вызывающей стороной — тот же признак, что у
+     * комплектования склада: «ЯПР2» — подстрока «ЯПР20М».
+     */
+    @Query("""
+            select classifier
+            from ProductClassifier classifier
+            left join fetch classifier.sensorCatalog
+            where classifier.productType = :productType
+              and lower(classifier.name)
+                  like lower(concat('%', :token, '%'))
+            order by classifier.code asc
+            """)
+    List<ProductClassifier> findByNameContaining(
+            @Param("productType") ru.company.production.entity.ProductType productType,
+            @Param("token") String token
+    );
+
+    /**
      * Ячейки классификатора, в наименовании которых встречается
      * обозначение из наименования операции.
      *
@@ -275,7 +303,7 @@ public interface ProductClassifierRepository extends JpaRepository<ProductClassi
      * понять, какие ячейки к ней подходят, — в классификаторе за
      * «ЯПР20» стоят «ЯПР20М» и «ЯПР20МД».
      *
-     * Тип CELL задан в запросе, а не берётся с вызывающей стороны:
+     * Тип CELL задан в запросе, а не берётся на стороне сервиса:
      * обозначение операции обязано называть ячейку, а попадание в
      * выдачу датчика или системы смысла бы не имело — привязать их к
      * заказ-комплектующему нельзя и раньше.

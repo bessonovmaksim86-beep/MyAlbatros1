@@ -422,33 +422,6 @@ public interface ProductionOrderRepository
             @Param("unitCodes") List<String> unitCodes
     );
 
-    /**
-     * Тот же отбор количеством: счётчик кнопки «Обзор бюро» и пункта
-     * меню. Отдельный запрос, а не size() списка — страница
-     * существует без загрузки заказа целиком.
-     */
-    @Query("""
-            select count(ord)
-            from ProductionOrder ord
-            where ord.active = true
-              and ord.status = :status
-              and ord.znpKind in :kinds
-              and ord.techProcess is not null
-              and exists (
-                  select 1
-                  from TechProcessOperation tpo
-                  where tpo.techProcess = ord.techProcess
-                    and tpo.operation.operationType.code in :kittingCodes
-                    and tpo.operation.organizationUnit.code in :unitCodes
-              )
-            """)
-    long countRepairKittingOrders(
-            @Param("status") ProductionOrderStatus status,
-            @Param("kinds") List<ZnpKind> kinds,
-            @Param("kittingCodes") List<String> kittingCodes,
-            @Param("unitCodes") List<String> unitCodes
-    );
-
     /*
      * ============================================================
      * Комплектование подсборок в ЗНП (склад полуфабрикатов)

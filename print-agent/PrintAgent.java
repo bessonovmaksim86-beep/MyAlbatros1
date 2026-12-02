@@ -31,12 +31,19 @@ import java.util.concurrent.TimeUnit;
  * Приложение работает на сервере и запустить BarTender на компьютере
  * пользователя не может: браузер не даёт веб-странице запускать
  * программы, а сервер не видит ни установленный у кладовщика BarTender,
- * ни его принтер. Поэтому на рабочем месте ставят этот агент: страница
- * обращается к нему по адресу 127.0.0.1, а он уже запускает локальный
- * bartend.exe с теми же параметрами, что и серверная печать.
+ * ни его принтер. Поэтому на рабочем месте ставят этот агент: сервер
+ * обращается к нему по сети, а он уже запускает локальный bartend.exe
+ * с теми же параметрами, что и серверная печать.
  *
- * Слушает только петлевой интерфейс: из локальной сети агент недоступен,
- * и запустить печать на чужой машине через него нельзя.
+ * Два режима доступа (ключ bind):
+ *
+ *   loopback — только этот компьютер (127.0.0.1). Так агент работает,
+ *              когда страница открыта здесь же и браузер обращается
+ *              к нему напрямую;
+ *   all      — все сетевые интерфейсы, вызов идёт с сервера. Этот
+ *              режим обязателен, когда Chrome блокирует запросы со
+ *              страницы к 127.0.0.1, и требует token: без него любой
+ *              в локальной сети печатал бы на этом принтере.
  *
  * Сборка и запуск — см. README.md рядом с этим файлом.
  */
@@ -62,6 +69,7 @@ public final class PrintAgent {
     /** Настройки, прочитанные из agent.properties. */
     private record Config(
             int port,
+            boolean bindAll,
             String bartenderPath,
             String templatePath,
             String printer,
@@ -83,6 +91,7 @@ public final class PrintAgent {
     /** Ключи, которые агент понимает; остальные попадают в журнал. */
     private static final Set<String> KNOWN_KEYS = new LinkedHashSet<>(List.of(
             "port",
+            "bind",
             "bartender.path",
             "template.path",
             "printer",
@@ -114,15 +123,36 @@ public final class PrintAgent {
 
         Config config = readConfig(baseDir);
 
+        /*
+         * Сетевой доступ без токена запрещён: агент запускает программу
+         * и печатает на принтере, и открывать это всей локальной сети
+         * без пароля нельзя. Проверка до открытия порта, чтобы агент не
+         * успел поработать в небезопасном режиме.
+         */
+        if (config.bindAll() && config.token().isBlank()) {
+            log("Отказ запуска: bind=all открывает агент всей локальной сети, "
+                    + "поэтому нужен token. Впишите в " + configFile
+                    + " строку token= и длинный пароль, например "
+                    + "token=K7m2Qp9x, затем запустите run-agent.bat заново. "
+                    + "Тот же токен укажите на сервере: "
+                    + "application.label-printing.agent-token.");
+            return;
+        }
+
         HttpServer server;
 
         try {
             server = HttpServer.create(
-                    new InetSocketAddress(InetAddress.getLoopbackAddress(), config.port()),
+                    config.bindAll()
+                            ? new InetSocketAddress(config.port())
+                            : new InetSocketAddress(
+                                    InetAddress.getLoopbackAddress(),
+                                    config.port()
+                            ),
                     0
             );
         } catch (java.net.BindException exception) {
-            log("Порт 127.0.0.1:" + config.port() + " уже занят: агент печати "
+            log("Порт " + config.port() + " уже занят: агент печати "
                     + "уже запущен в другом окне. Закройте прежнее окно "
                     + "run-agent.bat и запустите это заново. Если окна нет — "
                     + "найдите процесс java в Диспетчере задач и завершите его.");
@@ -152,7 +182,10 @@ public final class PrintAgent {
         server.setExecutor(Executors.newFixedThreadPool(4));
         server.start();
 
-        log("Агент печати запущен на 127.0.0.1:" + config.port());
+        log("Агент печати запущен на порту " + config.port()
+                + (config.bindAll()
+                ? " — доступ из локальной сети (проверка по токену)"
+                : " — доступ только с этого компьютера (127.0.0.1)"));
         log("Настройки: " + (configFound ? configFile
                 : "файл не найден — " + configFile));
         log("BarTender: " + describe(config.bartenderPath()));
@@ -186,10 +219,22 @@ public final class PrintAgent {
             return;
         }
 
+        /*
+         * При сетевом доступе готовность закрыта токеном: в ответе
+         * видны пути к BarTender, шаблону и файлу настроек, а это
+         * подсказка для чужого в локальной сети.
+         */
+        if (config.bindAll() && !tokenMatches(exchange, config)) {
+            respond(exchange, 403, "application/json; charset=UTF-8",
+                    "{\"ok\":false,\"message\":\"Неверный токен печати\"}");
+            return;
+        }
+
         String problem = configurationProblem(config);
 
         String body = "{\"ok\":" + (problem == null)
                 + ",\"ready\":" + (problem == null)
+                + ",\"bind\":\"" + (config.bindAll() ? "all" : "loopback") + "\""
                 + ",\"configFile\":\"" + escape(configFile) + "\""
                 + ",\"configFound\":" + configFound
                 + ",\"keys\":\"" + escape(String.join(",", configKeys)) + "\""
@@ -198,6 +243,35 @@ public final class PrintAgent {
                 + ",\"message\":\"" + escape(problem == null ? "" : problem) + "\"}";
 
         respond(exchange, 200, "application/json; charset=UTF-8", body);
+    }
+
+    /**
+     * Совпадает ли токен запроса с настроенным.
+     *
+     * Сравнение посимвольное, без учёта длины: так по времени ответа
+     * нельзя подобрать токен по частям.
+     */
+    private static boolean tokenMatches(HttpExchange exchange, Config config) {
+
+        String expected = config.token();
+
+        if (expected == null || expected.isBlank()) {
+            return true;
+        }
+
+        String given = exchange.getRequestHeaders().getFirst("X-Print-Token");
+
+        if (given == null || given.length() != expected.length()) {
+            return false;
+        }
+
+        int difference = 0;
+
+        for (int i = 0; i < expected.length(); i++) {
+            difference |= expected.charAt(i) ^ given.charAt(i);
+        }
+
+        return difference == 0;
     }
 
     /**
@@ -223,14 +297,10 @@ public final class PrintAgent {
             return;
         }
 
-        if (!config.token().isBlank()) {
-            String given = exchange.getRequestHeaders().getFirst("X-Print-Token");
-
-            if (given == null || !given.equals(config.token())) {
-                respond(exchange, 403, "application/json; charset=UTF-8",
-                        "{\"ok\":false,\"message\":\"Неверный токен печати\"}");
-                return;
-            }
+        if (!tokenMatches(exchange, config)) {
+            respond(exchange, 403, "application/json; charset=UTF-8",
+                    "{\"ok\":false,\"message\":\"Неверный токен печати\"}");
+            return;
         }
 
         String problem = configurationProblem(config);
@@ -714,6 +784,7 @@ public final class PrintAgent {
     private static Config defaults(Map<String, String> values) {
         return new Config(
                 configInt(values, "port", DEFAULT_PORT),
+                bindAll(values.getOrDefault("bind", "loopback")),
                 values.getOrDefault("bartender.path", ""),
                 values.getOrDefault("template.path", ""),
                 values.getOrDefault("printer", ""),
@@ -725,6 +796,27 @@ public final class PrintAgent {
                 configInt(values, "timeout.seconds", DEFAULT_TIMEOUT_SECONDS),
                 values.getOrDefault("token", "")
         );
+    }
+
+    /**
+     * Куда агент принимает подключения.
+     *
+     * loopback (по умолчанию) — только этот компьютер: страница
+     * обращается к агенту из браузера по 127.0.0.1. all — все сетевые
+     * интерфейсы: так агент вызывает сервер приложения, когда браузер
+     * кладовщика не может достучаться до локального адреса (Chrome
+     * блокирует такие запросы). Режим all требует токена: иначе любой
+     * в локальной сети мог бы печатать на этом принтере.
+     */
+    private static boolean bindAll(String value) {
+        String normalized = value == null
+                ? "loopback"
+                : value.trim().toLowerCase(Locale.ROOT);
+
+        return "all".equals(normalized)
+                || "any".equals(normalized)
+                || "0.0.0.0".equals(normalized)
+                || "*".equals(normalized);
     }
 
     /** Срезает метку порядка байтов, которую добавляет Блокнот. */

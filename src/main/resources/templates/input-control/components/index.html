@@ -42,7 +42,13 @@
                 :: topbar}">
         </header>
 
-        <div class="bvk-page">
+        <!--
+            Страница журнала несёт модификатор --wide: семнадцать
+            колонок не вмещаются в обычную ширину раздела, и на
+            широком мониторе вокруг таблицы оставались бы пустые поля
+            при горизонтальной прокрутке внутри неё.
+        -->
+        <div class="bvk-page bvk-page--wide">
 
             <div class="page-head">
 
@@ -81,16 +87,27 @@
             </div>
 
             <!--
-                Внесение записи ведёт на отдельную страницу, а не
-                разворачивает форму над перечнем: реквизитов в строке
-                много, и перечерчивать ради них весь журнал — значит
-                лишить контролёра вида записей, которые он уже внёс.
+                Счётчик неотработанных заявок: цифра у пункта меню
+                и здесь обязана совпадать — это та же выборка
+                (processedAt is null and source = ONEC_IMPORT).
             -->
             <div class="bvk-actions bvk-actions--plain">
 
                 <a class="btn primary"
                    th:href="@{/input-control/components/new}">
                     Добавить запись
+                </a>
+
+                <a class="btn secondary"
+                   th:if="${componentJournalCount != null and componentJournalCount > 0}"
+                   th:href="${unprocessedOnly ?
+                       '/input-control/components?mode=all' :
+                       '/input-control/components'}"
+                   th:text="${unprocessedOnly ?
+                       'Показать все записи журнала' :
+                       'Показать только неотработанные (' + componentJournalCount + ')'
+                   }">
+                    Показать все записи журнала
                 </a>
 
             </div>
@@ -108,6 +125,10 @@
             <form class="bvk-filter"
                   method="get"
                   th:action="@{/input-control/components}">
+
+                <input type="hidden"
+                       name="mode"
+                       th:value="${unprocessedOnly ? 'unprocessed' : 'all'}">
 
                 <div class="bvk-filter__field">
 
@@ -168,7 +189,7 @@
                     </span>
                 </div>
 
-                <div class="bvk-filter__field">
+                <div class="bvk-filter__field bvk-filter__field--wide">
 
                     <label for="filterProductName">
                         Наименование
@@ -276,6 +297,8 @@
                                 <th>Несоответствие</th>
                                 <th>Принятые меры</th>
                                 <th>Контролёр</th>
+                                <th>Источник</th>
+                                <th>Проведена</th>
                                 <th></th>
                             </tr>
 
@@ -363,10 +386,68 @@
                                     Иванов И. И.
                                 </td>
 
+                                <td>
+
+                                    <span class="status draft"
+                                          th:if="${row.source != null and row.source.name() == 'MANUAL'}">
+                        вручную
+                    </span>
+
+                                    <span class="status work"
+                                          th:if="${row.source != null and row.source.name() == 'ONEC_IMPORT'}">
+                        из 1С
+                    </span>
+
+                                    <span class="empty"
+                                          th:if="${row.source == null}">
+                        —
+                    </span>
+
+                                </td>
+
+                                <td>
+
+                                    <span th:if="${row.processedAt != null}"
+                                          th:text="${row.processedLabel}">
+                                        09.09.2026
+                                    </span>
+
+                                    <span class="empty"
+                                          th:unless="${row.processedAt != null}">
+                                        не проведена
+                                    </span>
+
+                                </td>
+
                                 <td class="table-actions">
 
+                                    <!--
+                                        Заявку из 1С ОТКРЫВАЮТ, а не
+                                        проводят одной кнопкой: у
+                                        позиции ещё не внесено ни
+                                        проверенного, ни забракованного
+                                        количества, и отметка о контроле,
+                                        поставленная поверх пустой строки,
+                                        ничего кроме пустой строки не
+                                        зафиксирует. Ссылка ведёт на ту же
+                                        форму журнала, что и «Изменить»,
+                                        уже заполненную реквизитами
+                                        выгрузки; проведение происходит
+                                        её сохранением.
+                                    -->
+                                    <a class="btn primary compact"
+                                       th:href="@{/input-control/components/edit/{id}(id=${row.id})}"
+                                       th:if="${row.processedAt == null
+                                           and row.source != null
+                                           and row.source.name() == 'ONEC_IMPORT'}">
+                                        Открыть
+                                    </a>
+
                                     <a class="btn secondary compact"
-                                       th:href="@{/input-control/components/edit/{id}(id=${row.id})}">
+                                       th:href="@{/input-control/components/edit/{id}(id=${row.id})}"
+                                       th:if="${row.processedAt != null
+                                           or row.source == null
+                                           or row.source.name() != 'ONEC_IMPORT'}">
                                         Изменить
                                     </a>
 

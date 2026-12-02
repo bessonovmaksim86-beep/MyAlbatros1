@@ -56,6 +56,7 @@ import ru.company.production.service.ProductionOrderService;
 import ru.company.production.service.SerialKittingService;
 import ru.company.production.service.OrderSchedulingService;
 import ru.company.production.service.SensorClassifierMatcher;
+import ru.company.production.service.ZnpImportService;
 import org.springframework.web.multipart.MultipartFile;
 import jakarta.servlet.http.HttpSession;
 import ru.company.production.service.checklist.B24TableParser;
@@ -130,6 +131,14 @@ public class DispatcherController {
      * выбираются, поэтому контроллеру нужен доступ к составу.
      */
     private final SerialKittingService serialKittingService;
+
+    /*
+     * Предзаполнение формы группового ЗНП строкой буфера: кнопка
+     * очереди уводит в ту же форму, и реквизиты выгрузки
+     * (номер внешнего учёта, количество, изделие) обязаны приехать
+     * туда сами, а не переписываться диспетчером глазами.
+     */
+    private final ZnpImportService znpImportService;
 
     /**
      * Порядок типов продукции на обзоре отдела.
@@ -982,7 +991,9 @@ public class DispatcherController {
             @RequestParam(name = "group", required = false, defaultValue = "false")
             boolean group,
             @RequestParam(name = "techProcessId", required = false) Long techProcessId,
-            Model model
+            @RequestParam(name = "znpRow", required = false) Long znpRowId,
+            Model model,
+            RedirectAttributes redirectAttributes
     ) {
 
         /*
@@ -1086,6 +1097,48 @@ public class DispatcherController {
              */
             if (!release) {
                 form.setNumber(null);
+            }
+
+            /*
+             * Форма открыта кнопкой очереди импорта: реквизиты строки
+             * выгрузки приезжают в форму сами.
+             *
+             * Номер берётся из 1С: для заказ-комплектующего номер
+             * вводится по данным внешнего учёта, а внешний учёт этих
+             * заказов — именно выгрузка. Изделие подставляется только
+             * при однозначном подборе и только если его вид подходит
+             * выбранному виду заказа: справочник формы ограничен типом,
+             * и значение чужого типа select не показал бы, оставив
+             * диспетчера с пустым полем вместо объяснения.
+             *
+             * Строка могла быть обработана, пока ссылка была открыта,
+             * поэтому предзаполнение не имеет права ронять форму:
+             * диспетчеру нужен заказ, а не стек-трейс, и он впишет
+             * реквизиты сам.
+             */
+            if (znpRowId != null && !release) {
+
+                try {
+                    ZnpImportService.GroupPrefill prefill =
+                            znpImportService.groupPrefill(znpRowId);
+
+                    form.setNumber(prefill.orderNumber());
+                    form.setQuantity(prefill.quantity());
+
+                    if (prefill.fitsKind(ZnpKind.ofNullable(form.getZnpKind()))) {
+                        form.setProductClassifierId(prefill.classifierId());
+                    }
+
+                    model.addAttribute("znpPrefill", prefill);
+                } catch (IllegalArgumentException
+                        | IllegalStateException exception) {
+
+                    redirectAttributes.addFlashAttribute(
+                            "errorMessage", exception.getMessage()
+                    );
+
+                    return "redirect:/dispatcher/znp-import/buffer";
+                }
             }
 
             model.addAttribute("productionOrderForm", form);

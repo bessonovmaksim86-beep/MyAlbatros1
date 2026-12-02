@@ -1,0 +1,500 @@
+<!DOCTYPE html>
+<html lang="ru"
+      xmlns:th="http://www.thymeleaf.org">
+
+<head>
+    <meta charset="UTF-8">
+
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1">
+
+    <title>Буфер необработанных ЗНП</title>
+
+    <link rel="stylesheet"
+          th:href="@{/technology/css/technology.css}">
+
+    <link rel="stylesheet"
+          th:href="@{/dispatcher/css/dispatcher.css}">
+</head>
+
+<body>
+
+<div class="app-shell">
+
+    <aside th:replace="~{dispatcher/fragments/layout
+            :: sidebar('znpImport')}">
+    </aside>
+
+    <main class="main">
+
+        <header th:replace="~{dispatcher/fragments/layout
+                :: topbar}">
+        </header>
+
+        <div class="page-content dispatcher-page">
+
+            <div class="page-head">
+
+                <div class="page-title">
+
+                    <h1>Буфер необработанных ЗНП</h1>
+
+                    <p>
+                        Заказы из выгрузки 1С, ещё не внесённые в
+                        производство. Напротив каждого нужно выбрать
+                        вид: производственный заказ привязывается к
+                        выпуску и датчику, групповой оформляется
+                        отдельной кнопкой.
+                    </p>
+
+                </div>
+
+                <div class="page-head-actions create-actions">
+
+                    <span class="create-actions__label">
+                        Источник
+                    </span>
+
+                    <a class="btn kind-button"
+                       th:href="@{/dispatcher/znp-import}">
+
+                        <span class="kind-button__title">
+                            Добавить выгрузку из 1С
+                        </span>
+
+                    </a>
+
+                    <!--
+                        Очистка буфера целиком: выгрузка бывает не та
+                        (другой период, не тот лист) и очередь проще
+                        занести заново, чем размечать её по строкам.
+                        Обработанные строки не удаляются — под ними уже
+                        производственный заказ, и запись буфера помнит,
+                        из какой выгрузки он взялся.
+                    -->
+                    <form method="post"
+                          th:action="@{/dispatcher/znp-import/buffer/clear}"
+                          th:attr="data-confirm=${
+                              'Удалить из буфера все необработанные и пропущенные ЗНП? '
+                              + 'Обработанные заказы останутся.'
+                          }"
+                          onsubmit="return confirm(this.getAttribute('data-confirm'));">
+
+                        <input th:if="${_csrf != null}"
+                               type="hidden"
+                               th:name="${_csrf.parameterName}"
+                               th:value="${_csrf.token}">
+
+                        <button class="btn danger compact"
+                                type="submit">
+                            Удалить все из буфера
+                        </button>
+
+                    </form>
+
+                </div>
+            </div>
+
+            <div class="alert success"
+                 th:if="${successMessage}"
+                 th:text="${successMessage}">
+            </div>
+
+            <div class="alert danger"
+                 th:if="${errorMessage}"
+                 th:text="${errorMessage}">
+            </div>
+
+            <div class="stats">
+
+                <div class="stat">
+                    <small>Ждут обработки</small>
+
+                    <strong th:text="${znpImportPendingCount ?: 0}">
+                        0
+                    </strong>
+
+                    <span class="trend attention">
+                        Строки, по которым ещё не выбран вид
+                    </span>
+                </div>
+
+                <div class="stat">
+                    <small>Показано в списке</small>
+
+                    <strong th:text="${
+                        queue != null ? #lists.size(queue) : 0
+                    }">
+                        0
+                    </strong>
+
+                    <span class="trend">
+                        Порядок — партия загрузки, затем строка листа
+                    </span>
+                </div>
+
+            </div>
+
+            <section class="card">
+
+                <div class="card-head">
+
+                    <div>
+
+                        <h2>Очередь ЗНП из 1С</h2>
+
+                        <small>
+                            Входящие заказы показываются деревом:
+                            каждый уровень вложенности отступает
+                            от левого края. Привязка дочернего
+                            уровня возможна только после привязки
+                            его родителя — система автоматически
+                            размещает его на соответствующем уровне
+                            дерева головного ЗНП.
+                        </small>
+
+                    </div>
+
+                </div>
+
+                <div class="card-body">
+
+                    <div class="table-wrap">
+
+                        <table class="data-table">
+
+                            <thead>
+                            <tr>
+                                <th>Номер в 1С</th>
+                                <th>Родитель</th>
+                                <th>Изделие и характеристика</th>
+                                <th>Количество</th>
+                                <th>Входящие</th>
+                                <th>Вид</th>
+                                <th>Действия</th>
+                            </tr>
+                            </thead>
+
+                            <tbody>
+
+                            <tr th:if="${
+                                    queue == null
+                                    or #lists.isEmpty(queue)
+                                 }">
+
+                                <td colspan="7" class="empty-table">
+                                    Буфер пуст: загрузите выгрузку
+                                    отчёта «Заказы на производство»
+                                </td>
+
+                            </tr>
+
+                            <!--
+                                Плоский список: каждый узел —
+                                ZnpImportRowView с depth и
+                                attachBlocked.
+                            -->
+                            <tr th:each="node : ${queue}">
+
+                                <td
+                                        th:style="|padding-left:${12 + node.depth() * 22}px|">
+
+                                    <th:block th:if="${node.depth() > 0}">
+                                        <span class="tree-indent">└─ </span>
+                                    </th:block>
+
+                                    <strong th:text="${node.view().orderNumber()}">
+                                        0000007711
+                                    </strong>
+
+                                    <small th:if="${
+                                            node.view().suggestedReason() != null
+                                         }"
+                                         th:text="${node.view().suggestedReason()}"
+                                         class="field-hint">
+                                        количество 5 больше 1
+                                    </small>
+
+                                </td>
+
+                                <td>
+
+                                    <span th:if="${node.view().parentNumber() != null}"
+                                          th:text="${node.view().parentNumber()}">
+                                        0000007710
+                                    </span>
+
+                                    <span th:unless="${
+                                            node.view().parentNumber() != null
+                                         }">
+                                        верхний уровень
+                                    </span>
+
+                                    <small th:if="${
+                                            #lists.size(node.view().rootChain()) > 1
+                                         }"
+                                         th:text="'внутри: '
+                                                  + ${#strings.listJoin(
+                                                      node.view().rootChain(), ' ← '
+                                                  )}"
+                                         class="field-hint">
+                                        внутри: 0000007990 ← 0000007989
+                                    </small>
+
+                                </td>
+
+                                <td>
+
+                                    <span th:text="${node.view().productDisplay()}">
+                                        Блок комбинированный БУЭП-2
+                                    </span>
+
+                                    <br>
+
+                                    <small th:if="${
+                                            node.view().designationHint() != null
+                                            and !#strings.isEmpty(
+                                                node.view().designationHint()
+                                            )
+                                         }"
+                                         th:text="${node.view().designationHint()}"
+                                         class="field-hint">
+                                        468369.012-01-КС
+                                    </small>
+
+                                </td>
+
+                                <td th:text="${node.view().formattedQuantity()}">
+                                    5
+                                </td>
+
+                                <td>
+
+                                    <span th:if="${node.view().hasChildren()}"
+                                          class="status work"
+                                          th:text="${
+                                              #lists.size(node.view().children())
+                                              + ' шт.'
+                                          }">
+                                        2 шт.
+                                    </span>
+
+                                    <span th:unless="${node.view().hasChildren()}">
+                                        —
+                                    </span>
+
+                                    <br>
+
+                                    <small th:if="${node.view().hasChildren()}"
+                                           th:text="${
+                                               #strings.listJoin(
+                                                   node.view().children(), ', '
+                                               )
+                                           }"
+                                           class="field-hint">
+                                        0000007992, 0000008108
+                                    </small>
+
+                                </td>
+
+                                <!-- Выбор вида -->
+                                <td>
+
+                                    <form method="post"
+                                          th:action="@{
+                                              /dispatcher/znp-import/buffer/{id}/kind(
+                                                  id = ${node.view().id()}
+                                              )
+                                          }">
+
+                                        <input th:if="${_csrf != null}"
+                                               type="hidden"
+                                               th:name="${_csrf.parameterName}"
+                                               th:value="${_csrf.token}">
+
+                                        <select name="kind"
+                                                aria-label="Вид заказа">
+
+                                            <option value="UNKNOWN"
+                                                    th:selected="${
+                                                        node.view().kind() == null
+                                                        or node.view().kind().name()
+                                                            == 'UNKNOWN'
+                                                    }">
+                                                Не определён
+                                            </option>
+
+                                            <option th:each="kind : ${kinds}"
+                                                    th:if="${
+                                                        kind.name() != 'UNKNOWN'
+                                                    }"
+                                                    th:value="${kind.name()}"
+                                                    th:text="${kind.displayName}"
+                                                    th:selected="${
+                                                        node.view().kind() != null
+                                                        and node.view().kind().name()
+                                                            == kind.name()
+                                                    }">
+                                                Производственный
+                                            </option>
+
+                                        </select>
+
+                                        <button class="btn secondary compact"
+                                                type="submit">
+                                            Сохранить вид
+                                        </button>
+
+                                    </form>
+
+                                </td>
+
+                                <td>
+
+                                    <div class="table-actions">
+
+                                        <!--
+                                            Производственный заказ:
+                                            привязка доступна только
+                                            если родитель уже обработан
+                                            или отсутствует. Входящие
+                                            блокируются — они привяжутся
+                                            автоматически через головной.
+                                        -->
+                                        <a class="btn primary compact"
+                                           th:if="${
+                                               node.view().kind() != null
+                                               and node.view().kind().name()
+                                                   == 'PRODUCTION'
+                                               and !node.view().attachBlocked()
+                                           }"
+                                           th:href="@{
+                                               /dispatcher/znp-import/buffer/{id}/link(
+                                                   id = ${node.view().id()}
+                                               )
+                                           }">
+                                            Привязать ЗП и датчик
+                                        </a>
+
+                                        <small th:if="${
+                                            node.view().kind() != null
+                                            and node.view().kind().name()
+                                                == 'PRODUCTION'
+                                            and node.view().attachBlocked()
+                                        }"
+                                               class="field-hint">
+                                            привязка через головной
+                                            <span th:text="${node.view().parentNumber()}">
+                                                0000007989
+                                            </span>
+                                        </small>
+
+                                        <!--
+                                            Групповой заказ: переход к
+                                            оформлению.
+                                        -->
+                                        <a class="btn primary compact"
+                                           th:if="${
+                                               node.view().kind() != null
+                                               and node.view().kind().name()
+                                                   == 'GROUP'
+                                           }"
+                                           th:href="@{${node.view().groupFormUrl()}}">
+                                            Оформить групповой ЗНП
+                                        </a>
+
+                                        <form method="post"
+                                              th:if="${
+                                                  node.view().kind() != null
+                                                  and node.view().kind().name()
+                                                      == 'GROUP'
+                                              }"
+                                              th:action="@{
+                                                  /dispatcher/znp-import/buffer/{id}/group-done(
+                                                      id = ${node.view().id()}
+                                                  )
+                                              }"
+                                              th:attr="data-confirm=${
+                                                  'Отметить заказ «' + node.view().orderNumber()
+                                                  + '» оформленным? Нажмите кнопку только после'
+                                                  + ' того, как сохранили форму группового ЗНП.'
+                                              }"
+                                              onsubmit="return confirm(this.getAttribute('data-confirm'));">
+
+                                            <input th:if="${_csrf != null}"
+                                                   type="hidden"
+                                                   th:name="${_csrf.parameterName}"
+                                                   th:value="${_csrf.token}">
+
+                                            <button class="btn secondary compact"
+                                                    type="submit">
+                                                Отметить оформленным
+                                            </button>
+
+                                        </form>
+
+                                        <form method="post"
+                                              th:action="@{
+                                                  /dispatcher/znp-import/buffer/{id}/skip(
+                                                      id = ${node.view().id()}
+                                                  )
+                                              }"
+                                              th:attr="data-confirm=${
+                                                  'Убрать заказ «' + node.view().orderNumber()
+                                                  + '» из очереди, ничего не создавая?'
+                                              }"
+                                              onsubmit="return confirm(this.getAttribute('data-confirm'));">
+
+                                            <input th:if="${_csrf != null}"
+                                                   type="hidden"
+                                                   th:name="${_csrf.parameterName}"
+                                                   th:value="${_csrf.token}">
+
+                                            <input type="hidden"
+                                                   name="note"
+                                                   value="Пропущен диспетчером">
+
+                                            <button class="btn danger compact"
+                                                    type="submit">
+                                                Пропустить
+                                            </button>
+
+                                        </form>
+
+                                    </div>
+
+                                </td>
+
+                            </tr>
+
+                            </tbody>
+                        </table>
+
+                    </div>
+
+                </div>
+            </section>
+
+            <div class="empty-state"
+                 th:if="${queue == null or #lists.isEmpty(queue)}">
+                <h3>Необработанных ЗНП нет</h3>
+
+                <p>
+                    Загрузите выгрузку отчёта «Заказы на производство» —
+                    система разберёт её на блоки, восстановит
+                    подчинённость и покажет здесь очередь. Ни один
+                    заказ не появится в производстве, пока вы выберете
+                    ему вид.
+                </p>
+            </div>
+
+        </div>
+    </main>
+</div>
+
+<th:block th:replace="~{dispatcher/fragments/layout
+        :: commonScripts}">
+</th:block>
+
+</body>
+</html>

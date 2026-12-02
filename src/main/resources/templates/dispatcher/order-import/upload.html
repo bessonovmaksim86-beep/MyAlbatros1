@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="ru"
+      xmlns:th="http://www.thymeleaf.org">
+
+<head>
+    <meta charset="UTF-8">
+
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1">
+
+    <title>Занести ордера из 1С</title>
+
+    <link rel="stylesheet"
+          th:href="@{/technology/css/technology.css}">
+
+    <link rel="stylesheet"
+          th:href="@{/dispatcher/css/dispatcher.css}">
+</head>
+
+<body>
+
+<div class="app-shell">
+
+    <aside th:replace="~{dispatcher/fragments/layout
+            :: sidebar('orderImport')}">
+    </aside>
+
+    <main class="main">
+
+        <header th:replace="~{dispatcher/fragments/layout
+                :: topbar}">
+        </header>
+
+        <div class="page-content dispatcher-page">
+
+            <div class="page-head">
+
+                <div class="page-title">
+
+                    <h1>Занести ордера из 1С</h1>
+
+                    <p>
+                        Выгрузка документа «Поступление товаров и
+                        услуг» разбирается на позиции. Позиция, названная
+                        действующей ячейкой или подсборкой, при
+                        проведении станет черновиком оприходования на
+                        складе; всё остальное уйдёт заявку во входной
+                        контроль БВК. Файл ничего не создаёт, пока
+                        диспетчер не проведёт строку.
+                    </p>
+
+                </div>
+
+                <div class="page-head-actions create-actions">
+
+                    <span class="create-actions__label">
+                        Очередь проведения
+                    </span>
+
+                    <!--
+                        Ссылка на очередь стоит в шапке, а не только в
+                        меню: перед загрузкой диспетчер обязан видеть,
+                        что прошлая выгрузка ещё не проведена, иначе
+                        очередь смешает два документа.
+                    -->
+                    <a class="btn kind-button"
+                       th:href="@{/dispatcher/order-import/buffer}">
+
+                        <span class="kind-button__title">
+                            Необработанные позиции
+                        </span>
+
+                        <span class="kind-button__hint"
+                              th:if="${orderImportPendingCount != null
+                                      and orderImportPendingCount > 0}"
+                              th:text="${orderImportPendingCount}
+                                        + ' шт.'">
+                            12 шт.
+                        </span>
+
+                        <span class="kind-button__hint"
+                              th:unless="${orderImportPendingCount != null
+                                          and orderImportPendingCount > 0}">
+                            очередь пуста
+                        </span>
+
+                    </a>
+
+                </div>
+            </div>
+
+            <div class="alert success"
+                 th:if="${successMessage}"
+                 th:text="${successMessage}">
+            </div>
+
+            <div class="alert danger"
+                 th:if="${errorMessage}"
+                 th:text="${errorMessage}">
+            </div>
+
+            <section class="card">
+
+                <div class="card-head">
+
+                    <div>
+
+                        <h2>Файл выгрузки</h2>
+
+                        <small>
+                            Формат: .xls или .xlsx, сохранённый из окна
+                            документа 1С («Сохранить как…»), а не
+                            вставленный из буфера обмена.
+                        </small>
+
+                    </div>
+
+                </div>
+
+                <div class="card-body">
+
+                    <!--
+                        Форма POST и multipart: загрузка меняет
+                        состояние буфера, и повтор операции кнопкой
+                        «назад» удвоил бы очередь.
+                    -->
+                    <form th:action="@{/dispatcher/order-import/upload}"
+                          method="post"
+                          enctype="multipart/form-data">
+
+                        <input th:if="${_csrf != null}"
+                               type="hidden"
+                               th:name="${_csrf.parameterName}"
+                               th:value="${_csrf.token}">
+
+                        <div class="field">
+
+                            <label for="file">Файл выгрузки</label>
+
+                            <input id="file"
+                                   type="file"
+                                   name="file"
+                                   accept=".xls,.xlsx"
+                                   required>
+
+                            <small class="field-hint">
+                                Одна позиция — одна строка очереди.
+                                Повтор той же позиции того же документа
+                                в очереди не удваивается: такая строка
+                                попадает в счётчик повторов.
+                            </small>
+
+                        </div>
+
+                        <div class="form-actions">
+
+                            <button type="submit" class="btn primary">
+                                Разобрать и положить в буфер
+                            </button>
+
+                            <a class="btn secondary"
+                               th:href="@{/dispatcher/order-import/buffer}">
+                                Открыть буфер
+                            </a>
+                        </div>
+                    </form>
+
+                </div>
+            </section>
+
+            <section class="card">
+
+                <div class="card-head">
+
+                    <div>
+
+                        <h2>Что делает разбор</h2>
+
+                    </div>
+
+                </div>
+
+                <div class="card-body">
+
+                    <div class="table-wrap">
+
+                        <table class="data-table">
+
+                            <thead>
+                            <tr>
+                                <th>Строка блока</th>
+                                <th>Как трактуется</th>
+                            </tr>
+                            </thead>
+
+                            <tbody>
+
+                            <tr>
+                                <td>
+                                    «Поступление товаров и услуг
+                                    00000002262 от 01.11.2017 16:16:26»
+                                </td>
+                                <td>
+                                    Начало блока позиции. Выгрузка
+                                    печатает каждую позицию вертикальным
+                                    блоком, и весь блок читается как
+                                    одна позиция очереди. Фраза этой
+                                    строки сохраняется целиком и
+                                    уходит в примечание созданного
+                                    документа — по ней позицию находят
+                                    в 1С
+                                </td>
+                            </tr>
+
+                            <tr>
+                                <td>
+                                    «Поступление товаров из переработки
+                                    00000000538 от …» без накладной
+                                </td>
+                                <td>
+                                    Тот же блок, но без товарной
+                                    накладной: позицию не на что
+                                    оформлять, и в очередь она не
+                                    попадает. Их число называется в
+                                    итоге загрузки — файл прочитан
+                                    целиком, а не обрезан
+                                </td>
+                            </tr>
+
+                            <tr>
+                                <td>
+                                    «Винт М4х12 А4» — первая строка
+                                    после заголовка блока
+                                </td>
+                                <td>
+                                    Наименование позиции. Сверяется со
+                                    справочником действующих ячеек:
+                                    найдена одна — позиция идёт складу;
+                                    не найдена или найдено несколько —
+                                    уходит БВК, а ячейку можно
+                                    назначить вручную
+                                </td>
+                            </tr>
+
+                            <tr>
+                                <td>
+                                    «ТД &quot;Суперболт&quot;» —
+                                    следующий текст блока
+                                </td>
+                                <td>
+                                    Поставщик. Ищется в справочнике
+                                    склада по нормализованному
+                                    написанию; нового поставщика импорт
+                                    заводит в справочнике сам
+                                </td>
+                            </tr>
+
+                            <tr>
+                                <td>
+                                    «01.11.2017 16:16:26» — строка с
+                                    одной датой
+                                </td>
+                                <td>
+                                    Первая дата блока — дата
+                                    поступления, вторая — дата товарной
+                                    накладной; ей подписывается
+                                    создаваемый документ
+                                </td>
+                            </tr>
+
+                            <tr>
+                                <td>
+                                    «Т15167», «ТН №Т15167»
+                                </td>
+                                <td>
+                                    Номер товарной накладной — он же
+                                    номер документа-основания в очереди
+                                    и в приходном ордере. Блок без
+                                    такого номера в очередь не
+                                    заносится
+                                </td>
+                            </tr>
+
+                            <tr>
+                                <td>
+                                    «Основной договор», «договор
+                                    055/08-Т/02/08 от 09.01.08»
+                                </td>
+                                <td>
+                                    Строка договора: в выгрузке она
+                                    есть не у каждого документа, поэтому
+                                    в реквизиты позиции не берётся
+                                </td>
+                            </tr>
+
+                            <tr>
+                                <td>
+                                    «Ячейка ЯПР56, подсборка»
+                                </td>
+                                <td>
+                                    Признак «Подсборка» сохраняется в
+                                    строке и попадает в примечание
+                                    черновика: подсборка ещё не принята
+                                    складом как готовая ячейка
+                                </td>
+                            </tr>
+
+                            <tr>
+                                <td>
+                                    «Изм. 3», «изм.3» внутри
+                                    наименования
+                                </td>
+                                <td>
+                                    Номер изменения: уходит в черновик
+                                    оприходования, потому что склад
+                                    различает партии одного изделия
+                                    именно по нему
+                                </td>
+                            </tr>
+
+                            <tr>
+                                <td>
+                                    Количество (например «-4,000»)
+                                </td>
+                                <td>
+                                    Берётся из числовой колонки блока по
+                                    модулю: выгрузка считает приход
+                                    отрицательным числом. Дробное
+                                    округляется вверх — ячейку нельзя
+                                    принять половиной
+                                </td>
+                            </tr>
+
+                            </tbody>
+                        </table>
+
+                    </div>
+
+                </div>
+            </section>
+
+        </div>
+    </main>
+</div>
+
+<th:block th:replace="~{dispatcher/fragments/layout
+        :: commonScripts}">
+</th:block>
+
+</body>
+</html>

@@ -53,6 +53,12 @@ public class InputControlComponentController {
     /**
      * Перечень записей журнала с отбором и формой новой строки.
      *
+     * По умолчанию показываются только неотработанные заявки: весь
+     * журнал — тысячи строк, и контролёр, которому нужно разобрать
+     * очередь, не должен пробираться сквозь архив, чтобы увидеть
+     * работу. {@code mode=all} возвращает полный перечень (например,
+     * для сверки с бумажным журналом).
+     *
      * Отбор читают строкой и разбирают вручную: пустой
      * {@code <option value="">} приходит пустой строкой, а не отсутствием
      * параметра, и прямое связывание с {@code Long} или датой прервало бы
@@ -65,12 +71,16 @@ public class InputControlComponentController {
             @RequestParam(name = "dateTo", required = false) String dateToValue,
             @RequestParam(name = "supplierId", required = false) String supplierValue,
             @RequestParam(name = "productName", required = false) String productNameValue,
+            @RequestParam(name = "mode", required = false) String modeValue,
             Model model
     ) {
         LocalDate dateFrom = parseDate(dateFromValue);
         LocalDate dateTo = parseDate(dateToValue);
         Long supplierId = parseId(supplierValue);
         String productName = blankToNull(productNameValue);
+
+        boolean showAll = "all".equalsIgnoreCase(blankToNull(modeValue));
+        boolean unprocessedOnly = !showAll;
 
         model.addAttribute("activePage", "components");
 
@@ -80,7 +90,8 @@ public class InputControlComponentController {
                         startOfDay(dateFrom),
                         endOfDay(dateTo),
                         supplierId,
-                        productName
+                        productName,
+                        unprocessedOnly
                 )
         );
 
@@ -94,6 +105,7 @@ public class InputControlComponentController {
         model.addAttribute("filterDateTo", dateToValue);
         model.addAttribute("filterSupplierId", supplierId);
         model.addAttribute("filterProductName", productName);
+        model.addAttribute("unprocessedOnly", unprocessedOnly);
         model.addAttribute(
                 "searchApplied",
                 dateFrom != null
@@ -259,6 +271,10 @@ public class InputControlComponentController {
      * открываться предпросмотром или повторяться кнопкой «назад».
      * Возврат — redirect'ом с flash-сообщением, чтобы повторный F5 не
      * удалял следующую строку.
+     *
+     * Удаление заявки из выгрузки возвращает позицию диспетчеру в
+     * очередь импорта — об этом и говорит сообщение: без него
+     * проведённая строка исчезла бы из системы незаметно.
      */
     @PostMapping("/{id}/delete")
     public String delete(
@@ -266,13 +282,51 @@ public class InputControlComponentController {
             RedirectAttributes redirectAttributes
     ) {
         try {
-            journalService.delete(id);
+            boolean returnedToQueue = journalService.delete(id);
 
             redirectAttributes.addFlashAttribute(
                     "successMessage",
-                    "Запись удалена из журнала"
+                    returnedToQueue
+                            ? "Запись удалена из журнала, позиция возвращена "
+                                    + "в очередь импорта"
+                            : "Запись удалена из журнала"
             );
         } catch (EntityNotFoundException exception) {
+            redirectAttributes.addFlashAttribute("errorMessage", exception.getMessage());
+        }
+
+        return "redirect:/input-control/components";
+    }
+
+    /**
+     * Провести заявку: контролёр подтверждает, что позицию разобрал.
+     *
+     * POST, а не GET: проведение подписывает строку человеком и
+     * моментом, и ссылка на него не должна открываться предпросмотром
+     * или повторяться кнопкой «назад».
+     *
+     * Работает только по неотработанной строке: повторное нажатие
+     * отказывает, иначе вторая подпись перезаписала бы первую, и
+     * журнал потерял бы, кто вёл контроль.
+     */
+    @PostMapping("/{id}/process")
+    public String process(
+            @PathVariable("id") Long id,
+            Authentication authentication,
+            RedirectAttributes redirectAttributes
+    ) {
+        try {
+            journalService.markProcessed(id, currentUser(authentication));
+
+            redirectAttributes.addFlashAttribute(
+                    "successMessage",
+                    "Заявка проведена: отметка о контроле поставлена"
+            );
+        } catch (
+                EntityNotFoundException
+                | IllegalArgumentException
+                | IllegalStateException exception
+        ) {
             redirectAttributes.addFlashAttribute("errorMessage", exception.getMessage());
         }
 

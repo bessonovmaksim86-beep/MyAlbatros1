@@ -1,0 +1,92 @@
+package ru.company.production.repository;
+
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+import org.springframework.stereotype.Repository;
+import ru.company.production.entity.ZnpImportRow;
+import ru.company.production.entity.ZnpImportStatus;
+
+import java.util.Collection;
+import java.util.List;
+
+/**
+ * Буфер необработанных ЗНП из выгрузки 1С.
+ *
+ * Основной список раздела — строки в статусе PENDING в порядке
+ * импорта; строки родителя читаются разом (fetch join), иначе
+ * открытая страница перечня ходила бы в базу на каждую вложенную
+ * строку.
+ */
+@Repository
+public interface ZnpImportRowRepository extends JpaRepository<ZnpImportRow, Long> {
+
+    @Query("""
+            select row
+            from ZnpImportRow row
+            left join fetch row.parentRow parent
+            left join fetch row.productionOrder created
+            where row.status = :status
+            order by row.batchKey asc, row.lineNo asc
+            """)
+    List<ZnpImportRow> findByStatusOrdered(
+            @Param("status") ZnpImportStatus status
+    );
+
+    List<ZnpImportRow> findByStatusAndOrderNumberIn(
+            ZnpImportStatus status,
+            List<String> orderNumbers
+    );
+
+    /**
+     * Есть ли в буфере необработанная строка с таким номером заказа.
+     *
+     * Нужна проверка при импорте: повторная загрузка того же файла
+     * не должна удваивать очередь, а дубль в обработанных строках
+     * безвреден — его диспетчер уже разнёс.
+     */
+    boolean existsByStatusAndOrderNumber(
+            ZnpImportStatus status,
+            String orderNumber
+    );
+
+    long countByStatus(ZnpImportStatus status);
+
+    /**
+     * Строки указанной партии: отмена загрузки убирает из буфера
+     * ровно те строки, которые она же и добавила.
+     */
+    List<ZnpImportRow> findByBatchKey(String batchKey);
+
+    /**
+     * Всё, что ещё не стало заказом — «очистить буфер».
+     *
+     * Обработанные строки в выборку не входят: под ними создан
+     * производственный заказ, и запись буфера остаётся единственным
+     * свидетельством того, из какой выгрузки заказ появился. Пустая
+     * ссылка на заказ проверяется вместе со статусом и страхует от
+     * удаления строки, которая уже к заказу привязана.
+     */
+    @Query("""
+            select row
+            from ZnpImportRow row
+            where row.status in (
+                ru.company.production.entity.ZnpImportStatus.PENDING,
+                ru.company.production.entity.ZnpImportStatus.SKIPPED
+            )
+              and row.productionOrder is null
+            order by row.id asc
+            """)
+    List<ZnpImportRow> findUnprocessed();
+
+    /**
+     * Строки, подчинённые строкам из перечня — потомки удаляемых.
+     *
+     * Подчинённость хранится ссылкой на строку буфера
+     * ({@code parent_row_id}), поэтому перед удалением родителей
+     * потомков обязаны отцепить: иначе внешний ключ не отдаст удалить
+     * строку, под которой висит пропущенная строка или уже оформленный
+     * заказ.
+     */
+    List<ZnpImportRow> findByParentRowIdIn(Collection<Long> parentIds);
+}

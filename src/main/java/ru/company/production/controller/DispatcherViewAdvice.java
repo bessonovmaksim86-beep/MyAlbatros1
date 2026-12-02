@@ -11,7 +11,9 @@ import ru.company.production.entity.ZnpKind;
 import ru.company.production.repository.ProductionOrderRepository;
 import ru.company.production.repository.UserRepository;
 import ru.company.production.service.CustomerService;
+import ru.company.production.service.OrderImportService;
 import ru.company.production.service.OrderPriorityService;
+import ru.company.production.service.ZnpImportService;
 
 import java.util.Locale;
 
@@ -22,7 +24,9 @@ import java.util.Locale;
 @ControllerAdvice(
         assignableTypes = {
                 DispatcherController.class,
-                DispatcherPriorityController.class
+                DispatcherPriorityController.class,
+                DispatcherZnpImportController.class,
+                DispatcherOrderImportController.class
         }
 )
 @RequiredArgsConstructor
@@ -32,6 +36,8 @@ public class DispatcherViewAdvice {
     private final CustomerService customerService;
     private final OrderPriorityService orderPriorityService;
     private final ProductionOrderRepository productionOrderRepository;
+    private final ZnpImportService znpImportService;
+    private final OrderImportService orderImportService;
 
     @ModelAttribute
     public void addCurrentUser(
@@ -80,6 +86,21 @@ public class DispatcherViewAdvice {
                 productionOrderRepository.countActiveByKinds(
                         ZnpKind.groupKinds()
                 )
+        );
+
+        /*
+         * Счётчик необработанных ЗНП из выгрузок 1С — тот же случай:
+         * пункт «Импорт ЗНП из 1С» виден во всём меню, а цифра обязана
+         * совпадать с длиной очереди, которую показывает раздел.
+         */
+        model.addAttribute(
+                "znpImportPendingCount",
+                znpImportService.pendingCount()
+        );
+
+        model.addAttribute(
+                "orderImportPendingCount",
+                orderImportService.pendingCount()
         );
 
         if (authentication == null

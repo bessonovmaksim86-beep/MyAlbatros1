@@ -1,5 +1,7 @@
 package ru.company.production.service;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -10,11 +12,18 @@ import ru.company.production.entity.CellReceivingBatch;
 
 import java.io.BufferedWriter;
 import java.io.IOException;
+import java.net.ConnectException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermission;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
@@ -59,6 +68,9 @@ public class LabelPrintService {
 
     private static final Charset UTF_16LE = StandardCharsets.UTF_16LE;
 
+    /** Разбор ответа агента: {"ok":true,"printed":N} или {"ok":false,"message":"..."}. */
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
     private final LabelPrintProperties properties;
 
     /**
@@ -74,9 +86,12 @@ public class LabelPrintService {
     void logConfiguration() {
         String problem = configurationProblem();
 
-        log.info("Печать этикеток: enabled={}, bartender-path={}, "
+        log.info("Печать этикеток: enabled={}, agent-url={}, bartender-path={}, "
                         + "template-path={}, готовность={}",
                 properties.isEnabled(),
+                properties.hasAgent()
+                        ? describe(properties.agentBaseUrl())
+                        : "не задан (печать серверным BarTender)",
                 describe(properties.getBartenderPath()),
                 describe(properties.getTemplatePath()),
                 problem == null ? "настроена" : "нет: " + problem);
@@ -93,16 +108,14 @@ public class LabelPrintService {
     public LabelPrintResult printBatch(CellReceivingBatch batch) {
 
         /*
-         * При настроенном агенте печать идёт с рабочего места: серверный
-         * BarTender здесь ни при чём, и запускать его нельзя — этикетки
-         * вышли бы на другом принтере. Страница в этом случае печатает
-         * через агента сама.
+         * Настроенный агент означает, что BarTender и принтер стоят на
+         * рабочем месте кладовщика: серверный bartend.exe здесь ни при
+         * чём, и запускать его нельзя — этикетки вышли бы на другом
+         * принтере. Задание уходит агенту по сети, а тот печатает
+         * локально.
          */
         if (properties.hasAgent()) {
-            return LabelPrintResult.failed(
-                    "Печать выполняется агентом на рабочем месте — "
-                            + "обновите страницу и повторите"
-            );
+            return printViaAgent(batch);
         }
 
         List<String> numbers = batch.fullNumbers();
@@ -161,6 +174,168 @@ public class LabelPrintService {
     }
 
     /**
+     * Печатает партию через агент на рабочем месте.
+     *
+     * Сервер обращается к агенту по сети и ждёт ответа. Такой путь
+     * выбран вместо вызова из браузера: Chrome блокирует запросы со
+     * страницы, открытой по http-адресу сервера, к локальному
+     * 127.0.0.1 (Private Network Access), и печать переставала
+     * работать без всякой ошибки на экране. Серверный вызов — обычный
+     * HTTP между двумя машинами, браузер в нём не участвует.
+     *
+     * Ответ агента разбирается как JSON: {@code {"ok":true,"printed":N}}
+     * или {@code {"ok":false,"message":"..."}}. Сообщение агента
+     * передаётся оператору как есть — оно уже объясняет, какого ключа
+     * в agent.properties не хватает.
+     */
+    private LabelPrintResult printViaAgent(CellReceivingBatch batch) {
+
+        List<String> numbers = batch.fullNumbers();
+
+        if (numbers.isEmpty()) {
+            return LabelPrintResult.failed(
+                    "В партии нет номеров — печатать нечего"
+            );
+        }
+
+        String problem = configurationProblem();
+
+        if (problem != null) {
+            return LabelPrintResult.failed(problem);
+        }
+
+        String classifier = batch.getCellClassifier() == null
+                ? ""
+                : String.valueOf(batch.getCellClassifier().getCode());
+        String name = batch.getCellClassifier() == null
+                ? ""
+                : safe(batch.getCellClassifier().getDisplayName());
+
+        boolean showText = batch.getCellClassifier() != null
+                && batch.getCellClassifier().isPrintNumberOverQr();
+
+        StringBuilder body = new StringBuilder();
+
+        for (String number : numbers) {
+            body.append("number=").append(number).append('\n');
+        }
+
+        body.append("classifier=").append(classifier).append('\n');
+        body.append("name=").append(name).append('\n');
+        body.append("order=").append(safe(batch.getIncomingOrderNumber())).append('\n');
+        body.append("showText=").append(showText ? "1" : "0").append('\n');
+        body.append("copies=").append(copies()).append('\n');
+        body.append("batchId=").append(batch.getId()).append('\n');
+
+        /*
+         * Ждём дольше, чем агент ждёт BarTender: иначе сервер сдастся
+         * первым, оператор увидит «нет ответа», а этикетки напечатаются
+         * — и повторное нажатие выпустит дубли.
+         */
+        int waitSeconds = Math.max(30, properties.getTimeoutSeconds()) + 30;
+
+        HttpRequest request = HttpRequest.newBuilder()
+                .uri(URI.create(properties.agentBaseUrl() + "/print"))
+                .timeout(Duration.ofSeconds(waitSeconds))
+                .header("Content-Type", "text/plain; charset=UTF-8")
+                .POST(HttpRequest.BodyPublishers.ofString(
+                        body.toString(), StandardCharsets.UTF_8))
+                .build();
+
+        if (!agentToken().isEmpty()) {
+            request = HttpRequest.newBuilder()
+                    .uri(URI.create(properties.agentBaseUrl() + "/print"))
+                    .timeout(Duration.ofSeconds(waitSeconds))
+                    .header("Content-Type", "text/plain; charset=UTF-8")
+                    .header("X-Print-Token", agentToken())
+                    .POST(HttpRequest.BodyPublishers.ofString(
+                            body.toString(), StandardCharsets.UTF_8))
+                    .build();
+        }
+
+        try {
+            HttpClient client = HttpClient.newBuilder()
+                    .connectTimeout(Duration.ofSeconds(10))
+                    .build();
+
+            HttpResponse<String> response = client.send(
+                    request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8)
+            );
+
+            if (response.statusCode() == 403) {
+                return LabelPrintResult.failed(
+                        "Агент печати отклонил задание: неверный токен. "
+                                + "Сверьте token в agent.properties на рабочем "
+                                + "месте и application.label-printing.agent-token "
+                                + "на сервере."
+                );
+            }
+
+            if (response.statusCode() != 200) {
+                return LabelPrintResult.failed(
+                        "Агент печати ответил кодом " + response.statusCode()
+                                + " — проверьте print-agent.log на рабочем месте"
+                );
+            }
+
+            JsonNode result = MAPPER.readTree(response.body());
+
+            if (!result.path("ok").asBoolean(false)) {
+                String message = result.path("message").asText("");
+
+                return LabelPrintResult.failed(message.isBlank()
+                        ? "Агент печати не напечатал этикетки — "
+                        + "проверьте print-agent.log на рабочем месте"
+                        : message);
+            }
+
+            int printed = result.path("printed").asInt(numbers.size() * copies());
+
+            return LabelPrintResult.printed(
+                    printed,
+                    "Печать отправлена агенту рабочего места: " + printed
+                            + " этикеток по номерам " + batch.getNumberRangeLabel()
+            );
+        } catch (ConnectException exception) {
+            String url = properties.agentBaseUrl();
+
+            String hint = isLocalAddress(url)
+                    ? " Адрес указывает на сам сервер (127.0.0.1) — если "
+                    + "агент стоит на другом компьютере, укажите в "
+                    + "application.label-printing.agent-url его IP, например "
+                    + "http://10.0.0.55:7788."
+                    : " Проверьте, что run-agent.bat запущен на рабочем месте "
+                    + "кладовщика и его окно не закрыто, а порт разрешён в "
+                    + "брандмауэре Windows.";
+
+            return LabelPrintResult.failed(
+                    "Агент печати не отвечает по адресу " + url + "." + hint
+            );
+        } catch (HttpTimeoutException exception) {
+            return LabelPrintResult.failed(
+                    "Агент печати не ответил за " + waitSeconds + " с. "
+                            + "BarTender мог не завершиться — проверьте, вышел ли "
+                            + "лист, и только потом повторяйте печать."
+            );
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+
+            return LabelPrintResult.failed(
+                    "Ожидание ответа агента прервано — проверьте, вышел ли лист"
+            );
+        } catch (IOException exception) {
+            log.error("Не удалось вызвать агент печати {}",
+                    properties.agentBaseUrl(), exception);
+
+            return LabelPrintResult.failed(
+                    "Не удалось связаться с агентом печати по адресу "
+                            + properties.agentBaseUrl() + ": "
+                            + exception.getMessage()
+            );
+        }
+    }
+
+    /**
      * Готовность печати и причина неготовности одним выражением.
      *
      * Текст возвращает не «ошибка конфигурации», а конкретную настройку:
@@ -176,11 +351,22 @@ public class LabelPrintService {
 
         /*
          * При настроенном агенте серверный BarTender не нужен: печать
-         * выполняет компьютер кладовщика. Доступность агента проверяет
-         * страница из браузера — сервер до 127.0.0.1 рабочего места
-         * не достанет, поэтому проверять её здесь бессмысленно.
+         * выполняет компьютер кладовщика, и сервер вызывает агент по
+         * сети. Проверяем только сам адрес — доступность агента
+         * выяснится при печати, а держать кнопку заблокированной из-за
+         * выключенного на минуту рабочего места нельзя.
          */
         if (properties.hasAgent()) {
+
+            String url = properties.agentBaseUrl();
+
+            if (!url.startsWith("http://") && !url.startsWith("https://")) {
+                return "Адрес агента печати задан без схемы: «" + url
+                        + "». Укажите полностью, например "
+                        + "http://10.0.0.55:7788, в "
+                        + "application.label-printing.agent-url.";
+            }
+
             return null;
         }
 
@@ -228,6 +414,19 @@ public class LabelPrintService {
     /** Каталог печати доступен — проверка для подсказки на странице. */
     public boolean isReady() {
         return configurationProblem() == null;
+    }
+
+    /**
+     * Указывает ли адрес на этот же компьютер.
+     *
+     * Нужно только для подсказки в ошибке: локальный адрес — частая
+     * причина «агент не отвечает», когда приложение перенесли на
+     * сервер, а настройку оставили от разработки.
+     */
+    private static boolean isLocalAddress(String url) {
+        return url.contains("127.0.0.1")
+                || url.contains("localhost")
+                || url.contains("[::1]");
     }
 
     /** true — печать выполняет агент на рабочем месте кладовщика. */

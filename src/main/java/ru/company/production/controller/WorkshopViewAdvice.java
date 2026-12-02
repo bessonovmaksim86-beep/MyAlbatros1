@@ -8,6 +8,7 @@ import org.springframework.web.bind.annotation.ControllerAdvice;
 import org.springframework.web.bind.annotation.ModelAttribute;
 import ru.company.production.entity.AppUser;
 import ru.company.production.repository.UserRepository;
+import ru.company.production.service.InputControlComponentService;
 import ru.company.production.service.InputControlService;
 import ru.company.production.service.PendingDefectService;
 import ru.company.production.service.RepairKittingService;
@@ -91,6 +92,7 @@ public class WorkshopViewAdvice {
     private final UserRepository userRepository;
     private final WorkshopStaffService staffService;
     private final InputControlService inputControlService;
+    private final InputControlComponentService componentJournalService;
     private final PendingDefectService pendingDefectService;
     private final ReworkReturnService reworkReturnService;
     private final RepairKittingService repairKittingService;
@@ -137,6 +139,14 @@ public class WorkshopViewAdvice {
          * нему в th:if.
          */
         model.addAttribute("btkRepairKittingCount", 0L);
+
+        /*
+         * Признак мастера бюро: по нему шаблоны этого модуля (сотрудники,
+         * календарь) выбирают панель бюро вместо цеховой. Значение
+         * проставляется и до проверки аутентификации — шаблоны обращаются
+         * к нему в th:if.
+         */
+        model.addAttribute("isBvkMaster", false);
 
         if (authentication == null
                 || !authentication.isAuthenticated()
@@ -258,6 +268,25 @@ public class WorkshopViewAdvice {
         model.addAttribute("canScrap", canScrap);
 
         if (bvkModule) {
+            /*
+             * Мастер бюро работает в двух адресах: его люди, календарь и
+             * очередь работ живут здесь, а партии — в /input-control.
+             * Цеховая панель ему не нужна ни там, ни здесь: меню бюро
+             * уже содержит и руководящие пункты, и реестры, поэтому
+             * страницы сотрудников и календаря рисуют панель бюро (по
+             * признаку isBvkMaster в самих шаблонах).
+             *
+             * Счётчики бюро при этом считает этот совет: меню бюро
+             * рисуется на цеховом адресе, а InputControlViewAdvice к
+             * цеховым контроллерам не подключён — два совета на одном
+             * контроллере перезаписывали бы currentUser.
+             */
+            model.addAttribute("isBvkMaster", true);
+
+            model.addAttribute(
+                    "awaitingControlCount",
+                    inputControlService.countAwaiting()
+            );
             model.addAttribute(
                     "inWorkCount", inputControlService.countInWork()
             );
@@ -265,7 +294,12 @@ public class WorkshopViewAdvice {
                     "returnCount", inputControlService.countReturns()
             );
             model.addAttribute(
-                    "quarantineCount", inputControlService.countQuarantine()
+                    "componentJournalCount",
+                    componentJournalService.countUnprocessedImported()
+            );
+            model.addAttribute(
+                    "repairKittingCount",
+                    repairKittingService.countRepairKittingOrders()
             );
         }
 
@@ -334,8 +368,14 @@ public class WorkshopViewAdvice {
                 ? staffService.unitScope(supervisor)
                 : List.of();
 
+        /*
+         * Цифра у пункта «Сотрудники» — те, за кем не закреплено ни
+         * операции, ни рабочего места: это работа руководителя, а не
+         * штатная численность. Посаженный на операцию сотрудник цифрой
+         * не светится, и ноль у пункта означает «всё закреплено».
+         */
         model.addAttribute("staffCount",
-                canViewUnit ? staffService.findEmployees(scope).size() : 0
+                canViewUnit ? staffService.countUnboundEmployees(scope) : 0L
         );
         model.addAttribute(
                 "unitOperationCount",

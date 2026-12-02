@@ -99,11 +99,16 @@ public class RepairKittingService {
     }
 
     /**
-     * Число таких заказов — счётчик кнопки обзора и пункта меню БВК.
+     * Неоткомплектованные заказы БВК — счётчик кнопки обзора и пункта
+     * меню.
+     *
+     * Скомплектованный заказ бюро уже закрыл: он остаётся в перечне для
+     * просмотра, но цифры в меню не стоит — цифра отвечает на вопрос
+     * «сколько ещё разобрать», а не «сколько заказов было».
      */
     @Transactional(readOnly = true)
     public long countRepairKittingOrders() {
-        return countRepairKittingOrders(BVK_UNIT_CODE);
+        return countPendingRepairKittingOrders(BVK_UNIT_CODE);
     }
 
     /**
@@ -117,11 +122,12 @@ public class RepairKittingService {
     }
 
     /**
-     * Число заказов БТК — счётчик кнопки обзора и пункта меню.
+     * Неоткомплектованные заказы БТК — счётчик кнопки обзора и пункта
+     * меню (то же правило, что у {@link #countRepairKittingOrders()}).
      */
     @Transactional(readOnly = true)
     public long countBtkRepairKittingOrders() {
-        return countRepairKittingOrders(BTK_UNIT_CODE);
+        return countPendingRepairKittingOrders(BTK_UNIT_CODE);
     }
 
     /**
@@ -142,16 +148,25 @@ public class RepairKittingService {
     }
 
     /**
-     * Тот же отбор количеством.
+     * Неоткомплектованные заказы того же отбора — цифра пункта меню.
+     *
+     * Считается списком и сверкой состава, а не {@code count(*)}:
+     * признак «Скомплектовано» производный (см.
+     * {@link #completedOrderIds}) и в заказе не хранится, поэтому в
+     * SQL его не отсечь. Заказов «в работе» у бюро десятки, а состав
+     * читается одним пакетным запросом, — цена та же, что у перечня
+     * раздела, который меню и повторяет.
      */
     @Transactional(readOnly = true)
-    public long countRepairKittingOrders(String unitCode) {
-        return productionOrderRepository.countRepairKittingOrders(
-                ProductionOrderStatus.IN_WORK,
-                ZnpKind.repairKinds(),
-                KITTING_TYPE_CODES,
-                List.of(unitCode)
-        );
+    public long countPendingRepairKittingOrders(String unitCode) {
+
+        List<ProductionOrder> orders = findRepairKittingOrders(unitCode);
+
+        if (orders.isEmpty()) {
+            return 0L;
+        }
+
+        return orders.size() - completedOrderIds(orders).size();
     }
 
     /**
