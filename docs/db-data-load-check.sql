@@ -30,8 +30,10 @@ SET SESSION group_concat_max_len = 1048576;
 --      znp_import_rows       13 строк
 --      Если после какой-то таблицы счётчик = 0 — загрузка оборвалась.
 -- ------------------------------------------------------------
+--    Внимание: алиас назван rows_cnt, а не rows -- ROWS в MySQL 8.0
+--    зарезервировано, "AS rows" даёт ERROR 1064.
 SELECT 
-  'product_classifier'    AS tbl, COUNT(*) AS rows, MIN(id) AS min_id, MAX(id) AS max_id
+  'product_classifier'    AS tbl, COUNT(*) AS rows_cnt, MIN(id) AS min_id, MAX(id) AS max_id
 FROM product_classifier
 UNION ALL
 SELECT 'product_serials',       COUNT(*), MIN(id), MAX(id) FROM product_serials
