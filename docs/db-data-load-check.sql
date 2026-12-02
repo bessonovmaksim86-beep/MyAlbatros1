@@ -65,6 +65,63 @@ SELECT 'production_order_items', id, product_classifier_id FROM production_order
 UNION ALL
 SELECT 'order_import_rows',      id, classifier_id           FROM order_import_rows WHERE classifier_id = 1908;
 
+-- 0.3. ТОЧНЫЕ сироты: какая строка какой таблицы ссылается на
+--      отсутствующий product_classifier. Нужен ID, а не счётчик:
+--      по нему видно, какого классификатора не хватает в базе.
+--      Обходит ВСЕ колонки с FK на product_classifier, включая
+--      те, в имени которых нет слова classifier (system_components.
+--      system_id, classifier_inclusion.owner_id/target_id).
+-- Динамический вариант (требует выбранной базы: USE production_system;).
+-- Вывод: таблица.колонка | id строки | id отсутствующего классификатора
+SET @sql = (SELECT GROUP_CONCAT(q ORDER BY q SEPARATOR ' UNION ALL ')
+            FROM (
+                SELECT CONCAT(
+                    'SELECT ''', k.table_name, '.', k.column_name, ''' AS ref_column, ',
+                    't.id AS row_id, t.`', k.column_name, '` AS missing_id FROM `',
+                    k.table_name, '` t WHERE t.`', k.column_name, '` IS NOT NULL ',
+                    'AND NOT EXISTS (SELECT 1 FROM product_classifier p ',
+                    'WHERE p.id = t.`', k.column_name, '`)') AS q
+                FROM information_schema.key_column_usage k
+                WHERE k.table_schema = DATABASE()
+                  AND k.referenced_table_name = 'product_classifier'
+                GROUP BY k.table_name, k.column_name
+            ) x);
+PREPARE stmt FROM @sql;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;
+
+-- 0.4. Дырки в нумерации product_classifier: id, которые идут сразу
+--      после существующего, но самих их нет (первая ячейка каждой дыры).
+--      ВАЖНО: дырки -- это НОРМА, а не признак недолива. Позиции
+--      классификатора удаляют из интерфейса, и история id рвётся.
+--      Локально дырок четыре: 1101, 1122, 1359, 1376 (при id 1001-1909).
+--      Смысл запроса один: если интересующий id (например 1908) попал
+--      в этот список -- записью классификатора в базе действительно
+--      отсутствует и её надо восстанавливать из дампа (см. 0.5).
+--      Если id в списке есть, а разделы 1 и 0.1 показывают полные
+--      счётчики -- загрузка не обрывалась, сироты были в исходных данных.
+SELECT seq.id AS missing_id
+FROM (
+    SELECT a.id + 1 AS id
+    FROM product_classifier a
+    WHERE NOT EXISTS (SELECT 1 FROM product_classifier b WHERE b.id = a.id + 1)
+) seq
+WHERE seq.id < (SELECT MAX(id) FROM product_classifier);
+
+-- 0.5. Починка найденной сироты.
+--      Колонку cell_receiving_batches.cell_classifier_id обнулить НЕЛЬЗЯ
+--      (NOT NULL), остальные ссылки на классификатор -- можно (NULL).
+--      Поэтому недостающую строку восстанавливают из полного дампа:
+--        powershell -ExecutionPolicy Bypass -File docs\db-extract-classifier.ps1 ^
+--            -DumpFile D:\backup_full.sql -Id 1908
+--      Скрипт пишет INSERT в restore_classifier_1908.sql (UTF-8 без BOM),
+--      его и выполняют:
+--        mysql -uroot -p<pass> --default-character-set=utf8mb4 ^
+--            production_system < restore_classifier_1908.sql
+--      Если скрипт сообщает, что id в дампе нет, -- восстанавливать
+--      нечего: тогда остаётся создать классификатор вручную или
+--      перевести ссылку на существующий id (для NULL-допустимых колонок).
+--      После починки убедиться, что сирот больше нет: выполнить 0.3.
 -- ------------------------------------------------------------
 -- 1. Строки в каждой таблице, в том же порядке, в каком их
 --    пишет mysqldump. Ищите место, где счётчики резко
