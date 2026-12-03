@@ -433,7 +433,7 @@
                 </div>
             </section>
 
-            <!-- Шаг 2: выбор датчика и привязка -->
+            <!-- Шаг 2: выбор датчика -->
             <section class="card"
                      th:if="${serials != null}">
 
@@ -441,7 +441,7 @@
 
                     <div>
 
-                        <h2>Шаг 2. Датчик выпуска</h2>
+                        <h2>Шаг 2. Номер датчика из этого ЗП</h2>
 
                         <small>
                             В колонке «операции» показано: нужно /
@@ -480,20 +480,15 @@
                     <div class="table-wrap"
                          th:unless="${#lists.isEmpty(serials)}">
 
-                        <form method="post"
+                        <form method="get"
                               th:action="@{
-                                  /dispatcher/znp-import/buffer/{id}/attach(
+                                  /dispatcher/znp-import/buffer/{id}/link(
                                       id = ${row.id()}
                                   )
                               }">
 
-                            <input th:if="${_csrf != null}"
-                                   type="hidden"
-                                   th:name="${_csrf.parameterName}"
-                                   th:value="${_csrf.token}">
-
                             <input type="hidden"
-                                   name="releaseId"
+                                   name="zp"
                                    th:value="${selectedReleaseId}">
 
                             <input th:if="${allReleases}"
@@ -519,9 +514,14 @@
                                     <td>
 
                                         <input type="radio"
-                                               name="serialId"
+                                               name="serial"
                                                th:value="${option.serialId()}"
-                                               th:disabled="${!option.fits()}">
+                                               th:disabled="${!option.fits()}"
+                                               th:checked="${
+                                                   selectedSerialId != null
+                                                   and selectedSerialId
+                                                       == option.serialId()
+                                               }">
 
                                     </td>
 
@@ -565,7 +565,154 @@
                             <div class="form-actions">
 
                                 <button type="submit" class="btn primary">
-                                    Привязать и распределить входящие
+                                    Выбрать номер датчика
+                                </button>
+
+                            </div>
+                        </form>
+
+                    </div>
+
+                </div>
+            </section>
+
+            <!--
+                Шаг 3: комплектовочная операция на каждую позицию дерева.
+
+                Порядок строк выгрузки порядку маршрута изделия не
+                соответствует, поэтому операцию называет диспетчер:
+                автоматическое распределение кладёт заказ чувствительного
+                элемента в операцию сборки, и видно это становится только
+                в цеху.
+
+                Форма одна на всё дерево и заканчивается единственной
+                кнопкой «Занести»: построчных кнопок у иерархии нет,
+                дерево привязывается целиком.
+            -->
+            <section class="card"
+                     th:if="${operations != null}">
+
+                <div class="card-head">
+
+                    <div>
+
+                        <h2>Шаг 3. Комплектовочные операции</h2>
+
+                        <small>
+                            Напротив каждой позиции дерева выберите
+                            операцию датчика, которая её комплектуется.
+                            Одна операция принимает один заказ.
+                        </small>
+
+                    </div>
+
+                </div>
+
+                <div class="card-body">
+
+                    <div class="alert"
+                         th:if="${#lists.isEmpty(operations)}">
+                        У выбранного датчика не осталось свободных
+                        комплектовочных операций — выберите другой номер.
+                    </div>
+
+                    <div class="table-wrap"
+                         th:unless="${#lists.isEmpty(operations)}">
+
+                        <form method="post"
+                              th:action="@{
+                                  /dispatcher/znp-import/buffer/{id}/attach(
+                                      id = ${row.id()}
+                                  )
+                              }">
+
+                            <input th:if="${_csrf != null}"
+                                   type="hidden"
+                                   th:name="${_csrf.parameterName}"
+                                   th:value="${_csrf.token}">
+
+                            <input type="hidden"
+                                   name="releaseId"
+                                   th:value="${selectedReleaseId}">
+
+                            <input type="hidden"
+                                   name="serialId"
+                                   th:value="${selectedSerialId}">
+
+                            <input th:if="${allReleases}"
+                                   type="hidden"
+                                   name="all"
+                                   value="true">
+
+                            <table class="data-table">
+
+                                <thead>
+                                <tr>
+                                    <th>Позиция дерева</th>
+                                    <th>Изделие по выгрузке</th>
+                                    <th>Назначение</th>
+                                    <th>Комплектовочная операция</th>
+                                </tr>
+                                </thead>
+
+                                <tbody>
+
+                                <tr th:each="line : ${tree}">
+
+                                    <td
+                                            th:style="|padding-left:${12 + line.depth() * 22}px|">
+
+                                        <th:block th:if="${line.depth() > 0}">
+                                            <span class="tree-indent">└─ </span>
+                                        </th:block>
+
+                                        <strong th:text="${line.orderNumber()}">
+                                            0000007711
+                                        </strong>
+
+                                    </td>
+
+                                    <td th:text="${line.productDisplay()}">
+                                        Элемент чувствительный в сборе
+                                    </td>
+
+                                    <td th:text="${line.role()}">
+                                        комплектование сборки
+                                    </td>
+
+                                    <td>
+
+                                        <select th:name="|op_${line.rowId()}|"
+                                                aria-label="Операция заказа">
+
+                                            <option value="">
+                                                — автоматически —
+                                            </option>
+
+                                            <option th:each="op : ${operations}"
+                                                    th:value="${op.operationId()}"
+                                                    th:text="${op.name()}">
+                                                Комплектование узла
+                                            </option>
+
+                                        </select>
+
+                                    </td>
+
+                                </tr>
+
+                                </tbody>
+                            </table>
+
+                            <!--
+                                Единственная кнопка блока иерархии:
+                                дерево заносится целиком, поэтому
+                                построчных действий здесь нет.
+                            -->
+                            <div class="form-actions">
+
+                                <button type="submit" class="btn primary">
+                                    Занести
                                 </button>
 
                                 <a class="btn secondary"

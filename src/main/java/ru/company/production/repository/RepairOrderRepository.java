@@ -118,4 +118,12 @@ public interface RepairOrderRepository extends JpaRepository<RepairOrder, Long> 
 
     /** Заявок, ожидающих набора состава службой качества. */
     long countByStatusIn(java.util.Collection<RepairOrderStatus> statuses);
+
+    /**
+     * Маршрут назначен хоть одной заявке на ремонт.
+     *
+     * Нужен при удалении техпроцесса: заявка с удалённым маршрутом
+     * лишится плана работ.
+     */
+    boolean existsByTechProcess_Id(Long techProcessId);
 }

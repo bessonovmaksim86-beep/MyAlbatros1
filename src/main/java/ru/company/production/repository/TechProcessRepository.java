@@ -74,6 +74,7 @@ public interface TechProcessRepository
                 classifier.code as classifierCode,
                 classifier.productType as productType,
                 classifier.name as classifierName,
+                sensor.id as sensorClassId,
                 sensor.name as sensorClassName,
                 link.basic as basic,
                 (

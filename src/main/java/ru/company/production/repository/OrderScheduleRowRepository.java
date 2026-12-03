@@ -2706,4 +2706,14 @@ public interface OrderScheduleRowRepository
             @Param("fromTime") java.time.LocalDateTime fromTime,
             @Param("toTime") java.time.LocalDateTime toTime
     );
+
+    /**
+     * В плане есть строки, рассчитанные по техпроцессу.
+     *
+     * Проверяют перед удалением маршрута: строки плана держат ссылку
+     * на маршрут, а снятый с работы заказ сохраняет и строки, и
+     * ссылку — поэтому занятым считают маршрут и с неактивным
+     * основанием.
+     */
+    boolean existsByTechProcess_Id(Long techProcessId);
 }

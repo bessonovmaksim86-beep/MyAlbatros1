@@ -82,7 +82,10 @@ public class SensorClassifierMatcher {
      * @param fullName обозначение, введённое диспетчером
      * @throws IllegalArgumentException обозначение разобрать не удалось
      */
-    @Transactional(readOnly = true)
+    @Transactional(
+            readOnly = true,
+            noRollbackFor = IllegalArgumentException.class
+    )
     public Match match(String fullName) {
 
         String normalized = normalize(fullName);

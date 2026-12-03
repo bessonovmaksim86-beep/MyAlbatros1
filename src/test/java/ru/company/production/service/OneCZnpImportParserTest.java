@@ -248,31 +248,6 @@ class OneCZnpImportParserTest {
     }
 
     @Test
-    @DisplayName("подсказки вида: количество больше одного и «Подсборка»")
-    void suggestsKindFromQuantityAndProduct() throws IOException {
-
-        byte[] bytes = workbook(book -> {
-            Sheet sheet = book.createSheet("отчёт");
-            header(sheet);
-
-            int[] cursor = {1};
-            block(sheet, cursor, "0000007711", "", "Датчик 121200022", "Изм.7", "Нет", "1");
-            block(sheet, cursor, "0000007712", "", "Ячейка 468369.001", "Изм.7", "Нет", "5");
-            block(sheet, cursor, "0000007713", "", "Подсборка ЯК10 468347.009", "Нет", "Нет", "1");
-        });
-
-        List<OneCZnpImportRow> rows =
-                parser.parse(new ByteArrayInputStream(bytes)).rows();
-
-        assertFalse(rows.get(0).quantitySuggestsGroup(),
-                "единичное количество — заказ в выпуск");
-        assertTrue(rows.get(1).quantitySuggestsGroup(),
-                "количество больше одного — это групповой ЗНП");
-        assertTrue(rows.get(2).subassemblyHint(),
-                "изделие из подсборок подсказывает сборку ячеек из подсборок");
-    }
-
-    @Test
     @DisplayName("несколько листов: берутся строки листа с заказами")
     void picksSheetWithOrderNumbers() throws IOException {
 
@@ -400,5 +375,111 @@ class OneCZnpImportParserTest {
                 "строка без номера — пустой уровень, а не родитель");
         assertEquals("Элемент чувствительный в сборе(гибкий без инд. Exd), НART",
                 rows.get(0).productLabel());
+    }
+
+    @Test
+    @DisplayName("формат B: заказ без родителя не чужой блок своим родителем")
+    void headlessBlockDoesNotAdoptNextBlockParent() throws IOException {
+
+        byte[] bytes = workbook(book -> {
+            Sheet sheet = book.createSheet("ЗНП");
+            header(sheet);
+
+            int[] cursor = {1};
+            // Верхний уровень: второй ссылки нет, сразу изделие.
+            refLine(sheet, cursor,
+                    "Заказ на производство 0000000193 от 25.11.2026 10:28:18",
+                    "1,000");
+            refLine(sheet, cursor, "", null);
+            refLine(sheet, cursor,
+                    "Измеритель температуры многоканальный ДТМ3 Исполнение 0",
+                    null);
+            refLine(sheet, cursor, "", null);
+
+            // Следующий блок: его ссылку 193 не вправе считать родителем.
+            refLine(sheet, cursor,
+                    "Заказ на производство 0000000194 от 25.11.2026 10:28:18",
+                    "1,000");
+            refLine(sheet, cursor,
+                    "Заказ на производство 0000000193 от 25.11.2026 10:28:18",
+                    null);
+            refLine(sheet, cursor, "Измеритель температуры ДТМ3-10", null);
+        });
+
+        List<OneCZnpImportRow> rows =
+                parser.parse(new ByteArrayInputStream(bytes)).rows();
+
+        assertEquals(2, rows.size());
+
+        // Дефект был в том, что 193 терял статус верхнего уровня:
+        // ссылка следующего блока становилась его родителем, и вся
+        // иерархия съезжала, а узел 193 исчезал из очереди.
+        assertEquals("0000000193", rows.get(0).orderNumber());
+        assertNull(rows.get(0).parentNumber(),
+                "заказ верхнего уровня не усыновляется следующим блоком");
+
+        assertEquals("0000000194", rows.get(1).orderNumber());
+        assertEquals("0000000193", rows.get(1).parentNumber());
+    }
+
+    @Test
+    @DisplayName("формат B: обозначение исполнения — характеристика заказа")
+    void keepsExecutionLevelAsChangeLabel() throws IOException {
+
+        byte[] bytes = workbook(book -> {
+            Sheet sheet = book.createSheet("ЗНП");
+            header(sheet);
+
+            int[] cursor = {1};
+            refLine(sheet, cursor,
+                    "Заказ на производство 00000009304 от 25.11.2026 10:28:22",
+                    "1,000");
+            refLine(sheet, cursor,
+                    "Заказ на производство 00000009303 от 25.11.2026 10:28:22",
+                    null);
+            refLine(sheet, cursor,
+                    "Измеритель температуры многоточечный ДТМ3-10", null);
+            refLine(sheet, cursor, "1-16,00-0-16-00-1-0-0-0-100-3-I", null);
+        });
+
+        List<OneCZnpImportRow> rows =
+                parser.parse(new ByteArrayInputStream(bytes)).rows();
+
+        assertEquals(1, rows.size());
+
+        OneCZnpImportRow row = rows.get(0);
+
+        // Дефект был в том, что исполнение уходило в дополнительное
+        // описание, а его очередь не показывает: диспетчер видел
+        // «ДТМ3-10» без исполнения и не мог опознать датчик.
+        assertEquals("Измеритель температуры многоточечный ДТМ3-10",
+                row.productLabel());
+        assertEquals("1-16,00-0-16-00-1-0-0-0-100-3-I", row.changeLabel(),
+                "вторая строка блока — уровень «Характеристика»");
+        assertNull(row.extraLabel(), "дописания в блоке нет");
+    }
+
+    @Test
+    @DisplayName("групповой — только «Подсборка», количество не признак")
+    void groupComesFromSubassemblyOnly() throws IOException {
+
+        byte[] bytes = workbook(book -> {
+            Sheet sheet = book.createSheet("отчёт");
+            header(sheet);
+
+            int[] cursor = {1};
+            block(sheet, cursor, "0000007711", "", "Датчик 121200022", "Изм.7", "Нет", "1");
+            block(sheet, cursor, "0000007712", "", "Ячейка 468369.001", "Изм.7", "Нет", "350");
+            block(sheet, cursor, "0000007713", "", "Подсборка ЯК10 468347.009", "Нет", "Нет", "1");
+        });
+
+        var parsed = parser.parse(new ByteArrayInputStream(bytes));
+        List<OneCZnpImportRow> rows = parsed.rows();
+
+        assertFalse(rows.get(1).subassemblyHint(),
+                "выпуск в 350 штук без подсборки — не групповой заказ");
+        assertTrue(rows.get(2).subassemblyHint(),
+                "изделие из подсборок подсказывает сборку ячеек из подсборок");
+        assertTrue(parsed.hasGroupHints());
     }
 }

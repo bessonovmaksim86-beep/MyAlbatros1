@@ -62,6 +62,14 @@
                         Изменить
                     </a>
 
+                    <a class="btn danger"
+                       th:href="@{
+                           /technology/techprocess/delete/{id}(
+                               id=${graph.processId}
+                           )}">
+                        Удалить
+                    </a>
+
                     <a class="btn secondary"
                        th:href="@{/technology/techprocess}">
                         К списку
@@ -183,6 +191,13 @@
                                         <span class="tp-node-name"
                                               th:text="${node.name}">
                                             Операция
+                                        </span>
+
+                                        <span class="tp-node-unit"
+                                              th:if="${node.organizationUnitName != null
+                                                      and !#strings.isEmpty(node.organizationUnitName)}"
+                                              th:text="${node.organizationUnitName}">
+                                            Подразделение
                                         </span>
 
                                         <span class="tp-node-duration"

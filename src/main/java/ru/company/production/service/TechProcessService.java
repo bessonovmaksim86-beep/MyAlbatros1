@@ -25,7 +25,10 @@ import ru.company.production.repository.ClassifierOptionProjection;
 import ru.company.production.repository.ClassifierRouteOptionView;
 import ru.company.production.repository.ControlParamRepository;
 import ru.company.production.repository.OperationRepository;
+import ru.company.production.repository.OrderScheduleRowRepository;
 import ru.company.production.repository.ProductClassifierRepository;
+import ru.company.production.repository.ProductionOrderRepository;
+import ru.company.production.repository.RepairOrderRepository;
 import ru.company.production.repository.TechProcessClassifierRepository;
 import ru.company.production.repository.TechProcessRepository;
 import ru.company.production.repository.TechProcessListItemView;
@@ -61,6 +64,17 @@ public class TechProcessService {
     private final OperationRepository operationRepository;
     private final WorkPlaceRepository workPlaceRepository;
     private final ControlParamRepository controlParamRepository;
+
+    /*
+     * Дальность использования маршрута. Отдельные репозитории, а не
+     * обход заказов через техпроцесс: маршрут могут назначить заказу,
+     * заявке на ремонт и строке плана, и все три связи держат на него
+     * внешний ключ без каскада.
+     */
+    private final ProductionOrderRepository productionOrderRepository;
+    private final RepairOrderRepository repairOrderRepository;
+    private final OrderScheduleRowRepository scheduleRowRepository;
+
     private final TechProcessCodeGenerator codeGenerator;
 
     @Transactional(readOnly = true)
@@ -101,6 +115,11 @@ public class TechProcessService {
 
             grouped.classifiers.add(classifierLabel(row));
             grouped.productTypes.add(row.getProductType());
+            grouped.classifierIds.add(row.getClassifierId());
+
+            if (row.getSensorClassId() != null) {
+                grouped.sensorClassIds.add(row.getSensorClassId());
+            }
         }
 
         /*
@@ -123,6 +142,8 @@ public class TechProcessService {
         private final List<String> classifiers = new ArrayList<>();
         private final Set<ProductType> productTypes =
                 new LinkedHashSet<>();
+        private final Set<Long> classifierIds = new LinkedHashSet<>();
+        private final Set<Long> sensorClassIds = new LinkedHashSet<>();
 
         private Row(Long id, String code, long operationCount) {
             this.id = id;
@@ -136,7 +157,9 @@ public class TechProcessService {
                     code,
                     operationCount,
                     List.copyOf(classifiers),
-                    Set.copyOf(productTypes)
+                    Set.copyOf(productTypes),
+                    Set.copyOf(classifierIds),
+                    Set.copyOf(sensorClassIds)
             );
         }
     }
@@ -445,9 +468,32 @@ public class TechProcessService {
         return save(process);
     }
 
+    /**
+     * Удаляет техпроцесс, пока он нигде не задействован.
+     *
+     * Маршрут перестаёт быть справочным, как только назначен заказу,
+     * заявке на ремонт или строке плана: все три связи держат на него
+     * внешний ключ без каскада. Удаление либо оборвало бы у этих
+     * документов план работ, либо упёрлось бы в ограничение базы,
+     * поэтому занятый маршрут отклоняют до попытки удаления и называют
+     * место, где он стоит.
+     *
+     * Изделия классификатора, к которым применён маршрут, остаются на
+     * месте: их привязки удаляют вместе с маршрутом, изделие и его
+     * состав не меняются.
+     */
     @Transactional
     public void delete(Long id) {
         TechProcess process = getFull(id);
+
+        String usage = describeUsage(id);
+
+        if (usage != null) {
+            throw new IllegalStateException(
+                    "Техпроцесс нельзя удалить: " + usage
+                            + ". Сначала уберите его оттуда."
+            );
+        }
 
         try {
             techProcessRepository.delete(process);
@@ -458,6 +504,38 @@ public class TechProcessService {
                     exception
             );
         }
+    }
+
+    /**
+     * Где маршрут задействован как часть документа.
+     *
+     * Проверяют и неактивные заказы, и строки снятого с работы плана:
+     * ссылка на маршрут в них сохраняется, и удаление всё равно
+     * осталось бы невозможным. Называют первое найденное участие —
+     * иначе технолог получил бы список мест, которые ему разом и не
+     * разобрать.
+     *
+     * @return подпись участия либо {@code null}, если ссылок нет
+     */
+    @Transactional(readOnly = true)
+    public String describeUsage(Long id) {
+        if (id == null) {
+            return null;
+        }
+
+        if (productionOrderRepository.existsByTechProcess_Id(id)) {
+            return "назначен заказу производства (ЗП или ЗНП)";
+        }
+
+        if (repairOrderRepository.existsByTechProcess_Id(id)) {
+            return "назначен заявке на ремонт";
+        }
+
+        if (scheduleRowRepository.existsByTechProcess_Id(id)) {
+            return "стоит в плане производства строками операций";
+        }
+
+        return null;
     }
 
     /**

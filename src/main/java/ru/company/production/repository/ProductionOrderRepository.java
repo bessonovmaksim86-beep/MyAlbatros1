@@ -187,6 +187,14 @@ public interface ProductionOrderRepository
     boolean existsByNumberAndIdNot(String number, Long id);
 
     /**
+     * Маршрут назначен хоть одному заказу (ЗП или ЗНП).
+     *
+     * Проверяют перед удалением техпроцесса: заказ вместе с маршрутом
+     * теряет и план операций, поэтому занятый маршрут не удаляют.
+     */
+    boolean existsByTechProcess_Id(Long techProcessId);
+
+    /**
      * Заказ покупателя уже обслуживается ЗАКАЗОМ НА ПРОИЗВОДСТВО
      * верхнего уровня (ЗП).
      *

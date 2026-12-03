@@ -8,7 +8,9 @@ import ru.company.production.dto.OneCZnpImportRow;
 import ru.company.production.dto.ZnpImportRowView;
 import ru.company.production.entity.AppUser;
 import ru.company.production.entity.Operation;
+import ru.company.production.entity.OperationName;
 import ru.company.production.entity.ProductSerial;
+import ru.company.production.entity.ProductType;
 import ru.company.production.entity.ProductionOrder;
 import ru.company.production.entity.ProductionOrderStatus;
 import ru.company.production.entity.ZnpImportKind;
@@ -188,9 +190,7 @@ public class ZnpImportService {
             row.setStatus(ZnpImportStatus.PENDING);
             row.setKind(ZnpImportKind.UNKNOWN);
 
-            row.setGroupSuggested(
-                    source.quantitySuggestsGroup() || source.subassemblyHint()
-            );
+            row.setGroupSuggested(source.subassemblyHint());
 
             ZnpImportRow saved = importRowRepository.save(row);
 
@@ -393,6 +393,229 @@ public class ZnpImportService {
     }
 
     /**
+     * Очередь, разложенная на четыре блока обработки.
+     *
+     * Диспетчер работает с выгрузкой не построчно, а по родам заказов:
+     * дерево головного изделия привязывается к выпуску целиком,
+     * подсборки оформляются групповым заказом, приборы сверяются с
+     * классификатором, а всё прочее остаётся на ручное решение. Смешать
+     * это в одном списке значило бы заставлять его каждый раз искать
+     * глазами строки одного рода среди сотен других.
+     *
+     * Род строки определяется его местом в подчинённости, а не видом,
+     * который выбрал диспетчер: вид — следствие рода, а не наоборот.
+     *
+     * @param hierarchy    деревья: головной заказ и его входящие,
+     *                     порядок — DFS, уровень в {@code depth}
+     * @param subassemblies одиночные заказы изделия из подсборок —
+     *                     оформляются групповым ЗНП
+     * @param devices      одиночные заказы, чьё изделие нашлось среди
+     *                     действующих приборов классификатора
+     * @param unsorted     прочее: род не выводятся из наименования,
+     *                     решение остаётся за диспетчером
+     */
+    public record ImportSections(
+            List<QueueNode> hierarchy,
+            List<ZnpImportRowView> subassemblies,
+            List<DeviceRow> devices,
+            List<ZnpImportRowView> unsorted
+    ) {
+
+        /** Есть ли что показывать хотя бы в одном блоке. */
+        public boolean isEmpty() {
+            return hierarchy.isEmpty()
+                    && subassemblies.isEmpty()
+                    && devices.isEmpty()
+                    && unsorted.isEmpty();
+        }
+
+        /** Всего строк в очереди — сверка с счётчиком меню. */
+        public int total() {
+            return hierarchy.size()
+                    + subassemblies.size()
+                    + devices.size()
+                    + unsorted.size();
+        }
+
+        /** Количество деревьев, а не строк в них. */
+        public long treeCount() {
+            return hierarchy.stream().filter(node -> node.depth() == 0).count();
+        }
+    }
+
+    /**
+     * Прибор очереди: строка плюс результат сверки с классификатором.
+     *
+     * Блок приборов существует ровно потому, что наименование из
+     * выгрузки обязано совпасть с действующим названием прибора: заказ
+     * на изделие, которого в классификаторе нет, оформить нечем.
+     * Диспетчер обязан видеть итог сверки, а не гадать, почему кнопка
+     * оформления не подставляет изделие.
+     *
+     * @param view       строка буфера
+     * @param matched    прибор найден в действующем классификаторе
+     * @param matchLabel найденное изделие — что подставится в заказ
+     * @param problem    почему не найден, если не найден
+     * @param variants   возможные приборы, если обозначение неоднозначно
+     */
+    public record DeviceRow(
+            ZnpImportRowView view,
+            boolean matched,
+            String matchLabel,
+            String problem,
+            List<String> variants
+    ) {
+
+        /** Есть ли что показать в колонке «сверка с классификатором». */
+        public boolean hasProblem() {
+            return !matched;
+        }
+    }
+
+    /**
+     * Очередь, разложенная на блоки иерархии, подсборок, приборов и
+     * непрояснённого.
+     *
+     * Правила разложения, в порядке проверки:
+     *
+     *   1. Строка стоит в подчинённости — сама имеет входящие или
+     *      сама входит в другой заказ выгрузки. Весь такой блок уходит
+     *      в иерархию: его привязывают головным заказом, и разрывать
+     *      дерево по блокам нельзя.
+     *   2. Наименование несёт «Подсборка». Это групповой заказ на
+     *      изготовление подсборок, он оформляется кнопкой.
+     *   3. Одиночный заказ, чьё изделие оказалось прибором
+     *      классификатора.
+     *   4. Прочее — род из наименования не выводится.
+     *
+     * Подсборка с входящими остаётся в иерархии: правило 1 стоит
+     * раньше, и дерево подсборки привязывается так же, как дерево
+     * датчика.
+     */
+    @Transactional(readOnly = true)
+    public ImportSections sections() {
+
+        List<QueueNode> hierarchy = new ArrayList<>();
+        List<ZnpImportRowView> subassemblies = new ArrayList<>();
+        List<DeviceRow> devices = new ArrayList<>();
+        List<ZnpImportRowView> unsorted = new ArrayList<>();
+
+        /*
+         * Наименования в выгрузке повторяются десятки раз, а подбор
+         * изделия — запрос к классификатору. Кеш держит один запрос на
+         * уникальное наименование, иначе страница очереди ходила бы в
+         * базу на каждую строку списка.
+         */
+        Map<String, ZnpImportProductMatcher.ProductMatch> matches =
+                new HashMap<>();
+
+        for (QueueNode node : pendingQueue()) {
+
+            ZnpImportRowView view = node.view();
+
+            if (node.depth() > 0 || view.hasChildren()) {
+                hierarchy.add(node);
+                continue;
+            }
+
+            if (view.hasSubassemblyHint()) {
+                subassemblies.add(view);
+                continue;
+            }
+
+            ZnpImportProductMatcher.ProductMatch match =
+                    matches.computeIfAbsent(
+                            matchKey(view),
+                            key -> productMatcher.match(
+                                    view.productLabel(),
+                                    view.changeLabel(),
+                                    view.extraLabel()
+                            )
+                    );
+
+            if (match.matched()
+                    && match.productType() == ProductType.DEVICE) {
+                devices.add(new DeviceRow(
+                        view, true, match.label(), null, match.variants()
+                ));
+                continue;
+            }
+
+            unsorted.add(view);
+        }
+
+        return new ImportSections(hierarchy, subassemblies, devices, unsorted);
+    }
+
+    /**
+     * Ключ кеша подбора: наименование вместе с характеристикой и
+     * дописанием.
+     *
+     * Характеристика в ключе обязательна: одно наименование («ДТМ3-10»)
+     * выпускают в нескольких исполнениях, и подбор у них разный. Без
+     * неё кеш отдал бы результат первого исполнения всем остальным.
+     */
+    private static String matchKey(ZnpImportRowView view) {
+        return view.productLabel() + "\u0000" + view.changeLabel()
+                + "\u0000" + view.extraLabel();
+    }
+
+    /* ================================================================
+     * Выбор комплектовочных операций
+     * ================================================================ */
+
+    /**
+     * Вариант комплектовочной операции.
+     *
+     * @param operationId идентификатор операции
+     * @param name        наименование (код, тип) — для подписи диспетчера
+     */
+    public record OperationOption(
+            Long operationId,
+            String name
+    ) {
+    }
+
+    /**
+     * Свободные комплектовочные операции датчика.
+     *
+     * Операции берутся из маршрута изделия датчика и исключают
+     * уже покрытые действующими заказами. Порядок — по маршруту,
+     * чтобы при повторной загрузке того же файла распределение
+     * было предсказуемым.
+     */
+    @Transactional(readOnly = true)
+    public List<OperationOption> kittingOperationOptions(Long serialId) {
+
+        return freeKittingOperations(serialId).stream()
+                .map(op -> new OperationOption(op.getId(), operationLabel(op)))
+                .toList();
+    }
+
+    /**
+     * Подпись операции для выбора диспетчером: код и наименование.
+     *
+     * Наименование лежит в связанном справочнике, а не у самой операции,
+     * и вызов обязан звучать внутри транзакции метода — связь ленивая.
+     */
+    private static String operationLabel(Operation operation) {
+
+        OperationName name = operation.getOperationName();
+
+        if (name == null) {
+            return "Операция №" + operation.getId();
+        }
+
+        return name.getCode() == null || name.getCode().isBlank()
+                ? name.getName()
+                : name.getCode() + " · " + name.getName();
+    }
+
+    /* ================================================================
+     * Служебное
+     * ================================================================ */
+
+    /**
      * Очередь плоским списком в порядке загрузки.
      */
     private List<ZnpImportRowView> flatViews() {
@@ -586,6 +809,7 @@ public class ZnpImportService {
 
         ZnpImportProductMatcher.ProductMatch match = productMatcher.match(
                 root.getProductLabel(),
+                root.getChangeLabel(),
                 root.getExtraLabel()
         );
 
@@ -829,6 +1053,7 @@ public class ZnpImportService {
 
             ZnpImportProductMatcher.ProductMatch match = productMatcher.match(
                     node.getProductLabel(),
+                    node.getChangeLabel(),
                     node.getExtraLabel()
             );
 
@@ -869,7 +1094,8 @@ public class ZnpImportService {
     ) {
 
         String text = joinTexts(
-                node.getProductLabel(), node.getExtraLabel()
+                node.getProductLabel(), node.getChangeLabel(),
+                node.getExtraLabel()
         ).toLowerCase();
 
         if (text.contains("штанг")) {
@@ -1016,6 +1242,7 @@ public class ZnpImportService {
 
         ZnpImportProductMatcher.ProductMatch match = productMatcher.match(
                 row.getProductLabel(),
+                row.getChangeLabel(),
                 row.getExtraLabel()
         );
 
@@ -1194,6 +1421,30 @@ public class ZnpImportService {
             Long serialId,
             AppUser author
     ) {
+        return attachToRelease(rowId, releaseId, serialId, null, author);
+    }
+
+    /**
+     * Привязка с явным выбором операции на каждую позицию дерева.
+     *
+     * Диспетчер вправе сам сказать, какая комплектовочная операция
+     * датчика достаётся каждому заказу выгрузки: порядок строк файла
+     * порядку маршрута изделия не соответствует, и автоматическое
+     * распределение putting заказ на чувствительный элемент в операцию
+     * сборки — ошибка, которую видно только позже, в цеху.
+     *
+     * @param operationsByRow выбор диспетчера: строка буфера → операция;
+     *                        пусто или без пары на позицию — операция
+     *                        берётся из свободных по порядку маршрута
+     */
+    @Transactional
+    public String attachToRelease(
+            Long rowId,
+            Long releaseId,
+            Long serialId,
+            Map<Long, Long> operationsByRow,
+            AppUser author
+    ) {
 
         ZnpImportRow row = requirePending(rowId);
 
@@ -1215,15 +1466,19 @@ public class ZnpImportService {
 
         if (tree.size() > free.size()) {
             throw new IllegalStateException(
-                    "Количество не совпадает: в файле по заказу «"
+                    "Количество не совпадает: в файлу по заказу «"
                             + row.getOrderNumber() + "» " + tree.size()
-                            + " ЗНП (включая головной и входящие), а у датчика «"
+                            + " ЗНП (головной и входящие), а у датчика «"
                             + serial.getFullNumber() + "» свободно всего "
                             + free.size()
                             + " комплектовочных операций. Проверьте состав файла"
                             + " или выберите другой датчик."
             );
         }
+
+        List<Operation> assigned = resolveOperations(
+                tree, free, operationsByRow
+        );
 
         Map<Long, ProductionOrder> created = new LinkedHashMap<>();
         int operationCursor = 0;
@@ -1233,7 +1488,7 @@ public class ZnpImportService {
                     node, release, created
             );
 
-            Operation operation = free.get(operationCursor++);
+            Operation operation = assigned.get(operationCursor++);
 
             ProductionOrder order = created.get(node.getId());
 
@@ -1316,6 +1571,89 @@ public class ZnpImportService {
         }
 
         return release;
+    }
+
+    /**
+     * Операции, назначенные позициям дерева.
+     *
+     * Без выбора диспетчера операции берутся из свободных по порядку
+     * маршрута — прежнее поведение. С выбором — каждая позиция получает
+     * названную операцию, а не первую найденную свободную.
+     *
+     * Две проверки держат смысл комплектования: операция обязана быть
+     * среди свободных этого датчика (чужая или уже занятая разрушила бы
+     * связь заказа с изделием) и обязана доставаться одному заказу
+     * дерева (в один датчик одна операция впускает один заказ).
+     *
+     * Позиция без выбора добирается первой неиспользованной свободной:
+     * диспетчер вправе разметить не всё дерево целиком.
+     */
+    private List<Operation> resolveOperations(
+            List<ZnpImportRow> tree,
+            List<Operation> free,
+            Map<Long, Long> operationsByRow
+    ) {
+
+        if (operationsByRow == null || operationsByRow.isEmpty()) {
+            return free.subList(0, tree.size());
+        }
+
+        Map<Long, Operation> available = new LinkedHashMap<>();
+
+        for (Operation operation : free) {
+            available.put(operation.getId(), operation);
+        }
+
+        List<Operation> assigned = new ArrayList<>();
+        Set<Long> used = new HashSet<>();
+        int cursor = 0;
+
+        for (ZnpImportRow node : tree) {
+
+            Long chosen = operationsByRow.get(node.getId());
+            Operation operation;
+
+            if (chosen == null) {
+
+                while (cursor < free.size()
+                        && used.contains(free.get(cursor).getId())) {
+                    cursor++;
+                }
+
+                if (cursor >= free.size()) {
+                    throw new IllegalStateException(
+                            "Свободных комплектовочных операций датчика не "
+                                    + "хватает на заказ «" + node.getOrderNumber()
+                                    + "»: выберите операции для всех позиций дерева."
+                    );
+                }
+
+                operation = free.get(cursor++);
+            } else {
+                operation = available.get(chosen);
+
+                if (operation == null) {
+                    throw new IllegalStateException(
+                            "Комплектовочная операция для заказа «"
+                                    + node.getOrderNumber()
+                                    + "» не входит в свободные операции этого "
+                                    + "датчика — выберите другую."
+                    );
+                }
+            }
+
+            if (!used.add(operation.getId())) {
+                throw new IllegalStateException(
+                        "Операция «" + operationLabel(operation)
+                                + "» назначена нескольким заказам: одна операция "
+                                + "датчика принимает один заказ."
+                );
+            }
+
+            assigned.add(operation);
+        }
+
+        return assigned;
     }
 
     /* ================================================================
@@ -1572,6 +1910,7 @@ public class ZnpImportService {
         }
 
         if (containsSubassembly(row.getProductLabel())
+                || containsSubassembly(row.getChangeLabel())
                 || containsSubassembly(row.getExtraLabel())) {
             return "в файле есть подсказка «Подсборка»";
         }

@@ -182,6 +182,7 @@ public record ZnpImportRowView(
     /** Есть ли в строке подсказка «Подсборка» — признак вида V96. */
     public boolean hasSubassemblyHint() {
         return containsSubassembly(productLabel)
+                || containsSubassembly(changeLabel)
                 || containsSubassembly(extraLabel);
     }
 

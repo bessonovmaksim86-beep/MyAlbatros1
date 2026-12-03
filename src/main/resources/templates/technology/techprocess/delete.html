@@ -118,13 +118,22 @@
 
                     </div>
 
-                    <div class="alert danger">
+                    <div class="alert danger" th:if="${usage != null}">
+                        Удаление недоступно: техпроцесс
+                        <b th:text="${usage}">назначен заказу</b>.
+                        Сначала уберите его оттуда — маршрут удаляют
+                        только свободным.
+                    </div>
+
+                    <div class="alert danger" th:if="${usage == null}">
                         Удаление техпроцесса необратимо.
                         Операции справочника и изделия классификатора
-                        останутся без изменений.
+                        останутся без изменений: изделия потеряют лишь
+                        привязку к этому маршруту.
                     </div>
 
                     <form method="post"
+                          th:if="${usage == null}"
                           th:action="@{
                               /technology/techprocess/delete/{id}(
                                   id=${techProcess.id}
@@ -151,6 +160,24 @@
                         </div>
 
                     </form>
+
+                    <div class="tp-form-actions"
+                         th:unless="${usage == null}">
+
+                        <a class="btn secondary"
+                           th:href="@{/technology/techprocess}">
+                            Вернуться к списку
+                        </a>
+
+                        <a class="btn primary"
+                           th:href="@{
+                               /technology/techprocess/{id}/view(
+                                   id=${techProcess.id}
+                               )}">
+                            Посмотреть маршрут
+                        </a>
+
+                    </div>
 
                 </div>
 

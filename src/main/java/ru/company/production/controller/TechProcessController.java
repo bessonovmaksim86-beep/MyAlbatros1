@@ -15,15 +15,15 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 import ru.company.production.dto.TechProcessForm;
 import ru.company.production.dto.TechProcessListItemDto;
-import ru.company.production.dto.TechProcessOperationGroup;
-import ru.company.production.dto.TypeCardView;
-import ru.company.production.dto.TypeCards;
+import ru.company.production.entity.Operation;
 import ru.company.production.entity.ProductType;
-import ru.company.production.repository.TechProcessListItemView;
+import ru.company.production.repository.ClassifierOptionProjection;
 import ru.company.production.service.TechProcessService;
 
-import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
 
 @Controller
 @RequestMapping("/technology/techprocess")
@@ -33,22 +33,13 @@ public class TechProcessController {
     private final TechProcessService techProcessService;
 
     /**
-     * Порядок типов изделий на главной странице техпроцессов.
-     */
-    private static final ProductType[] TYPE_ORDER = {
-            ProductType.CELL,
-            ProductType.SENSOR,
-            ProductType.DEVICE,
-            ProductType.SYSTEM
-    };
-
-    /**
      * Список техпроцессов.
      *
      * Строка — техпроцесс, а не пара «маршрут — изделие»: изделия
-     * показывают внутри строки. Счётчики карточек и фильтр поэтому
-     * опираются на набор видов изделий маршрута: маршрут, применяемый
-     * и к ячейке, и к датчику, попадает в обе группы.
+     * показывают внутри строки. Фильтр каскадный — вид изделия,
+     * класс датчика и конкретное изделие классификатора: маршрут
+     * остаётся в выборке, если хоть одно его привязанное изделие
+     * подходит под все заданные признаки.
      */
     @GetMapping
     public String index(
@@ -57,21 +48,35 @@ public class TechProcessController {
                     required = false
             )
             String type,
+            @RequestParam(
+                    name = "sensorClass",
+                    required = false
+            )
+            String sensorClass,
+            @RequestParam(
+                    name = "classifier",
+                    required = false
+            )
+            String classifier,
             Model model
     ) {
         List<TechProcessListItemDto> all =
                 techProcessService.findAllGroupedByProcess();
 
         ProductType activeType = parseType(type);
+        Long activeSensorClass = parseId(sensorClass);
+        Long activeClassifier = parseId(classifier);
 
         model.addAttribute("activePage", "techprocess");
         model.addAttribute(
                 "techProcesses",
-                activeType == null
-                        ? all
-                        : all.stream()
-                            .filter(row -> row.hasType(activeType))
-                            .toList()
+                all.stream()
+                        .filter(row -> row.matches(
+                                activeType,
+                                activeSensorClass,
+                                activeClassifier
+                        ))
+                        .toList()
         );
         model.addAttribute("totalCount", all.size());
         model.addAttribute("activeType",
@@ -80,10 +85,61 @@ public class TechProcessController {
                 activeType == null
                         ? null
                         : activeType.getDisplayName());
-        model.addAttribute("techProcessCards",
-                buildTechProcessCards(all));
+
+        /*
+         * Данные для каскада «вид → класс → изделие»: каждое изделие
+         * знает свой вид, класс датчика и наименование, поэтому
+         * списки фильтров строит скрипт без обращения к серверу.
+         * Классы датчиков дают отдельным уникальным списком: в
+         * классификаторе на один род приходится много изделий, и
+         * без уникализации фильтр показал бы повторы.
+         */
+        List<ClassifierOptionProjection> classifierOptions =
+                techProcessService.findClassifierOptions();
+
+        model.addAttribute("classifierOptions", classifierOptions);
+        model.addAttribute(
+                "sensorClasses",
+                distinctSensorClasses(classifierOptions)
+        );
+        model.addAttribute(
+                "productTypes",
+                ProductType.values()
+        );
+        model.addAttribute("activeSensorClass", activeSensorClass);
+        model.addAttribute("activeClassifier", activeClassifier);
 
         return "technology/techprocess/index";
+    }
+
+    /**
+     * Уникальные классы датчиков из состава классификатора.
+     *
+     * @return «id → наименование», отсортировано по наименованию
+     */
+    private static Map<Long, String> distinctSensorClasses(
+            List<ClassifierOptionProjection> options
+    ) {
+        Map<Long, String> classes = new LinkedHashMap<>();
+
+        for (ClassifierOptionProjection option : options) {
+            if (option.getSensorClassId() != null
+                    && option.getSensorClassName() != null) {
+                classes.put(
+                        option.getSensorClassId(),
+                        option.getSensorClassName()
+                );
+            }
+        }
+
+        return classes.entrySet().stream()
+                .sorted(Map.Entry.comparingByValue())
+                .collect(Collectors.toMap(
+                        Map.Entry::getKey,
+                        Map.Entry::getValue,
+                        (first, second) -> first,
+                        LinkedHashMap::new
+                ));
     }
 
     private ProductType parseType(String type) {
@@ -98,31 +154,17 @@ public class TechProcessController {
         }
     }
 
-    /**
-     * Карточки техпроцессов по типам изделий.
-     */
-    private List<TypeCardView> buildTechProcessCards(
-            List<TechProcessListItemDto> rows
-    ) {
-        List<TypeCardView> cards = new ArrayList<>();
-
-        for (int index = 0; index < TYPE_ORDER.length; index++) {
-            ProductType type = TYPE_ORDER[index];
-
-            long count = rows.stream()
-                    .filter(row -> row.hasType(type))
-                    .count();
-
-            cards.add(new TypeCardView(
-                    type.name(),
-                    type.getDisplayName(),
-                    count,
-                    TypeCards.icon(type.getDisplayName()),
-                    TypeCards.modifier(index)
-            ));
+    /* Пустое или непонятное значение фильтра читается как «не выбрано». */
+    private Long parseId(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
         }
 
-        return cards;
+        try {
+            return Long.valueOf(value.trim());
+        } catch (NumberFormatException exception) {
+            return null;
+        }
     }
 
     /**
@@ -379,6 +421,10 @@ public class TechProcessController {
 
     /**
      * Страница подтверждения удаления.
+     *
+     * Занятый маршрут показывают, но удалять не дают: причину пишут
+     * прямо на странице, чтобы технолог не искал заказ, в котором
+     * стоит маршрут, вслепую.
      */
     @GetMapping("/delete/{id}")
     public String deletePage(
@@ -390,6 +436,11 @@ public class TechProcessController {
             model.addAttribute(
                     "techProcess",
                     techProcessService.getDetailed(id)
+            );
+
+            model.addAttribute(
+                    "usage",
+                    techProcessService.describeUsage(id)
             );
 
             model.addAttribute("activePage", "techprocess");
@@ -587,14 +638,24 @@ public class TechProcessController {
     private void fillCommonModel(Model model) {
         model.addAttribute("activePage", "techprocess");
 
-        model.addAttribute(
-                "operations",
-                techProcessService.findActiveOperations()
-        );
+        List<Operation> operations =
+                techProcessService.findActiveOperations();
 
+        model.addAttribute("operations", operations);
+
+        /*
+         * Списки для каскада «подразделение → тип → операция»
+         * в конструкторе маршрута. Считаются по тем же операциям,
+         * что и список операций, поэтому в фильтры не попадает
+         * подразделение или тип, под который нет ни одной операции.
+         */
         model.addAttribute(
-                "operationsGroups",
-                techProcessService.findActiveOperationsGrouped()
+                "operationUnits",
+                distinctOperationRefs(operations, true)
+        );
+        model.addAttribute(
+                "operationTypes",
+                distinctOperationRefs(operations, false)
         );
 
         model.addAttribute(
@@ -621,6 +682,45 @@ public class TechProcessController {
                 "productTypes",
                 ProductType.values()
         );
+    }
+
+    /**
+     * Уникальные справочники операций для выпадающих фильтров.
+     *
+     * @param byUnit {@code true} — подразделения, {@code false} —
+     *               типы операций
+     * @return «id → наименование», отсортировано по наименованию
+     */
+    private static Map<Long, String> distinctOperationRefs(
+            List<Operation> operations,
+            boolean byUnit
+    ) {
+        Map<Long, String> refs = new LinkedHashMap<>();
+
+        for (Operation operation : operations) {
+            if (byUnit) {
+                if (operation.getOrganizationUnit() != null) {
+                    refs.put(
+                            operation.getOrganizationUnit().getId(),
+                            operation.getOrganizationUnit().getName()
+                    );
+                }
+            } else if (operation.getOperationType() != null) {
+                refs.put(
+                        operation.getOperationType().getId(),
+                        operation.getOperationType().getName()
+                );
+            }
+        }
+
+        return refs.entrySet().stream()
+                .sorted(Map.Entry.comparingByValue())
+                .collect(Collectors.toMap(
+                        Map.Entry::getKey,
+                        Map.Entry::getValue,
+                        (first, second) -> first,
+                        LinkedHashMap::new
+                ));
     }
 
     /**

@@ -23,10 +23,13 @@ import ru.company.production.repository.SerialProductionOrderRepository;
 import ru.company.production.repository.ZnpImportRowRepository;
 
 import java.math.BigDecimal;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -347,6 +350,161 @@ class ZnpImportServiceAttachTest {
     }
 
     /* ================================================================
+     * Явный выбор комплектовочной операции
+     * ================================================================ */
+
+    @Nested
+    @DisplayName("выбор операции диспетчером")
+    class OperationChoice {
+
+        @BeforeEach
+        void prepare() {
+            releaseAcceptsSerial();
+        }
+
+        /**
+         * Диспетчер назвал операцию каждой позиции — она и достаётся
+         * заказу, а не первая свободная по маршруту.
+         */
+        @Test
+        @DisplayName("позиция получает названную операцию")
+        void assignsChosenOperation() {
+            stubOrderSave();
+            ZnpImportRow head = row(1L, "0000007989", BigDecimal.ONE);
+            ZnpImportRow child = row(2L, "0000007990", BigDecimal.ONE);
+            child.setParentRow(head);
+
+            when(importRowRepository.findById(1L))
+                    .thenReturn(Optional.of(head));
+            when(importRowRepository.findByStatusOrdered(ZnpImportStatus.PENDING))
+                    .thenReturn(List.of(head, child));
+            serialHasFreeOperations(operation1, operation2);
+
+            // Головной → вторая операция, входящий → первая.
+            Map<Long, Long> chosen = new LinkedHashMap<>();
+            chosen.put(1L, 501L);
+            chosen.put(2L, 500L);
+
+            service.attachToRelease(
+                    1L, release.getId(), serial.getId(), chosen, null
+            );
+
+            List<Long> serialIds = List.of(serial.getId());
+            ArgumentCaptor<Operation> used =
+                    ArgumentCaptor.forClass(Operation.class);
+            verify(serialKittingService, times(2)).attach(
+                    any(ProductionOrder.class), eq(serialIds),
+                    used.capture(), any()
+            );
+
+            assertSame(operation2, used.getAllValues().get(0),
+                    "головной заказ обязан получить названную операцию");
+            assertSame(operation1, used.getAllValues().get(1),
+                    "входящий заказ обязан получить названную операцию");
+        }
+
+        /**
+         * Позиция без выбора добирает первую неиспользованную свободную:
+         * разметка не обязана покрывать всё дерево.
+         */
+        @Test
+        @DisplayName("невыбранная позиция добирает свободную по порядку")
+        void fillsUnchosenFromFree() {
+            stubOrderSave();
+            ZnpImportRow head = row(1L, "0000007989", BigDecimal.ONE);
+            ZnpImportRow child = row(2L, "0000007990", BigDecimal.ONE);
+            child.setParentRow(head);
+
+            when(importRowRepository.findById(1L))
+                    .thenReturn(Optional.of(head));
+            when(importRowRepository.findByStatusOrdered(ZnpImportStatus.PENDING))
+                    .thenReturn(List.of(head, child));
+            serialHasFreeOperations(operation1, operation2);
+
+            Map<Long, Long> chosen = new LinkedHashMap<>();
+            chosen.put(1L, 501L); // только головной → вторая
+
+            service.attachToRelease(
+                    1L, release.getId(), serial.getId(), chosen, null
+            );
+
+            List<Long> serialIds = List.of(serial.getId());
+            ArgumentCaptor<Operation> used =
+                    ArgumentCaptor.forClass(Operation.class);
+            verify(serialKittingService, times(2)).attach(
+                    any(ProductionOrder.class), eq(serialIds),
+                    used.capture(), any()
+            );
+
+            assertSame(operation2, used.getAllValues().get(0));
+            assertSame(operation1, used.getAllValues().get(1),
+                    "входящий без выбора берёт первую свободную — вторая занята");
+        }
+
+        /**
+         * Одна операция не может достаться двум заказам одного датчика.
+         */
+        @Test
+        @DisplayName("повтор операции на два заказа — отказ")
+        void rejectsRepeatedOperation() {
+            ZnpImportRow head = row(1L, "0000007989", BigDecimal.ONE);
+            ZnpImportRow child = row(2L, "0000007990", BigDecimal.ONE);
+            child.setParentRow(head);
+
+            when(importRowRepository.findById(1L))
+                    .thenReturn(Optional.of(head));
+            when(importRowRepository.findByStatusOrdered(ZnpImportStatus.PENDING))
+                    .thenReturn(List.of(head, child));
+            serialHasFreeOperations(operation1, operation2);
+
+            Map<Long, Long> chosen = new LinkedHashMap<>();
+            chosen.put(1L, 500L);
+            chosen.put(2L, 500L); // та же операция
+
+            IllegalStateException exception = assertThrows(
+                    IllegalStateException.class,
+                    () -> service.attachToRelease(
+                            1L, release.getId(), serial.getId(), chosen, null
+                    )
+            );
+
+            assertTrue(exception.getMessage().contains("нескольким заказам"),
+                    exception.getMessage());
+            verify(productionOrderRepository, never())
+                    .save(any(ProductionOrder.class));
+        }
+
+        /**
+         * Операция чужого датчика не принимается: она не из свободных
+         * этого серийника.
+         */
+        @Test
+        @DisplayName("операция вне свободных датчика — отказ")
+        void rejectsForeignOperation() {
+            ZnpImportRow head = row(1L, "0000007989", BigDecimal.ONE);
+
+            when(importRowRepository.findById(1L))
+                    .thenReturn(Optional.of(head));
+            when(importRowRepository.findByStatusOrdered(ZnpImportStatus.PENDING))
+                    .thenReturn(List.of(head));
+            serialHasFreeOperations(operation1);
+
+            Map<Long, Long> chosen = new LinkedHashMap<>();
+            chosen.put(1L, 999L); // нет среди свободных
+
+            IllegalStateException exception = assertThrows(
+                    IllegalStateException.class,
+                    () -> service.attachToRelease(
+                            1L, release.getId(), serial.getId(), chosen, null
+                    )
+            );
+
+            assertTrue(exception.getMessage().contains("не входит в свободные"),
+                    exception.getMessage());
+        }
+    }
+
+    /* ================================================================
      * Отказы
      * ================================================================ */
 
@@ -548,13 +706,14 @@ class ZnpImportServiceAttachTest {
         }
 
         @Test
-        @DisplayName("количество больше одного помечается как групповой")
+        @DisplayName("групповым помечает только подсборка, не количество")
         void marksGroupSuggestion() {
             when(importRowRepository.findByStatusOrdered(ZnpImportStatus.PENDING))
                     .thenReturn(List.of());
             when(parser.parse(any())).thenReturn(
                     new OneCZnpImportParser.ParsedZnpImport("Заказы", List.of(
-                            source("0000007712", null, "Ячейка", new BigDecimal("5"))
+                            source("0000007712", null, "Ячейка", new BigDecimal("350")),
+                            source("0000007713", null, "Подсборка ЯК10", BigDecimal.ONE)
                     ))
             );
             when(importRowRepository.save(any(ZnpImportRow.class)))
@@ -568,10 +727,25 @@ class ZnpImportServiceAttachTest {
 
             ArgumentCaptor<ZnpImportRow> saved =
                     ArgumentCaptor.forClass(ZnpImportRow.class);
-            verify(importRowRepository).save(saved.capture());
+            verify(importRowRepository, times(2)).save(saved.capture());
 
-            assertTrue(saved.getValue().isGroupSuggested(),
-                    "количество 5 — признак группового заказа");
+            // Множкий выпуск датчика внутри системы остаётся
+            // производственным: количество заказывает число штук, а не
+            // способ выпуска.
+            assertFalse(rowByNumber(saved.getAllValues(), "0000007712")
+                            .isGroupSuggested(),
+                    "количество 350 само по себе не делает заказ групповым");
+            assertTrue(rowByNumber(saved.getAllValues(), "0000007713")
+                            .isGroupSuggested(),
+                    "подсборка — единственный явный признак группового");
+        }
+
+        /** Строка из сохранённых по номеру заказа. */
+        private ZnpImportRow rowByNumber(List<ZnpImportRow> rows, String number) {
+            return rows.stream()
+                    .filter(row -> number.equals(row.getOrderNumber()))
+                    .findFirst()
+                    .orElseThrow();
         }
 
         @Test

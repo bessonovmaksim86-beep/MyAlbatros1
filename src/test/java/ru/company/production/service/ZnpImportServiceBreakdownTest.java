@@ -168,7 +168,7 @@ class ZnpImportServiceBreakdownTest {
                     ZnpImportStatus.PENDING))
                     .thenReturn(List.of(head, sensor, element));
 
-            when(productMatcher.match(any(), any()))
+            when(productMatcher.match(any(), any(), any()))
                     .thenReturn(found(10L, 1010, ProductType.SENSOR, 100L))
                     .thenReturn(found(11L, 1111, ProductType.SENSOR, 101L))
                     .thenReturn(found(12L, 1212, ProductType.CELL, null));
@@ -197,7 +197,7 @@ class ZnpImportServiceBreakdownTest {
             when(importRowRepository.findByStatusOrdered(
                     ZnpImportStatus.PENDING))
                     .thenReturn(List.of(head));
-            when(productMatcher.match(any(), any()))
+            when(productMatcher.match(any(), any(), any()))
                     .thenReturn(found(10L, 1010, ProductType.SENSOR, 100L));
 
             List<ZnpImportService.TreeRow> tree = service.treeBreakdown(1L);
@@ -218,7 +218,7 @@ class ZnpImportServiceBreakdownTest {
             when(importRowRepository.findByStatusOrdered(
                     ZnpImportStatus.PENDING))
                     .thenReturn(List.of(head));
-            when(productMatcher.match(any(), any()))
+            when(productMatcher.match(any(), any(), any()))
                     .thenReturn(found(10L, 1010, ProductType.SYSTEM, null));
 
             assertTrue(service.treeBreakdown(1L).get(0).role()
@@ -238,7 +238,7 @@ class ZnpImportServiceBreakdownTest {
             when(importRowRepository.findByStatusOrdered(
                     ZnpImportStatus.PENDING))
                     .thenReturn(List.of(head, shaft));
-            when(productMatcher.match(any(), any()))
+            when(productMatcher.match(any(), any(), any()))
                     .thenReturn(found(10L, 1010, ProductType.SENSOR, 100L))
                     .thenReturn(notFound("нет такого изделия"));
 
@@ -259,7 +259,7 @@ class ZnpImportServiceBreakdownTest {
             when(importRowRepository.findByStatusOrdered(
                     ZnpImportStatus.PENDING))
                     .thenReturn(List.of(head));
-            when(productMatcher.match(any(), any()))
+            when(productMatcher.match(any(), any(), any()))
                     .thenReturn(notFound("обозначение не найдено"));
 
             ZnpImportService.TreeRow line = service.treeBreakdown(1L).get(0);
@@ -303,7 +303,7 @@ class ZnpImportServiceBreakdownTest {
 
             when(importRowRepository.findById(1L))
                     .thenReturn(Optional.of(head));
-            when(productMatcher.match(any(), any()))
+            when(productMatcher.match(any(), any(), any()))
                     .thenReturn(found(5116L, 5116, ProductType.CELL, null));
 
             ZnpImportService.GroupPrefill prefill = service.groupPrefill(1L);
@@ -323,7 +323,7 @@ class ZnpImportServiceBreakdownTest {
 
             when(importRowRepository.findById(1L))
                     .thenReturn(Optional.of(head));
-            when(productMatcher.match(any(), any()))
+            when(productMatcher.match(any(), any(), any()))
                     .thenReturn(found(5116L, 5116, ProductType.CELL, null));
 
             ZnpImportService.GroupPrefill prefill = service.groupPrefill(1L);
@@ -341,7 +341,7 @@ class ZnpImportServiceBreakdownTest {
 
             when(importRowRepository.findById(1L))
                     .thenReturn(Optional.of(head));
-            when(productMatcher.match(any(), any()))
+            when(productMatcher.match(any(), any(), any()))
                     .thenReturn(found(1010L, 1010, ProductType.SENSOR, 100L));
 
             assertTrue(service.groupPrefill(1L).fitsKind(ZnpKind.KITTING),
@@ -357,7 +357,7 @@ class ZnpImportServiceBreakdownTest {
 
             when(importRowRepository.findById(1L))
                     .thenReturn(Optional.of(head));
-            when(productMatcher.match(any(), any()))
+            when(productMatcher.match(any(), any(), any()))
                     .thenReturn(notFound("обозначение не найдено"));
 
             ZnpImportService.GroupPrefill prefill = service.groupPrefill(1L);
@@ -378,7 +378,7 @@ class ZnpImportServiceBreakdownTest {
 
             when(importRowRepository.findById(1L))
                     .thenReturn(Optional.of(head));
-            when(productMatcher.match(any(), any()))
+            when(productMatcher.match(any(), any(), any()))
                     .thenReturn(new ZnpImportProductMatcher.ProductMatch(
                             null, null, null, ProductType.CELL, null,
                             "ЯПР54",
@@ -424,7 +424,7 @@ class ZnpImportServiceBreakdownTest {
                     .thenReturn(List.of(release(119L, "ЗП-2026-022")));
             when(productionOrderRepository.existsActiveChildren(119L))
                     .thenReturn(true);
-            lenient().when(productMatcher.match(any(), any()))
+            lenient().when(productMatcher.match(any(), any(), any()))
                     .thenReturn(found(1010L, 1010, ProductType.SENSOR, 100L));
 
             ZnpImportService.ReleaseFilter filter =
@@ -448,7 +448,7 @@ class ZnpImportServiceBreakdownTest {
                     .thenReturn(List.of(release(120L, "ЗП-2026-023")));
             when(productionOrderRepository.existsActiveChildren(120L))
                     .thenReturn(false);
-            when(productMatcher.match(any(), any()))
+            when(productMatcher.match(any(), any(), any()))
                     .thenReturn(found(1010L, 1010, ProductType.SENSOR, 100L));
             when(productSerialRepository.existsReleaseSerialOfProduct(
                     120L, 1010L, 100L))
@@ -470,7 +470,7 @@ class ZnpImportServiceBreakdownTest {
                     .thenReturn(List.of(release(120L, "ЗП-2026-023")));
             when(productionOrderRepository.existsActiveChildren(120L))
                     .thenReturn(false);
-            when(productMatcher.match(any(), any()))
+            when(productMatcher.match(any(), any(), any()))
                     .thenReturn(found(1010L, 1010, ProductType.SENSOR, 100L));
             when(productSerialRepository.existsReleaseSerialOfProduct(
                     120L, 1010L, 100L))
@@ -514,7 +514,7 @@ class ZnpImportServiceBreakdownTest {
                     .thenReturn(List.of(release(120L, "ЗП-2026-023")));
             when(productionOrderRepository.existsActiveChildren(120L))
                     .thenReturn(false);
-            when(productMatcher.match(any(), any()))
+            when(productMatcher.match(any(), any(), any()))
                     .thenReturn(notFound("обозначение не найдено"));
 
             ZnpImportService.ReleaseFilter filter =
@@ -539,7 +539,7 @@ class ZnpImportServiceBreakdownTest {
                     .thenReturn(List.of(release(120L, "ЗП-2026-023")));
             when(productionOrderRepository.existsActiveChildren(120L))
                     .thenReturn(false);
-            when(productMatcher.match(any(), any()))
+            when(productMatcher.match(any(), any(), any()))
                     .thenReturn(found(1010L, 1010, ProductType.SENSOR, 100L));
             when(productSerialRepository.existsReleaseSerialOfProduct(
                     anyLong(), anyLong(), anyLong()))

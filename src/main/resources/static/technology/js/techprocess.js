@@ -52,6 +52,43 @@
         return row.querySelector('[data-tp-operation]');
     }
 
+    /*
+     * Каскад «подразделение -> тип -> операцию» внутри строки.
+     *
+     * Фильтры не переставляют и не удаляют пункты, а только скрывают
+     * неподходящие: значение строки живёт в самом select, поэтому
+     * фильтрация не способна потерять уже выбранную операцию и не
+     * добавляет в форму ничего лишнего (у фильтров имени нет).
+     *
+     * Выбранный пункт остаётся видимым всегда, иначе на странице
+     * изменения маршрута технолог видел бы пустой список вместо
+     * назначенной операции.
+     */
+    function applyOperationFilters(row) {
+        const select = operationSelect(row);
+
+        if (!select) {
+            return;
+        }
+
+        const unit =
+            row.querySelector('[data-tp-unit-filter]')?.value || '';
+        const type =
+            row.querySelector('[data-tp-type-filter]')?.value || '';
+        const chosen = select.options[select.selectedIndex];
+
+        [...select.options].forEach(option => {
+            if (!option.value || option === chosen) {
+                option.hidden = false;
+                return;
+            }
+
+            option.hidden =
+                Boolean(unit && option.dataset.unit !== unit)
+                || Boolean(type && option.dataset.type !== type);
+        });
+    }
+
     function normFields(row) {
         return [
             row.querySelector('[data-tp-labor]'),
@@ -406,6 +443,18 @@
         row.querySelectorAll('[data-tp-deps]').forEach(box => {
             box.addEventListener('change', renumber);
         });
+
+        /*
+         * Фильтры относятся к одной строке: выбранное подразделение
+         * и тип сужают список операций только в этой строке.
+         */
+        row.querySelectorAll('[data-tp-unit-filter], [data-tp-type-filter]')
+            .forEach(filter => {
+                filter.addEventListener(
+                    'change',
+                    () => applyOperationFilters(row)
+                );
+            });
     }
 
     /*
@@ -750,6 +799,7 @@
     function normalize() {
         rows().forEach(bindRow);
         rows().forEach(syncRow);
+        rows().forEach(applyOperationFilters);
         cleanupDependencies();
 
         rows()
@@ -1615,7 +1665,7 @@
 
     /*
      * Each builder module is independent: a failure in one (for
-     * example a page without a picker) must not stop the graph
+     * example a page without a picker) must not stop the graph 
      * arrows from being drawn.
      */
     function runSafely(init) {
@@ -1628,6 +1678,50 @@
         }
     }
 
+    /*
+     * Cascading list filters on the tech-process list page:
+     * product type → sensor class → classifier.
+     * Only the type select is always visible; sensor class is shown
+     * only when type = SENSOR; classifier options are narrowed by both.
+     */
+    function initIndexFilters() {
+        const form = document.querySelector('[data-tp-filter-form]');
+        if (!form) return;
+
+        const typeSel    = form.querySelector('[data-tp-filter-type]');
+        const sensorSel  = form.querySelector('[data-tp-filter-sensor-class]');
+        const clfSel     = form.querySelector('[data-tp-filter-classifier]');
+
+        if (!typeSel || !clfSel) return;
+
+        function sync() {
+            const typeVal = typeSel.value;
+
+            /* Show sensor-class select only for SENSOR type */
+            if (sensorSel) {
+                sensorSel.hidden = typeVal !== 'SENSOR';
+                if (typeVal !== 'SENSOR') sensorSel.value = '';
+            }
+
+            /* Narrow classifier options */
+            const sensorVal = sensorSel ? sensorSel.value : '';
+            Array.from(clfSel.options).forEach(opt => {
+                if (!opt.value) { opt.hidden = false; return; }
+                const pType  = opt.dataset.parentType || '';
+                const pClass = opt.dataset.parentSensorClass || '';
+                const matchType  = !typeVal  || pType === typeVal;
+                const matchClass = !sensorVal || pClass === sensorVal;
+                opt.hidden = !(matchType && matchClass);
+            });
+        }
+
+        typeSel.addEventListener('change', sync);
+        if (sensorSel) sensorSel.addEventListener('change', sync);
+
+        /* Run once on page load to honour server-rendered selection */
+        sync();
+    }
+
     function init() {
         runSafely(initBuilder);
         runSafely(initProductPicker);
@@ -1635,6 +1729,7 @@
         runSafely(initAppliedRemoval);
         runSafely(initGraphLinks);
         runSafely(initGraphTooltips);
+        runSafely(initIndexFilters);
     }
 
     if (document.readyState === 'loading') {

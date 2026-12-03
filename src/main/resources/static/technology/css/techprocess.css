@@ -275,7 +275,7 @@
 
 .techprocess-page .tp-row {
     display: grid;
-    grid-template-columns: minmax(240px, 2fr) repeat(3, minmax(120px, 1fr)) auto;
+    grid-template-columns: minmax(300px, 2.4fr) repeat(3, minmax(120px, 1fr)) auto;
     align-items: end;
     gap: 12px;
     padding: 16px;
@@ -303,6 +303,54 @@
     background: var(--tp-primary);
     border-radius: 7px;
     font-size: 12px;
+}
+
+/*
+ * Фильтры выбора операции в строке маршрута: сначала подразделение,
+ * рядом тип, и только затем сама операция.
+ */
+.techprocess-page .tp-op-filters {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    margin-bottom: 8px;
+}
+
+.techprocess-page .tp-op-filter {
+    padding: 7px 10px;
+    font-size: 12px;
+    background: #ffffff;
+    border-color: #cfdbe6;
+}
+
+@media (max-width: 720px) {
+    .techprocess-page .tp-op-filters {
+        grid-template-columns: 1fr;
+    }
+}
+
+/*
+ * Фильтры выбора операции: подразделение и тип идут рядом,
+ * список операций — одной строкой под ними.
+ */
+.techprocess-page .tp-op-filters {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    margin-bottom: 8px;
+}
+
+.techprocess-page .tp-op-filter {
+    padding: 7px 10px;
+    font-size: 12px;
+    background: #ffffff;
+    border-color: #cfdbe6;
+}
+
+@media (max-width: 720px) {
+    .techprocess-page .tp-op-filters {
+        grid-template-columns: 1fr;
+    }
 }
 
 .techprocess-page .tp-row-deps {
@@ -720,7 +768,7 @@
     flex-direction: column;
     justify-content: center;
     gap: 3px;
-    min-height: 62px;
+    min-height: 72px;
     min-width: 168px;
     max-width: 208px;
     padding: 10px 16px;
@@ -733,6 +781,22 @@
     font-size: 12.5px;
     font-weight: 700;
     line-height: 1.3;
+}
+
+/*
+ * Подразделение исполнителя — строка под названием операции.
+ * Шрифт меньше основного, чтобы не ломать форму узла (clip-path).
+ */
+.techprocess-page .tp-node-unit {
+    color: var(--tp-muted);
+    font-size: 10.5px;
+    font-weight: 600;
+    line-height: 1.25;
+    letter-spacing: .1px;
+    padding-top: 2px;
+    border-top: 1px solid rgba(16, 47, 75, .12);
+    max-width: 100%;
+    overflow-wrap: anywhere;
 }
 
 .techprocess-page .tp-node-duration {
@@ -1213,6 +1277,7 @@
 .techprocess-page .tp-row.is-collapsed .tp-row-deps,
 .techprocess-page .tp-row.is-collapsed .tp-row-places,
 .techprocess-page .tp-row.is-collapsed .tp-row-params,
+.techprocess-page .tp-row.is-collapsed .tp-op-filters,
 .techprocess-page .tp-row.is-collapsed .tp-row-note {
     display: none;
 }
@@ -1227,4 +1292,40 @@
     content: " \25BE";
     color: var(--tp-muted);
     font-size: 11px;
+}
+
+/*
+ * Каскадные фильтры на странице меню техпроцессов:
+ * вид изделия → класс датчика → конкретное изделие.
+ */
+.techprocess-page .tp-filters {
+    padding: 16px 20px;
+    margin-bottom: 20px;
+    background: #f6f9fc;
+    border: 1px solid var(--tp-border);
+    border-radius: 13px;
+}
+
+.techprocess-page .tp-filter-form {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+}
+
+.techprocess-page .tp-filter-select {
+    flex: 1 1 180px;
+    min-width: 0;
+    padding: 8px 12px;
+    font-size: 13px;
+    border: 1px solid #cfdbe6;
+    border-radius: 9px;
+    background: #ffffff;
+}
+
+@media (max-width: 640px) {
+    .techprocess-page .tp-filter-form {
+        flex-direction: column;
+        align-items: stretch;
+    }
 }

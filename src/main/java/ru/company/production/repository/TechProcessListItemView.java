@@ -21,6 +21,13 @@ public interface TechProcessListItemView {
 
     String getClassifierName();
 
+    /**
+     * Идентификатор класса (рода) датчика: нужен фильтру
+     * «вид → класс → классификатор» на странице техпроцессов.
+     * У изделия не-датчика пустой.
+     */
+    Long getSensorClassId();
+
     String getSensorClassName();
 
     /**

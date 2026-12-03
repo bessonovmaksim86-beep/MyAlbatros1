@@ -16,6 +16,9 @@ import ru.company.production.entity.ZnpImportKind;
 import ru.company.production.repository.UserRepository;
 import ru.company.production.service.ZnpImportService;
 
+import java.util.LinkedHashMap;
+import java.util.Map;
+
 /**
  * Раздел диспетчера «Импорт ЗНП из 1С».
  *
@@ -98,19 +101,17 @@ public class DispatcherZnpImportController {
     /**
      * Очередь необработанных ЗНП.
      *
-     * Перечень видов кладётся здесь, а не в {@code DispatcherViewAdvice}:
-     * селектор вида есть только на этой странице, и меню его не
-     * использует.
+     * Строки разложены на четыре блока: иерархия, подсборки, приборы
+     * и не отсортированное. Подсказка с количеством в буфере берётся
+     * из {@code DispatcherViewAdvice}.
      */
     @GetMapping("/buffer")
     public String buffer(Model model) {
 
         model.addAttribute("activePage", "znpImport");
 
-        model.addAttribute(
-                "queue", importService.pendingQueue()
-        );
         model.addAttribute("kinds", ZnpImportKind.values());
+        model.addAttribute("sections", importService.sections());
 
         return "dispatcher/znp-import/buffer";
     }
@@ -246,11 +247,13 @@ public class DispatcherZnpImportController {
     /**
      * Страница привязки производственного ЗНП.
      *
-     * Выбор разбит на два шага одним GET-ом: список датчиков зависит от
-     * выбранного выпуска, а обновлять его без перезапроса страницы
-     * значит держать на странице второй источник истины о выпусках.
-     * Параметр {@code zp} и есть этот выбор: без него страница показывает
-     * только выпуски, с ним — датчики выбранного выпуска.
+     * Выбор разбит на три шага одними GET-ами: список датчиков зависит
+     * от выбранного выпуска, а список комплектовочных операций — от
+     * выбранного датчика. Держать эти зависимости на странице без
+     * перезапроса значило бы иметь второй источник истины о выпусках.
+     * Параметры {@code zp} и {@code serial} и есть эти выборы: без
+     * {@code zp} страница показывает только выпуски, с ним — датчики,
+     * с {@code serial} — операции выбранного датчика.
      *
      * Разбор дерева показывается всегда, а не по кнопке: диспетчер
      * привязывает головной заказ, а входящие распределяются
@@ -266,6 +269,7 @@ public class DispatcherZnpImportController {
     public String link(
             @PathVariable("id") Long id,
             @RequestParam(name = "zp", required = false) Long releaseId,
+            @RequestParam(name = "serial", required = false) Long serialId,
             @RequestParam(name = "all", required = false,
                     defaultValue = "false") boolean showAllReleases,
             Model model,
@@ -318,15 +322,33 @@ public class DispatcherZnpImportController {
             );
         }
 
+        /*
+         * Операции показываются только у выбранного датчика: свободный
+         * набор принадлежит конкретному серийнику, и другой датчик того
+         * же выпуска имеет другой маршрут.
+         */
+        if (serialId != null) {
+            model.addAttribute("selectedSerialId", serialId);
+            model.addAttribute(
+                    "operations",
+                    importService.kittingOperationOptions(serialId)
+            );
+        }
+
         return "dispatcher/znp-import/link";
     }
 
     /**
-     * Привязка: создаёт заказы дерева и вкладывает их в датчик.
+     * Занесение: создаёт заказы дерева и вкладывает их в датчик.
      *
-     * Отказ возвращает на ту же страницу с тем же выпуском: сообщение
-     * о несовпадении количества относится к выбранному датчику, и
-     * диспетчер обязан видеть список датчиков, чтобы выбрать другой.
+     * Отказ возвращает на ту же страницу с тем же выпуском и датчиком:
+     * сообщение о несовпадении количества относится к выбранному
+     * датчику, и диспетчер обязан видеть список датчиков, чтобы выбрать
+     * другой.
+     *
+     * Комплектовочные операции приходят парами {@code op_<строка>} →
+     * идентификатор операции: диспетчер называет операцию каждой
+     * позиции дерева, а не полагается на порядок строк файла.
      */
     @PostMapping("/buffer/{id}/attach")
     public String attach(
@@ -335,12 +357,14 @@ public class DispatcherZnpImportController {
             @RequestParam(name = "serialId", required = false) Long serialId,
             @RequestParam(name = "all", required = false,
                     defaultValue = "false") boolean showAllReleases,
+            @RequestParam Map<String, String> parameters,
             Authentication authentication,
             RedirectAttributes redirectAttributes
     ) {
         try {
             String message = importService.attachToRelease(
-                    id, releaseId, serialId, author(authentication)
+                    id, releaseId, serialId,
+                    operationsByRow(parameters), author(authentication)
             );
 
             redirectAttributes.addFlashAttribute("successMessage", message);
@@ -365,6 +389,11 @@ public class DispatcherZnpImportController {
              */
             String query = releaseId == null ? "" : "?zp=" + releaseId;
 
+            if (serialId != null) {
+                query += query.isEmpty() ? "?serial=" + serialId
+                        : "&serial=" + serialId;
+            }
+
             if (showAllReleases) {
                 query += query.isEmpty() ? "?all=true" : "&all=true";
             }
@@ -376,6 +405,48 @@ public class DispatcherZnpImportController {
     /* ================================================================
      * Служебное
      * ================================================================ */
+
+    /** Префикс поля выбора операции: {@code op_<идентификатор строки>}. */
+    private static final String OPERATION_FIELD = "op_";
+
+    /**
+     * Выбор операций из формы: строка буфера → операция.
+     *
+     * Пустые значения отбрасываются: незаполненная позиция означает
+     * «операцию не выбирали», и сервис доберёт её сам, а не получит
+     * ноль вместо идентификатора.
+     */
+    private Map<Long, Long> operationsByRow(Map<String, String> parameters) {
+
+        Map<Long, Long> chosen = new LinkedHashMap<>();
+
+        for (Map.Entry<String, String> field : parameters.entrySet()) {
+
+            String name = field.getKey();
+
+            if (!name.startsWith(OPERATION_FIELD)) {
+                continue;
+            }
+
+            String value = field.getValue();
+
+            if (value == null || value.isBlank()) {
+                continue;
+            }
+
+            try {
+                chosen.put(
+                        Long.valueOf(name.substring(OPERATION_FIELD.length())),
+                        Long.valueOf(value.trim())
+                );
+            } catch (NumberFormatException ignored) {
+                // Чужое поле с похожим именем или испорченное значение:
+                // позиция остаётся без выбора, сервис разберётся.
+            }
+        }
+
+        return chosen;
+    }
 
     /**
      * Учётная запись диспетчера — автора создаваемых заказов.

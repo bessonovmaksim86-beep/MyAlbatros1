@@ -68,15 +68,72 @@
                  th:text="${errorMessage}">
             </div>
 
-            <div th:replace="~{technology/fragments/type-filter
-                    :: typeFilter(
-                        @{/technology/techprocess},
-                        ${activeType},
-                        ${techProcessCards},
-                        'Техпроцессы по типам изделий',
-                        'Нажмите тип, чтобы показать техпроцессы этого типа, или «Все» — весь список',
-                        ${totalCount}
-                    )}">
+            <div class="tp-filters">
+
+                <form method="get"
+                      class="tp-filter-form"
+                      data-tp-filter-form>
+
+                    <select class="tp-filter-select"
+                            name="type"
+                            data-tp-filter-type>
+
+                        <option value="">Все виды</option>
+
+                        <option th:each="type : ${productTypes}"
+                                th:value="${type.name()}"
+                                th:text="${type.displayName}"
+                                th:selected="${activeType == type.name()}">
+                        </option>
+
+                    </select>
+
+                    <select class="tp-filter-select"
+                            name="sensorClass"
+                            data-tp-filter-sensor-class
+                            hidden>
+
+                        <option value="">Все классы</option>
+
+                        <option th:each="entry : ${sensorClasses}"
+                                th:value="${entry.key}"
+                                th:text="${entry.value}"
+                                th:selected="${activeSensorClass != null
+                                    and activeSensorClass == entry.key}">
+                        </option>
+
+                    </select>
+
+                    <select class="tp-filter-select"
+                            name="classifier"
+                            data-tp-filter-classifier>
+
+                        <option value="">Все изделия</option>
+
+                        <option th:each="option : ${classifierOptions}"
+                                th:value="${option.id}"
+                                th:text="'Код ' + ${option.code}
+                                    + ' — ' + ${option.name}"
+                                th:selected="${activeClassifier != null
+                                    and activeClassifier == option.id}"
+                                th:attr="data-parent-type=${option.productType.name()},
+                                         data-parent-sensor-class=${option.sensorClassId}">
+                        </option>
+
+                    </select>
+
+                    <button type="submit"
+                            class="btn primary compact">
+                        Показать
+                    </button>
+
+                    <a th:href="@{/technology/techprocess}"
+                       class="btn secondary compact">
+                        Сбросить
+                    </a>
+
+                </form>
+
             </div>
 
             <section class="card">
@@ -145,6 +202,22 @@
                             </div>
 
                             <div class="table-actions">
+
+                                <a class="btn secondary compact"
+                                   th:href="@{
+                                       /technology/techprocess/update/{id}(
+                                           id=${process.id}
+                                       )}">
+                                    Изменить
+                                </a>
+
+                                <a class="btn danger compact"
+                                   th:href="@{
+                                       /technology/techprocess/delete/{id}(
+                                           id=${process.id}
+                                       )}">
+                                    Удалить
+                                </a>
 
                                 <a class="btn secondary compact"
                                    th:href="@{
