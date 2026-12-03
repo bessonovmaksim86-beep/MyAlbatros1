@@ -6,9 +6,10 @@ import java.time.LocalDate;
 /**
  * Позиция выгрузки «Поступление товаров и услуг» (1С: УПП 1.3).
  *
- * Единица обмена: одна запись = один блок выгрузки, то есть одна
- * позиция документа поступления. Реквизиты берутся из строк блока,
- * а не из колонок: выгрузка печатает позицию вертикально.
+ * Единица обмена: одна запись = одна позиция документа поступления.
+ * Один документ «Поступление товаров и услуг» даёт столько записей,
+ * сколько в нём напечатано наименований. Реквизиты берутся из строк
+ * блока, а не из колонок: выгрузка печатает позицию вертикально.
  *
  * @param lineNo        номер строки листа, где начинается блок, — по
  *                      нему диспетчер находит позицию в файле
@@ -16,7 +17,12 @@ import java.time.LocalDate;
  *                      и услуг 00000002262 от 01.11.2017 16:16:26») —
  *                      уходит в примечание созданного документа
  * @param productName   наименование, марка, тип продукции
- * @param quantity      количество по документу (по модулю)
+ * @param article       артикул позиции из выгрузки: отдельная строка
+ *                      позиции без напечатанного количества; у выгрузок
+ *                      разных лет её нет вовсе
+ * @param quantity      количество позиции (по модулю): берётся из
+ *                      строки её наименования, а не из строки
+ *                      документа, где 1С печатает сумму
  * @param supplier      написание поставщика из выгрузки
  * @param docNumber     номер товарной накладной
  * @param docDate       дата товарной накладной
@@ -31,6 +37,7 @@ public record OneCOrderRow(
         int lineNo,
         String documentTitle,
         String productName,
+        String article,
         BigDecimal quantity,
         String supplier,
         String docNumber,
@@ -43,13 +50,28 @@ public record OneCOrderRow(
     public OneCOrderRow(int lineNo,
                         String documentTitle,
                         String productName,
+                        String article,
                         BigDecimal quantity,
                         String supplier,
                         String docNumber,
                         LocalDate docDate,
                         String changeNumber) {
 
-        this(lineNo, documentTitle, productName, quantity, supplier,
+        this(lineNo, documentTitle, productName, article, quantity, supplier,
+                docNumber, docDate, changeNumber, false);
+    }
+
+    /** Позиция выгрузки без артикула: так печатают старые документы. */
+    public OneCOrderRow(int lineNo,
+                        String documentTitle,
+                        String productName,
+                        BigDecimal quantity,
+                        String supplier,
+                        String docNumber,
+                        LocalDate docDate,
+                        String changeNumber) {
+
+        this(lineNo, documentTitle, productName, null, quantity, supplier,
                 docNumber, docDate, changeNumber, false);
     }
 

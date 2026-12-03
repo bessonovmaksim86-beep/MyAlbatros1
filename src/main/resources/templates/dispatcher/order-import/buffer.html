@@ -241,6 +241,7 @@
                             <thead>
                             <tr>
                                 <th>Строка</th>
+                                <th>Артикул</th>
                                 <th>Позиция</th>
                                 <th>Поставщик</th>
                                 <th>Документ</th>
@@ -259,7 +260,7 @@
                                     or #lists.isEmpty(queue)
                                  }">
 
-                                <td colspan="9" class="empty-table">
+                                <td colspan="10" class="empty-table">
                                     Очередь пуста: загрузите выгрузку
                                     документа «Поступление товаров и
                                     услуг»
@@ -271,6 +272,13 @@
 
                                 <td th:text="${row.lineNo}">
                                     12
+                                </td>
+
+                                <td th:text="${
+                                        row.article != null
+                                        ? row.article : '—'
+                                    }">
+                                    артикул1
                                 </td>
 
                                 <td>
@@ -553,6 +561,7 @@
                             <thead>
                             <tr>
                                 <th>Строка</th>
+                                <th>Артикул</th>
                                 <th>Позиция</th>
                                 <th>Поставщик</th>
                                 <th>Документ</th>
@@ -566,6 +575,13 @@
                             <tr th:each="row : ${questionable}">
 
                                 <td th:text="${row.lineNo}">137</td>
+
+                                <td th:text="${
+                                        row.article != null
+                                        ? row.article : '—'
+                                    }">
+                                    артикул2
+                                </td>
 
                                 <td th:text="${row.productName}">
                                     Поплавок
@@ -683,6 +699,7 @@
                             <thead>
                             <tr>
                                 <th>Строка</th>
+                                <th>Артикул</th>
                                 <th>Позиция</th>
                                 <th>Поставщик</th>
                                 <th>Документ</th>
@@ -696,6 +713,13 @@
                             <tr th:each="row : ${skipped}">
 
                                 <td th:text="${row.lineNo}">12</td>
+
+                                <td th:text="${
+                                        row.article != null
+                                        ? row.article : '—'
+                                    }">
+                                    артикул1
+                                </td>
 
                                 <td th:text="${row.productName}">
                                     Ячейка ЯПР56

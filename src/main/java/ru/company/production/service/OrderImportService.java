@@ -7,6 +7,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 import ru.company.production.dto.CellReceivingForm;
 import ru.company.production.dto.OneCOrderRow;
+import ru.company.production.dto.OrderImportManualForm;
 import ru.company.production.entity.AppUser;
 import ru.company.production.entity.CellReceivingBatch;
 import ru.company.production.entity.InputControlComponent;
@@ -27,6 +28,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Импорт приходных ордеров из выгрузки 1С «Поступление товаров и услуг».
@@ -477,6 +480,150 @@ public class OrderImportService {
         return rowRepository.deleteUnprocessed();
     }
 
+    /**
+     * Ручная позиция в буфере — когда выгрузки нет, а приход есть.
+     *
+     * Телефонный звонок поставщика, бумага без 1С-документа,
+     * исправление строки, которую парсер не узнал: все эти случаи
+     * диспетчер оформляет этой формой, а не правкой таблицы. Строка
+     * проходит тот же путь, что и позиция из файла: сверяется со
+     * справочником ячеек, получает направление и проверяется на
+     * повтор по тем же полям — наименование, номер и дата документа.
+     *
+     * Пустой номер накладной не отказ: такая позиция идёт в блок «под
+     * вопросом» и ждёт решения диспетчера — так же, как блок выгрузки
+     * без накладной.
+     */
+    @Transactional
+    public OrderImportRow addManualRow(OrderImportManualForm entry) {
+
+        String productName = trimToNull(entry.getProductName());
+
+        if (productName == null) {
+            throw new IllegalArgumentException(
+                    "Наименование позиции обязательно: по нему строка "
+                            + "сверяется со справочником"
+            );
+        }
+
+        String supplier = trimToNull(entry.getSupplier());
+
+        if (supplier == null) {
+            throw new IllegalArgumentException(
+                    "Поставщик обязателен: приход оформляют на конкретную "
+                            + "фирму, и без неё строку не провести"
+            );
+        }
+
+        BigDecimal quantity = decimal(entry.getQuantity());
+
+        if (quantity == null) {
+            throw new IllegalArgumentException(
+                    "Укажите количество — больше нуля"
+            );
+        }
+
+        String docNumber = trimToNull(entry.getDocNumber());
+        LocalDate docDate = date(entry.getDocDate());
+
+        String key = key(productName, docNumber, docDate);
+
+        if (importedKeys().contains(key)) {
+            throw new IllegalArgumentException(
+                    "Такая позиция уже в буфере: «" + productName
+                            + "» того же документа. Повтор не заносим — "
+                            + "задвоенный черновик не снимается"
+            );
+        }
+
+        /*
+         * Позиция ведётся как разобранный блок: тот же toEntity, то же
+         * сравнение со справочником. Строка листа нулевая — позиции не
+         * из файла ссылаться не на что, и по этому нулю её отличают от
+         * разобранной выгрузки.
+         */
+        OneCOrderRow parsed = new OneCOrderRow(
+                0,
+                trimToLength(entry.getDocumentTitle(), 500),
+                productName,
+                trimToLength(entry.getArticle(), 100),
+                quantity,
+                supplier,
+                docNumber,
+                docDate,
+                trimToNull(entry.getChangeNumber()),
+                docNumber == null
+        );
+
+        OrderImportRow entity = toEntity(
+                "ручной ввод", "Ручной ввод", parsed
+        );
+
+        if (parsed.noDocument() && trimToNull(parsed.supplier()) != null
+                && entity.getDestination()
+                != OrderImportDestination.CELL) {
+            entity.setStatus(OrderImportStatus.QUESTIONABLE);
+        }
+
+        return rowRepository.save(entity);
+    }
+
+    /**
+     * Дата ручной строки: русский формат или ISO, что введут.
+     */
+    private static LocalDate date(String value) {
+
+        String text = trimToNull(value);
+
+        if (text == null) {
+            return null;
+        }
+
+        java.util.regex.Matcher matcher = RU_DATE.matcher(text);
+
+        if (matcher.matches()) {
+            return LocalDate.of(
+                    Integer.parseInt(matcher.group(3)),
+                    Integer.parseInt(matcher.group(2)),
+                    Integer.parseInt(matcher.group(1))
+            );
+        }
+
+        try {
+            return LocalDate.parse(text);
+        } catch (RuntimeException exception) {
+            throw new IllegalArgumentException(
+                    "Дата документа читается как «дд.мм.гггг»"
+            );
+        }
+    }
+
+    /**
+     * Число ручной строки: запятая допустима, как в выгрузке.
+     */
+    private static BigDecimal decimal(String value) {
+
+        String text = trimToNull(value);
+
+        if (text == null) {
+            return null;
+        }
+
+        try {
+            BigDecimal parsed = new BigDecimal(
+                    text.replace(',', '.').replace(" ", "")
+            );
+
+            return parsed.signum() > 0 ? parsed : null;
+        } catch (NumberFormatException exception) {
+            return null;
+        }
+    }
+
+    private static final Pattern RU_DATE = Pattern.compile(
+            "(\\d{1,2})\\.(\\d{1,2})\\.(\\d{4})"
+    );
+
     /* ================================================================
      * Создание документов
      * ================================================================ */
@@ -728,6 +875,7 @@ public class OrderImportService {
         entity.setLineNo(row.lineNo());
         entity.setDocumentTitle(trimToLength(row.documentTitle(), 500));
         entity.setProductName(row.productName());
+        entity.setArticle(trimToLength(row.article(), 100));
         entity.setSupplierName(trimToNull(row.supplier()));
         entity.setDocNumber(trimToNull(row.docNumber()));
         entity.setDocDate(row.docDate());

@@ -149,6 +149,11 @@ public class SecurityConfig {
                          * правило, поэтому отсылка к журналу должна
                          * читаться раньше отсылки ко всему модулю.
                          *
+                         * Начальник службы качества включён в набор:
+                         * журнал стоит пунктом в меню модуля, и для
+                         * него, как и для мастера бюро, ссылка не
+                         * должна вести на 403.
+                         *
                          * Раздел не трогает партии и изолятор, поэтому
                          * ограничение на исполнителя здесь не нужна:
                          * строка журнала — запись о количестве, а не
@@ -157,13 +162,45 @@ public class SecurityConfig {
                         .requestMatchers(
                                 "/input-control/components",
                                 "/input-control/components/**")
-                        .hasAnyRole(AccessRoles.BVK_STAFF)
+                        .hasAnyRole(AccessRoles.INPUT_CONTROL_DECIDERS)
+                        /*
+                         * Карточка партии: список прихода, сама карточка,
+                         * «взять в работу», «провести контроль» и
+                         * «сохранить и завершить проверку».
+                         *
+                         * Открыто всем, кто вправе решать по партии
+                         * (BVK_STAFF и начальник службы качества), а не
+                         * только исполнителю бюро: проверку закрывает тот,
+                         * кто её ведёт в данный момент, и владельцем
+                         * карточки считается именно он (см. docs, раздел 8).
+                         *
+                         * Правило стоит перед общими для /input-control/**:
+                         * Spring применяет первое совпавшее, поэтому и GET,
+                         * и POST карточки должны читаться раньше отсылки
+                         * ко всему модулю. Остальные разделы бюро (изолятор,
+                         * возвраты, комплектование) остаются как были.
+                         */
+                        .requestMatchers(
+                                "/input-control/control",
+                                "/input-control/control/**")
+                        .hasAnyRole(AccessRoles.INPUT_CONTROL_DECIDERS)
+                        /*
+                         * Чтение остальных реестров бюро: сводка, возвраты,
+                         * изолятор. Тот же набор, что решает по партиям:
+                         * начальник службы качества видит те же пункты
+                         * меню, что мастер БВК (docs, разделы 8 и 9), и
+                         * ссылка обязана открываться, а не вести на 403.
+                         *
+                         * Журнал комплектующих правило не затрагивает:
+                         * отсылка к нему стоит выше и остаётся ведением
+                         * бюро.
+                         */
                         .requestMatchers(
                                 HttpMethod.GET,
                                 "/input-control",
                                 "/input-control/**"
                         )
-                        .hasAnyRole(AccessRoles.BVK_STAFF)
+                        .hasAnyRole(AccessRoles.INPUT_CONTROL_DECIDERS)
                         .requestMatchers("/input-control",
                                 "/input-control/**")
                         .hasRole("BVK_EXECUTOR")
@@ -174,7 +211,18 @@ public class SecurityConfig {
                         .hasRole("SK_GENERAL")
                         /*
                          * Заявки на отбраковку: раздел 10.
+                         *
+                         * Чтение — шире, чем решение: начальник службы
+                         * качества читает ту же очередь, что мастера
+                         * бюро, потому что его меню повторяет их меню
+                         * (docs, раздел 9). Проводит заявку по-прежнему
+                         * исполнитель бюро.
                          */
+                        .requestMatchers(
+                                HttpMethod.GET,
+                                "/pending-defects",
+                                "/pending-defects/**")
+                        .hasAnyRole(AccessRoles.DEFECT_REQUEST_READERS)
                         .requestMatchers("/pending-defects",
                                 "/pending-defects/**")
                         .hasAnyRole(AccessRoles.DEFECT_REQUEST_STAFF)
@@ -195,7 +243,17 @@ public class SecurityConfig {
                          * проводит исполнитель, а руководитель бюро
                          * закрывает заказ за того, кто вёл его в этот
                          * день (см. RepairKittingOperationService).
+                         *
+                         * Чтение реестра открыто и начальнику службы
+                         * качества: пункт «Комплектование на ремонт»
+                         * есть в меню мастеров обоих бюро, и то же меню
+                         * он ведёт сам (docs, раздел 11).
                          */
+                        .requestMatchers(
+                                HttpMethod.GET,
+                                "/technical-control",
+                                "/technical-control/**")
+                        .hasAnyRole(AccessRoles.BTK_REGISTRY_READERS)
                         .requestMatchers("/technical-control",
                                 "/technical-control/**")
                         .hasAnyRole(AccessRoles.BTK_STAFF)

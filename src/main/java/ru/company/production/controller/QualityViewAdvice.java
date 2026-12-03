@@ -10,7 +10,9 @@ import ru.company.production.entity.AppUser;
 import ru.company.production.entity.Role;
 import ru.company.production.repository.UserRepository;
 import ru.company.production.service.InputControlService;
+import ru.company.production.service.PendingDefectService;
 import ru.company.production.service.QualityService;
+import ru.company.production.service.RepairKittingService;
 import ru.company.production.service.WorkshopStaffService;
 
 import java.util.List;
@@ -32,6 +34,11 @@ import java.util.Locale;
  * бордовом меню, а страницы этих разделов общие с цеховым модулем,
  * поэтому их счётчики должны быть видны и на главной службе, иначе
  * цифра исчезала бы при выходе из раздела.
+ *
+ * <p>Тем же порядком считаются и цифры реестров бюро (входной контроль,
+ * возвраты, отбраковка, комплектование на ремонт): руководитель службы
+ * качества ведёт те же разделы, что мастера БВК и БТК, и они стоят
+ * пунктами в его меню.
  */
 @ControllerAdvice(assignableTypes = QualityController.class)
 @RequiredArgsConstructor
@@ -41,6 +48,8 @@ public class QualityViewAdvice {
     private final QualityService qualityService;
     private final InputControlService inputControlService;
     private final WorkshopStaffService staffService;
+    private final PendingDefectService pendingDefectService;
+    private final RepairKittingService repairKittingService;
 
     @ModelAttribute
     public void addQualityContext(
@@ -67,6 +76,34 @@ public class QualityViewAdvice {
         model.addAttribute(
                 "quarantineCount",
                 inputControlService.countQuarantine()
+        );
+
+        /*
+         * Цифры реестров бюро: очередь входного контроля, возвраты,
+         * заявки на отбраковку и комплектование на ремонт. Пункты этих
+         * разделов стоят и в меню службы качества — руководитель службы
+         * видит те же реестры, что мастера БВК и БТК, — и цифра обязана
+         * быть видна с любой страницы модуля, а не только из самого
+         * реестра (тот же порядок, что в InputControlViewAdvice).
+         */
+        model.addAttribute(
+                "inWorkCount",
+                inputControlService.countInWork()
+        );
+
+        model.addAttribute(
+                "returnCount",
+                inputControlService.countReturns()
+        );
+
+        model.addAttribute(
+                "pendingDefectCount",
+                pendingDefectService.countPending()
+        );
+
+        model.addAttribute(
+                "btkRepairKittingCount",
+                repairKittingService.countBtkRepairKittingOrders()
         );
 
         if (authentication == null

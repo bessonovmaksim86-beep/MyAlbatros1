@@ -6,12 +6,14 @@ import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
+import ru.company.production.dto.OrderImportManualForm;
 import ru.company.production.entity.AppUser;
 import ru.company.production.entity.OrderImportDestination;
 import ru.company.production.entity.OrderImportRow;
@@ -46,6 +48,56 @@ public class DispatcherOrderImportController {
 
     private final OrderImportService importService;
     private final UserRepository userRepository;
+
+    /**
+     * Ручная позиция: показать пустую форму.
+     *
+     * Выгрузка — основной путь, но диспетчер не обязан ждать файл:
+     * телефонный звонок поставщика, бумага без 1С-документа,
+     * исправление строки, которую парсер не узнал — всё это
+     * оформляется этой формой, а не правкой таблицы буфера.
+     */
+    @GetMapping("/manual")
+    public String manual(Model model) {
+
+        model.addAttribute("activePage", "orderImport");
+        model.addAttribute("manualForm",
+                new OrderImportManualForm());
+
+        return "dispatcher/order-import/upload";
+    }
+
+    /**
+     * Ручная позиция: сохранить и положить в очередь.
+     *
+     * Тот же путь, что POST-загрузка файла: строка проходит проверку
+     * на повтор, получает направление и уходит в ту же очередь.
+     */
+    @PostMapping("/manual")
+    public String manual(
+            @ModelAttribute("manualForm") OrderImportManualForm form,
+            Authentication authentication,
+            RedirectAttributes redirectAttributes
+    ) {
+        try {
+            OrderImportRow row = importService.addManualRow(form);
+
+            redirectAttributes.addFlashAttribute(
+                    "successMessage",
+                    "Позиция «" + row.getProductName() + "» добавлена в "
+                            + "очередь"
+            );
+        } catch (
+                IllegalArgumentException
+                | IllegalStateException exception
+        ) {
+            redirectAttributes.addFlashAttribute(
+                    "errorMessage", exception.getMessage()
+            );
+        }
+
+        return "redirect:/dispatcher/order-import/buffer";
+    }
 
     /**
      * Страница загрузки выгрузки.

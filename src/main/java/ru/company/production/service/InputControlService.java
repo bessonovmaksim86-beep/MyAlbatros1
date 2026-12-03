@@ -407,11 +407,17 @@ public class InputControlService {
     }
 
     /**
-     * Открывает карточку партии.
+     * Открывает карточку партии и закрепляет её за взявшим.
      *
      * Повторный вызов возвращает уже открытую карточку: «взять в
      * работу» дважды нажато быть не может, а две открытые карточки
      * одной партии означали бы два разных результата одной проверки.
+     *
+     * Карточку отдаёт тому, кто её открыл, даже если до него её уже
+     * брали: партию проводит тот, кто работает с ней сейчас, и подпись
+     * обязана стоять на нём. Иначе проверка, взятая в начале смены,
+     * осталась бы за сотрудником, который ушёл, а довести её до конца
+     * не смог бы никто.
      */
     @Transactional
     public InputControlCard takeInWork(Long batchId, AppUser executor) {
@@ -429,7 +435,29 @@ public class InputControlService {
         }
 
         return cardRepository.findOpenByBatchId(batchId)
+                .map(card -> reclaim(card, executor))
                 .orElseGet(() -> openCard(batch, executor));
+    }
+
+    /**
+     * Перевешивает открытую карточку на другого контролёра.
+     *
+     * Счётчик журнала и отметки ячеек пишутся по {@code checkedBy} в
+     * момент завершения, поэтому перестановка до закрытия ничего в
+     * журнале не переписывает: она меняет только ответственного за
+     * незавершённую проверку.
+     */
+    private InputControlCard reclaim(InputControlCard card,
+                                     AppUser executor) {
+
+        if (card.getCheckedBy() != null
+                && card.getCheckedBy().getId().equals(executor.getId())) {
+            return card;
+        }
+
+        card.setCheckedBy(executor);
+
+        return cardRepository.save(card);
     }
 
     /**
@@ -542,9 +570,17 @@ public class InputControlService {
      * чужой номер партии, брак без причины или одна ячейка в двух
      * группах — всё это делает карточку непригодной для отчёта,
      * поэтому закрывать её нельзя целиком, а не «частично принять».
+     *
+     * Карточка закрывается за тем, кто её закрывает: {@code checkedBy}
+     * переходит к завершающему, и подпись в журнале стоит на нём, а не
+     * на том, кто однажды нажал «взять в работу». Проведённую проверку
+     * после этого не перекладывают — карточка закрыта, и новый итог по
+     * партии возможен только во вновь открытой карточке.
      */
     @Transactional
-    public InputControlResult saveAndComplete(Long cardId, InputControlForm form) {
+    public InputControlResult saveAndComplete(Long cardId,
+                                             InputControlForm form,
+                                             AppUser executor) {
 
         InputControlCard card = getCard(cardId);
 
@@ -594,6 +630,15 @@ public class InputControlService {
         card.setSampleAll(form.isSampleAll());
         card.setInputControlType(controlType);
         card.setNote(trimToNull(form.getNote()));
+
+        /*
+         * Завершает проверку тот, кто её проводит: владелец карточки
+         * переходит к завершающему, и подпись в журнале стоит на нём.
+         * Это окончательное владение — закрытую карточку изменить
+         * нельзя, и новый владелец возможен только при повторном
+         * открытии партии (новая карточка).
+         */
+        card.setCheckedBy(executor);
         card.setStatus(InputControlStatus.COMPLETED);
         card.setCompletedAt(LocalDateTime.now());
 
@@ -695,6 +740,13 @@ public class InputControlService {
         card.setSampleAll(form.isSampleAll());
         card.setInputControlType(type);
         card.setNote(trimToNull(form.getNote()));
+
+        /*
+         * Провести контроль может и тот, кто партию не брал: отметив
+         * ячейки, сотрудник берёт незавершённую проверку на себя, и
+         * дальше её итог подпишет он.
+         */
+        card.setCheckedBy(executor);
         cardRepository.save(card);
 
         List<ProductSerial> passed = markSerials(

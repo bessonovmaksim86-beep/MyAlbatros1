@@ -400,6 +400,7 @@ public class InputControlController {
             @Valid @ModelAttribute("inputControlForm") InputControlForm form,
             BindingResult errors,
             Model model,
+            Authentication authentication,
             RedirectAttributes redirectAttributes
     ) {
         InputControlService.InputControlCardView view =
@@ -419,7 +420,11 @@ public class InputControlController {
             return "input-control/control/card";
         }
 
-        InputControlResult result = inputControlService.saveAndComplete(id, form);
+        InputControlResult result = inputControlService.saveAndComplete(
+                id,
+                form,
+                currentUser(authentication)
+        );
 
         if (!result.completed()) {
             fillCardModel(model, view, form);

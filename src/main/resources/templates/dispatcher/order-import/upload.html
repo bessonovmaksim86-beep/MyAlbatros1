@@ -86,6 +86,15 @@
 
                     </a>
 
+                    <a class="btn kind-button"
+                       th:href="@{/dispatcher/order-import/manual}">
+
+                        <span class="kind-button__title">
+                            Добавить позицию вручную
+                        </span>
+
+                    </a>
+
                 </div>
             </div>
 
@@ -98,6 +107,191 @@
                  th:if="${errorMessage}"
                  th:text="${errorMessage}">
             </div>
+
+            <!--
+                Ручная позиция: выгрузки нет, а приход есть — звонок
+                поставщика, бумага без 1С-документа, строка, которую
+                парсер не узнал. Форма появляется только когда пришли
+                по ссылке «Добавить позицию вручную»: на обычной
+                странице загрузки она только мешала бы.
+            -->
+            <section class="card"
+                     th:if="${manualForm != null}">
+
+                <div class="card-head">
+
+                    <div>
+
+                        <h2>Позиция вручную</h2>
+
+                        <small>
+                            Строка попадёт в ту же очередь, что и
+                            позиции из файла: сверится со справочником
+                            ячеек, получит направление и проверяется на
+                            повтор. Пустой номер накладной не отказ —
+                            позиция встанет в блок «под вопросом».
+                        </small>
+
+                    </div>
+
+                </div>
+
+                <div class="card-body">
+
+                    <form method="post"
+                          th:action="@{/dispatcher/order-import/manual}"
+                          th:object="${manualForm}">
+
+                        <input th:if="${_csrf != null}"
+                               type="hidden"
+                               th:name="${_csrf.parameterName}"
+                               th:value="${_csrf.token}">
+
+                        <div class="field">
+
+                            <label for="manual-product">
+                                Наименование позиции
+                            </label>
+
+                            <input id="manual-product"
+                                   type="text"
+                                   th:field="*{productName}"
+                                   maxlength="500"
+                                   required>
+
+                            <small class="field-hint">
+                                Как в накладной поставщика: по нему
+                                строка сверяется со справочником ячеек
+                            </small>
+
+                        </div>
+
+                        <div class="field">
+
+                            <label for="manual-article">Артикул</label>
+
+                            <input id="manual-article"
+                                   type="text"
+                                   th:field="*{article}"
+                                   maxlength="100">
+
+                        </div>
+
+                        <div class="field">
+
+                            <label for="manual-quantity">
+                                Количество
+                            </label>
+
+                            <input id="manual-quantity"
+                                   type="text"
+                                   th:field="*{quantity}"
+                                   inputmode="decimal"
+                                   required>
+
+                            <small class="field-hint">
+                                Запятая допустима; ячейку нельзя принять
+                                половиной
+                            </small>
+
+                        </div>
+
+                        <div class="field">
+
+                            <label for="manual-supplier">
+                                Поставщик
+                            </label>
+
+                            <input id="manual-supplier"
+                                   type="text"
+                                   th:field="*{supplier}"
+                                   maxlength="255"
+                                   required>
+
+                            <small class="field-hint">
+                                Написание ищется в справочнике склада;
+                                новой фирме справочник заведёт импорт сам
+                            </small>
+
+                        </div>
+
+                        <div class="field">
+
+                            <label for="manual-doc-number">
+                                Номер накладной
+                            </label>
+
+                            <input id="manual-doc-number"
+                                   type="text"
+                                   th:field="*{docNumber}"
+                                   maxlength="100">
+
+                            <small class="field-hint">
+                                Пусто — позиция встанет «под вопросом»:
+                                приход без накладной проводят по решению
+                                диспетчера
+                            </small>
+
+                        </div>
+
+                        <div class="field">
+
+                            <label for="manual-doc-date">
+                                Дата накладной
+                            </label>
+
+                            <input id="manual-doc-date"
+                                   type="text"
+                                   th:field="*{docDate}"
+                                   placeholder="01.11.2017"
+                                   maxlength="10">
+
+                        </div>
+
+                        <div class="field">
+
+                            <label for="manual-change">Изм.</label>
+
+                            <input id="manual-change"
+                                   type="text"
+                                   th:field="*{changeNumber}"
+                                   maxlength="50">
+
+                        </div>
+
+                        <div class="field">
+
+                            <label for="manual-title">
+                                Документ-основание
+                            </label>
+
+                            <input id="manual-title"
+                                   type="text"
+                                   th:field="*{documentTitle}"
+                                   maxlength="500">
+
+                            <small class="field-hint">
+                                Фраза из 1С, по которой позицию там
+                                найдут; уходит в примечание документа
+                            </small>
+
+                        </div>
+
+                        <div class="form-actions">
+
+                            <button type="submit" class="btn primary">
+                                Положить в буфер
+                            </button>
+
+                            <a class="btn secondary"
+                               th:href="@{/dispatcher/order-import}">
+                                К загрузке файла
+                            </a>
+                        </div>
+                    </form>
+
+                </div>
+            </section>
 
             <section class="card">
 

@@ -353,29 +353,60 @@ class SecurityAccessMatrixTest {
     class InputControl {
 
         @Test
-        @DisplayName("обе роли бюро читают карточки прихода")
-        void bothRolesRead() throws Exception {
-            for (String role : AccessRoles.BVK_STAFF) {
-                expectAllowed(role, "/input-control");
-                expectAllowed(role, "/input-control/1");
+        @DisplayName("карточку прихода читают бюро и начальник службы качества")
+        void decidersRead() throws Exception {
+            for (String role : AccessRoles.INPUT_CONTROL_DECIDERS) {
+                expectAllowed(role, "/input-control/control");
+                expectAllowed(role, "/input-control/control/1");
             }
         }
 
         @Test
-        @DisplayName("проводить проверку вправе только исполнитель")
-        void onlyExecutorDecides() throws Exception {
+        @DisplayName("реестры бюро читают обе роли бюро и начальник службы качества")
+        void registriesAreReadByDeciders() throws Exception {
             /*
-             * Решение по партии остаётся за тем, кто ставит подпись
-             * (docs, раздел 8).
+             * Пункты «Обзор бюро», «Входной контроль», «Возврат
+             * поставщику» и «Изолятор брака» стоят и в меню мастера
+             * бюро, и в меню руководителя службы качества, поэтому
+             * ссылка обязана открываться им обоим, а не вести на 403
+             * (docs, разделы 8 и 9).
              */
-            mockMvc.perform(post("/input-control/decision")
-                            .with(withRole(Role.BVK_MASTER.name())).with(csrf()))
-                    .andExpect(status().isForbidden());
+            for (String role : AccessRoles.INPUT_CONTROL_DECIDERS) {
+                expectAllowed(role, "/input-control");
+                expectAllowed(role, "/input-control/general");
+                expectAllowed(role, "/input-control/returns");
+                expectAllowed(role, "/input-control/quarantine");
+            }
+        }
 
-            mockMvc.perform(post("/input-control/decision")
-                            .with(withRole(Role.BVK_EXECUTOR.name()))
-                            .with(csrf()))
-                    .andExpect(notForbidden());
+        @Test
+        @DisplayName("решения вне карточки партии остаются за бюро")
+        void decisionsOutsideCardStayWithBureau() throws Exception {
+            /*
+             * Перемещение ячейки из изолятора — действие бюро: служба
+             * качества разбирает изолятор в своём модуле, и начальнику
+             * СК открыт реестр бюро на чтение, а не на правку.
+             */
+            expectDeniedPost(Role.SK_GENERAL.name(),
+                    "/input-control/quarantine/transfer");
+
+            expectAllowedPost(Role.BVK_EXECUTOR.name(),
+                    "/input-control/quarantine/transfer");
+        }
+
+        @Test
+        @DisplayName("проверку проводит и завершает любой из бюро и СК")
+        void decidersConductAndComplete() throws Exception {
+            /*
+             * Партию проводит тот, кто с ней работает сейчас, а не тот,
+             * кто однажды нажал «взять в работу»: владельцем карточки
+             * становится завершающий (docs, раздел 8).
+             */
+            for (String role : AccessRoles.INPUT_CONTROL_DECIDERS) {
+                expectAllowedPost(role, "/input-control/control/1/take");
+                expectAllowedPost(role, "/input-control/control/1");
+                expectAllowedPost(role, "/input-control/control/1/mark");
+            }
         }
 
         @Test
@@ -383,6 +414,11 @@ class SecurityAccessMatrixTest {
         void otherRolesAreDenied() throws Exception {
             expectDenied(Role.BTK_EXECUTOR.name(), "/input-control");
             expectDenied(Role.SDP_SA_MASTER.name(), "/input-control");
+
+            expectDeniedPost(Role.BTK_EXECUTOR.name(),
+                    "/input-control/control/1/take");
+            expectDeniedPost(Role.BTK_EXECUTOR.name(),
+                    "/input-control/control/1");
         }
     }
 
@@ -409,6 +445,20 @@ class SecurityAccessMatrixTest {
             for (String role : AccessRoles.DEFECT_REQUEST_STAFF) {
                 expectAllowed(role, "/pending-defects");
             }
+        }
+
+        @Test
+        @DisplayName("очередь читает и начальник службы качества")
+        void qualityHeadReadsQueue() throws Exception {
+            /*
+             * Пункт «Отбраковка» стоит в меню службы качества наравне с
+             * меню мастеров бюро, поэтому очередь обязана открываться и
+             * ему. Проводит заявку по-прежнему бюро (docs, раздел 10).
+             */
+            expectAllowed(Role.SK_GENERAL.name(), "/pending-defects");
+
+            expectDeniedPost(Role.SK_GENERAL.name(),
+                    "/pending-defects/decide");
         }
 
         @Test
@@ -441,6 +491,18 @@ class SecurityAccessMatrixTest {
         }
 
         @Test
+        @DisplayName("реестр читает и начальник службы качества")
+        void qualityHeadReadsRegistry() throws Exception {
+            /*
+             * «Комплектование на ремонт» — пункт меню мастеров обоих
+             * бюро, а меню службы качества их повторяет (docs,
+             * раздел 9).
+             */
+            expectAllowed(Role.SK_GENERAL.name(),
+                    "/technical-control/repair-kitting");
+        }
+
+        @Test
         @DisplayName("входному контролю, цеху и складу раздел закрыт")
         void otherRolesAreDenied() throws Exception {
             /*
@@ -458,8 +520,6 @@ class SecurityAccessMatrixTest {
             expectDenied(Role.SDP_SA_EXECUTOR.name(),
                     "/technical-control/repair-kitting");
             expectDenied(Role.OMTSIK_EXECUTOR.name(),
-                    "/technical-control/repair-kitting");
-            expectDenied(Role.SK_GENERAL.name(),
                     "/technical-control/repair-kitting");
         }
     }

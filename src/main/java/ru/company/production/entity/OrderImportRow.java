@@ -114,6 +114,16 @@ public class OrderImportRow {
     @Column(name = "product_name", nullable = false, length = 500)
     private String productName;
 
+    /**
+     * Артикул позиции — как напечатан в выгрузке, без правок.
+     *
+     * Отдельная строка позиции без количества; в выгрузках старых
+     * лет её нет, и тогда поле пустое. По нему позицию ищут в 1С и в
+     * накладной поставщика, поэтому переписывать его нельзя.
+     */
+    @Column(name = "article", length = 100)
+    private String article;
+
     /** Количество по документу. */
     @Column(name = "quantity", precision = 15, scale = 3)
     private BigDecimal quantity;
@@ -201,6 +211,7 @@ public class OrderImportRow {
         }
 
         productName = trimToNull(productName);
+        article = trimToNull(article);
         supplierName = trimToNull(supplierName);
         docNumber = trimToNull(docNumber);
         changeNumber = trimToNull(changeNumber);

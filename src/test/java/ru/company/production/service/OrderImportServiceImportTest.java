@@ -142,6 +142,8 @@ class OrderImportServiceImportTest {
                 "Поступление товаров из переработки 00000000538 "
                         + "от 24.11.2017 14:38:49",
                 product,
+                // Артикула в таких выгрузках нет — строка печатается без него.
+                null,
                 new BigDecimal("2"),
                 supplier,
                 null,
