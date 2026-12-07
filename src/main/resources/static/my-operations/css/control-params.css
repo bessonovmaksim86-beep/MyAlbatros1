@@ -177,6 +177,142 @@
     cursor: not-allowed;
 }
 
+/*
+ * Блок привязки состава системы (V104–V107).
+ *
+ * Матрица показывает перечень классификатора: исполнитель обязан
+ * видеть, что должно войти в изделие и что уже внесено. Строка
+ * «ждёт номер» читается отдельно от закрытых — по ней исполнитель
+ * понимает, какой номер вносить следующим.
+ */
+.system-binding {
+    margin-top: 1.25rem;
+    padding: 1rem 1.1rem;
+    border: 1px solid var(--line, #e5e7eb);
+    border-radius: 0.6rem;
+    background: #f8fafc;
+}
+
+.system-binding__title {
+    margin: 0 0 0.75rem;
+    font-size: 1rem;
+    display: flex;
+    align-items: baseline;
+    gap: 0.6rem;
+    flex-wrap: wrap;
+}
+
+.system-binding__number {
+    font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+    font-size: 0.95rem;
+    color: #1d4ed8;
+}
+
+.system-binding__number.is-empty {
+    font-family: inherit;
+    color: #94a3b8;
+    font-weight: 400;
+}
+
+.system-binding__table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.88rem;
+}
+
+.system-binding__table th,
+.system-binding__table td {
+    text-align: left;
+    padding: 0.5rem 0.6rem;
+    border-bottom: 1px solid var(--line, #e5e7eb);
+    vertical-align: top;
+}
+
+.system-binding__table th {
+    font-weight: 600;
+    color: #475569;
+    font-size: 0.8rem;
+    text-transform: uppercase;
+    letter-spacing: 0.02em;
+}
+
+.system-binding__table tr.is-done td {
+    color: #334155;
+}
+
+.system-binding__table tr.is-open td {
+    background: #fffbeb;
+}
+
+.system-binding__kind,
+.system-binding__mode {
+    display: block;
+    color: #64748b;
+    font-size: 0.78rem;
+}
+
+.system-binding__numbers {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+}
+
+.system-binding__empty {
+    color: #94a3b8;
+    font-style: italic;
+}
+
+.system-binding__number-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.2rem 0.5rem;
+    border: 1px solid var(--line, #e5e7eb);
+    border-radius: 0.4rem;
+    background: #fff;
+    font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+
+.system-binding__number-tag .btn.link {
+    border: 0;
+    background: none;
+    padding: 0;
+    font-size: 0.75rem;
+    color: #b91c1c;
+    cursor: pointer;
+    text-decoration: underline;
+}
+
+.system-binding__state {
+    font-size: 0.78rem;
+    color: #15803d;
+    white-space: nowrap;
+}
+
+.system-binding__state.is-open {
+    color: #b45309;
+}
+
+.system-binding__add {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    flex-wrap: wrap;
+    margin-top: 0.9rem;
+}
+
+.system-binding__add input[type="text"] {
+    flex: 0 1 16rem;
+    padding: 0.45rem 0.6rem;
+    border: 1px solid var(--line, #cbd5e1);
+    border-radius: 0.4rem;
+    font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+
+.system-binding__hint {
+    color: #64748b;
+}
+
 @media (max-width: 860px) {
     .control-param-row {
         flex-direction: column;

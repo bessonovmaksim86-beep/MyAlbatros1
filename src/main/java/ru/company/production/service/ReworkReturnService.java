@@ -76,12 +76,10 @@ public class ReworkReturnService {
      */
     private final ReworkReturnOwnerService ownerService;
 
-    /* ============================================================
-       СПИСОК РАЗДЕЛА
-       ============================================================ */
+    private final SystemBirthService systemBirthService;
 
-    /**
-     * Изделия, возвращённые на доработку, — карточка на экземпляр.
+    /* ============================================================
+       СПОСОБ РАЗДЕЛ, возвращённые на доработку — карточка на экземпляре.
      *
      * Основание списка — открытые сигналы БТК по строкам самого цеха:
      * показать надо то, что вернули ему. Сигнал строки соседнего цеха
@@ -357,6 +355,17 @@ public class ReworkReturnService {
          * (их проведение закрыто и снимать нечего), держали бы открытые
          * сигналы — изделие возвращалось бы в раздел бесконечно.
          */
+        /*
+         * Привязка системы живёт ровно столько, сколько проведена
+         * строка настройки: отозвали проведение — отзываем и подпись
+         * экземпляра. Делается после всех снятий, потому что список
+         * «идущих после» строится по непроведённым строкам, а
+         * таковыми они становятся только что.
+         */
+        for (OrderScheduleRow row : reworkOrder(unwritten)) {
+            systemBirthService.detachAfterUnwrittenBirth(row);
+        }
+
         closeControlReturns(unwritten.values(), scope, supervisor, now);
 
         if (returns.isEmpty()) {
@@ -556,6 +565,13 @@ public class ReworkReturnService {
         LocalDateTime now = LocalDateTime.now();
         List<ReworkReturn> returns = new ArrayList<>();
 
+        /*
+         * Снятые строки собираются, чтобы отвязать системы после всех
+         * снятий: подпись снимается со строк, ставших непроведёнными,
+         * и пока цикл не завершён, их перечень неполон.
+         */
+        List<OrderScheduleRow> unwrittenRows = new ArrayList<>();
+
         for (OrderScheduleRow sample : instances.values()) {
 
             for (OrderScheduleRow row : completedRowsOfInstance(sample, scope)) {
@@ -563,6 +579,7 @@ public class ReworkReturnService {
                 row.setCompletedAt(null);
                 row.setCompletedBy(null);
                 scheduleRowRepository.save(row);
+                unwrittenRows.add(row);
 
                 ReworkReturn ret = new ReworkReturn();
                 ret.setScheduleRow(row);
@@ -583,6 +600,16 @@ public class ReworkReturnService {
         }
 
         reworkReturnRepository.saveAll(returns);
+
+        /*
+         * Отзыв привязки системы — здесь, а не внутри цикла: со строки
+         * настройки изделие уходит в предшествующий цех всем
+         * экземпляром, и перечень ставших непроведёнными строк полон
+         * только после последнего снятия.
+         */
+        for (OrderScheduleRow row : unwrittenRows) {
+            systemBirthService.detachAfterUnwrittenBirth(row);
+        }
 
         /*
          * Сигнал БТК закрывается и здесь: изделие отправлено назад по

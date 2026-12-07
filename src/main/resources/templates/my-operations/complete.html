@@ -289,6 +289,49 @@
 
                                 </th:block>
 
+                                <!--
+                                    Привязка состава: значением
+                                    параметра служит сама система,
+                                    поэтому поля ввода у строки нет —
+                                    состав вносят в блоке под
+                                    перечнем параметров. Здесь
+                                    читается лишь то, чем параметр
+                                    требует пополнить изделие.
+                                -->
+                                <th:block th:if="${cp.bindingMode}">
+
+                                    <p class="control-param-row__cell">
+                                        <span>Собираемое изделие:</span>
+                                        <strong th:text="${
+                                            binding.bound
+                                                ? binding.systemNumber
+                                                : 'ещё не собрано'
+                                        }">
+                                            300755555
+                                        </strong>
+                                    </p>
+
+                                    <p class="control-param-row__cell"
+                                       th:if="${cp.bindingTypeName != null}">
+                                        <span>Привязываемое изделие:</span>
+                                        <strong th:text="${cp.bindingTypeName}">
+                                            Датчик
+                                        </strong>
+                                    </p>
+
+                                    <p class="control-param-row__verdict is-ok"
+                                       th:if="${binding.bound}">
+                                        Система собрана, состав внесён
+                                    </p>
+
+                                    <p class="control-param-row__verdict is-bad"
+                                       th:unless="${binding.bound}">
+                                        Система не собрана — внесите
+                                        состав в блоке ниже
+                                    </p>
+
+                                </th:block>
+
                             </div>
 
                             <div class="control-param-row__value">
@@ -387,6 +430,139 @@
 
                         </div>
 
+                        <!--
+                            Блок привязки состава (V104–V107).
+
+                            Классификатор системы задает, что обязано
+                            войти в изделие: строки матрицы — ровно его
+                            перечень, поэтому исполнитель не вправе
+                            добавить деталь, которой в изделии нет, и не
+                            вправе пропустить обязательную.
+
+                            Поле одно: тип определяет сам номер —
+                            датчик это или прибор, — и ошибиться родом
+                            на форме невозможно.
+                        -->
+                        <div th:replace="~{fragments/sgp-flow :: panel('binding')}"
+                             th:if="${!binding.empty}">
+                        </div>
+
+                        <section class="system-binding"
+                                 th:if="${!binding.empty}">
+
+                            <h3 class="system-binding__title">
+                                Состав системы
+
+                                <span class="system-binding__number"
+                                      th:if="${binding.bound}"
+                                      th:text="${binding.systemNumber}">
+                                    300755555
+                                </span>
+
+                                <span class="system-binding__number is-empty"
+                                      th:unless="${binding.bound}">
+                                    номер родится при привязке прибора
+                                </span>
+                            </h3>
+
+                            <table class="system-binding__table">
+                                <thead>
+                                    <tr>
+                                        <th>Компонент состава</th>
+                                        <th>Норма</th>
+                                        <th>Внесено</th>
+                                        <th></th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <tr th:each="item : ${binding.rows}"
+                                        th:classappend="${item.completed()}
+                                            ? 'is-done' : 'is-open'">
+
+                                        <td>
+                                            <strong th:text="${item.label()}">
+                                                ДУУ2М (1192)
+                                            </strong>
+                                            <small class="system-binding__kind"
+                                                   th:text="${item.device}
+                                                       ? 'прибор' : 'род датчика'">
+                                                род датчика
+                                            </small>
+                                            <small class="system-binding__mode"
+                                                   th:unless="${item.mandatory()}">
+                                                может входить
+                                            </small>
+                                        </td>
+
+                                        <td th:text="${item.readinessLabel()}">
+                                            2 из 2 (обязательно)
+                                        </td>
+
+                                        <td class="system-binding__numbers">
+                                            <span th:if="${#lists.isEmpty(item.boundNumbers)}"
+                                                  class="system-binding__empty">
+                                                не внесено
+                                            </span>
+
+                                            <span th:each="number : ${item.boundNumbers}"
+                                                  class="system-binding__number-tag">
+
+                                                <span th:text="${number}">
+                                                    119200111
+                                                </span>
+
+                                                <button type="submit"
+                                                        class="btn link compact"
+                                                        form="unbind-system-form"
+                                                        th:name="number"
+                                                        th:value="${number}">
+                                                    Отвязать
+                                                </button>
+                                            </span>
+                                        </td>
+
+                                        <td>
+                                            <span class="system-binding__state"
+                                                  th:if="${item.completed()}">
+                                                закрыто
+                                            </span>
+
+                                            <span class="system-binding__state is-open"
+                                                  th:unless="${item.completed()}">
+                                                ждёт номер
+                                            </span>
+                                        </td>
+                                    </tr>
+                                </tbody>
+                            </table>
+
+                            <div class="system-binding__add">
+
+                                <input type="text"
+                                       name="number"
+                                       form="bind-system-form"
+                                       maxlength="9"
+                                       inputmode="numeric"
+                                       placeholder="Номер датчика или прибора: 9 цифр"
+                                       aria-label="Номер привязываемого изделия">
+
+                                <button type="submit"
+                                        class="btn primary compact"
+                                        form="bind-system-form">
+                                    Привязать
+                                </button>
+
+                                <small class="system-binding__hint">
+                                    Номер найдётся в реестре серийных
+                                    номеров; изделие, уже вошедшее в
+                                    другую систему, привязать нельзя.
+                                    Прибор берут со склада ГП: номер,
+                                    не выданный складом под систему,
+                                    система не примет.
+                                </small>
+                            </div>
+                        </section>
+
                         <div class="control-params-footer">
 
                             <!--
@@ -398,7 +574,10 @@
                                 не гадал бы, почему действие молчит.
                             -->
                             <button type="submit" class="btn primary"
-                                    th:disabled="${deviceMode and pendingCellCount > 0}">
+                                    th:disabled="${
+                                        (deviceMode and pendingCellCount > 0)
+                                        or pendingBindingCount > 0
+                                    }">
                                 Провести операцию
                             </button>
 
@@ -436,6 +615,89 @@
                         <input type="hidden"
                                name="linkId"
                                th:value="${cp.id}">
+
+                        <input type="hidden"
+                               name="mode"
+                               th:value="${operationMode}">
+
+                        <input type="hidden"
+                               name="expanded"
+                               th:value="${expanded}">
+
+                        <input type="hidden"
+                               name="periodFrom"
+                               th:value="${periodFrom}">
+
+                        <input type="hidden"
+                               name="periodTo"
+                               th:value="${periodTo}">
+
+                    </form>
+
+                    <!--
+                        Форма привязки номера к системе (V104–V107).
+
+                        Стоит вне основной формы по той же причине, что
+                        и форма ячейки: вложенные формы HTML запрещает,
+                        а привязка — отдельное действие, не проведение.
+                        Поле и кнопка подключаются к ней атрибутом form.
+
+                        Номер вводится в единственное поле: тип
+                        изделия (датчик или прибор) определяет сам
+                        номер, и второго поля на форме нет.
+
+                        Срок и режим возвращаются тем же списком, что
+                        и у проведения: отказ обязан вернуть человека в
+                        ту же форму, а не выбросить его в список.
+                    -->
+                    <form th:if="${!binding.empty}"
+                          id="bind-system-form"
+                          th:action="@{/my-operations/complete/{rowId}/bind-system(rowId=${rowId})}"
+                          method="post"
+                          class="bind-cell-form">
+
+                        <input th:if="${_csrf != null}"
+                               type="hidden"
+                               th:name="${_csrf.parameterName}"
+                               th:value="${_csrf.token}">
+
+                        <input type="hidden"
+                               name="mode"
+                               th:value="${operationMode}">
+
+                        <input type="hidden"
+                               name="expanded"
+                               th:value="${expanded}">
+
+                        <input type="hidden"
+                               name="periodFrom"
+                               th:value="${periodFrom}">
+
+                        <input type="hidden"
+                               name="periodTo"
+                               th:value="${periodTo}">
+
+                    </form>
+
+                    <!--
+                        Форма отвязки номера от системы.
+
+                        Нужна ошибке ввода: без неё датчик остался бы
+                        числиться в изделии и не вернулся бы на полку
+                        склада. Кнопка «Отвязать» каждой внесённой
+                        строки подаёт этот же form со своим значением
+                        number.
+                    -->
+                    <form th:if="${binding.bound}"
+                          id="unbind-system-form"
+                          th:action="@{/my-operations/complete/{rowId}/unbind-system(rowId=${rowId})}"
+                          method="post"
+                          class="bind-cell-form">
+
+                        <input th:if="${_csrf != null}"
+                               type="hidden"
+                               th:name="${_csrf.parameterName}"
+                               th:value="${_csrf.token}">
 
                         <input type="hidden"
                                name="mode"

@@ -32,6 +32,9 @@ import java.time.LocalDate;
  *                      блоку склад принимает только ячейку или
  *                      подсборку — комплектующую без сопроводительного
  *                      документа на входной контроль не оформляют
+ * @param note          примечание строки: сумма, напечатанная в строке
+ *                      документа; в позицию она не берётся, но
+ *                      диспетчер сверяет её с суммой накладной
  */
 public record OneCOrderRow(
         int lineNo,
@@ -43,8 +46,25 @@ public record OneCOrderRow(
         String docNumber,
         LocalDate docDate,
         String changeNumber,
-        boolean noDocument
+        boolean noDocument,
+        String note
 ) {
+
+    /** Позиция без примечания: сумма в строке документа не напечатана. */
+    public OneCOrderRow(int lineNo,
+                        String documentTitle,
+                        String productName,
+                        String article,
+                        BigDecimal quantity,
+                        String supplier,
+                        String docNumber,
+                        LocalDate docDate,
+                        String changeNumber,
+                        boolean noDocument) {
+
+        this(lineNo, documentTitle, productName, article, quantity, supplier,
+                docNumber, docDate, changeNumber, noDocument, null);
+    }
 
     /** Позиция с накладной: общий случай приходной выгрузки. */
     public OneCOrderRow(int lineNo,

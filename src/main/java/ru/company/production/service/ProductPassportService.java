@@ -8,6 +8,8 @@ import ru.company.production.dto.PassportView;
 import ru.company.production.entity.AppUser;
 import ru.company.production.entity.CellReceivingBatch;
 import ru.company.production.entity.ProductSerial;
+import ru.company.production.entity.ProductType;
+import ru.company.production.entity.ProductionItemLink;
 import ru.company.production.entity.ProductionOrder;
 import ru.company.production.entity.QuarantineTransfer;
 import ru.company.production.entity.RepairOrder;
@@ -15,6 +17,7 @@ import ru.company.production.entity.SerialMovementEvent;
 import ru.company.production.entity.SerialMovementType;
 import ru.company.production.entity.UnitHandover;
 import ru.company.production.repository.ProductSerialRepository;
+import ru.company.production.repository.ProductionItemLinkRepository;
 import ru.company.production.repository.SerialMovementEventRepository;
 import ru.company.production.repository.SerialProductionOrderRepository;
 import ru.company.production.repository.ZnpCellLinkView;
@@ -52,6 +55,13 @@ public class ProductPassportService {
     private final SerialMovementEventRepository journalRepository;
     private final ProductSerialRepository serialRepository;
     private final SerialProductionOrderRepository orderLinkRepository;
+
+    /*
+     * Состав изделия (V17/V104): журнал отвечает, когда номер вошёл в
+     * изделие, а на вопрос «что в изделии сейчас» отвечает таблица
+     * связей — после правки состава хронология остаётся прежней.
+     */
+    private final ProductionItemLinkRepository itemLinkRepository;
 
     /**
      * Паспорт номера или {@code null}, если по номеру нет ни одного
@@ -120,8 +130,73 @@ public class ProductPassportService {
                         .filter(event -> event.getEventType()
                                 == SerialMovementType.RETURNED_TO_REWORK)
                         .count(),
-                rows
+                rows,
+                compositionOf(serial)
         );
+    }
+
+    /**
+     * Состав изделия либо изделие, куда номер вошёл (V104).
+     *
+     * Для системы перечисляются дети — прибор и датчики, для датчика и
+     * прибора — система, которая их собрала. Оба направления нужны
+     * одинаково: служба качества ищет и «что внутри изделия», и «куда делся
+     * датчик», а по журналу второе читается только как событие без
+     * ответа на вопрос, где номер сейчас.
+     */
+    private List<PassportView.CompositionRow> compositionOf(
+            ProductSerial serial) {
+
+        if (serial == null || serial.getId() == null) {
+            return List.of();
+        }
+
+        List<PassportView.CompositionRow> rows = new ArrayList<>();
+
+        if (serial.getProductType() == ProductType.SYSTEM) {
+
+            for (ProductionItemLink link
+                    : itemLinkRepository.findCompositionOf(serial.getId())) {
+
+                ProductSerial child = link.getChildSerial();
+
+                if (child == null) {
+                    continue;
+                }
+
+                rows.add(new PassportView.CompositionRow(
+                        "состав изделия",
+                        child.getFullNumber(),
+                        nameOf(child),
+                        child.getTypeName()));
+            }
+
+            return rows;
+        }
+
+        for (ProductSerial parent
+                : itemLinkRepository.findParentsOf(serial.getId())) {
+
+            if (parent == null) {
+                continue;
+            }
+
+            rows.add(new PassportView.CompositionRow(
+                    "входит в",
+                    parent.getFullNumber(),
+                    nameOf(parent),
+                    parent.getTypeName()));
+        }
+
+        return rows;
+    }
+
+    /** Наименование изделия по его классификатору. */
+    private static String nameOf(ProductSerial serial) {
+
+        return serial.getProductClassifier() == null
+                ? serial.getTypeName()
+                : serial.getProductClassifier().getDisplayName();
     }
 
     /** Есть ли у номера история — по этому признаку поиск даёт ссылку. */

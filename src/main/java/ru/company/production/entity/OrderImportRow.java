@@ -239,6 +239,31 @@ public class OrderImportRow {
     }
 
     /**
+     * Сопроводительный документ так, как его читает диспетчер:
+     * «ТН №419 от 23.11.2026».
+     *
+     * Выгрузка печатает номер накладной числом («419»), и без префикса
+     * он неотличим от номера строки или артикула. Префикс не ставится
+     * только тогда, когда 1С напечатала вид документа сама: «ТТН
+     * 12345», «СФ 987».
+     */
+    public String getDocumentLabel() {
+
+        if (docNumber == null || docNumber.isBlank()) {
+            return "—";
+        }
+
+        String number = docNumber.trim();
+        String label = Character.isDigit(number.charAt(0))
+                ? "ТН №" + number
+                : number;
+
+        return docDate != null
+                ? label + " от " + docDate.format(DATE_FORMATTER)
+                : label;
+    }
+
+    /**
      * Строка ещё ждёт проведения.
      *
      * По этому признаку считается цифра у пункта меню: пропущенные

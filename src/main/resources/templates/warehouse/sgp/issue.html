@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="ru"
+      xmlns:th="http://www.thymeleaf.org">
+
+<head>
+    <meta charset="UTF-8">
+
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1">
+
+    <title>Выдача в состав ЗП</title>
+
+    <link rel="stylesheet"
+          th:href="@{/technology/css/technology.css}">
+
+    <link rel="stylesheet"
+          th:href="@{/technology/css/common.css}">
+
+    <link rel="stylesheet"
+          th:href="@{/warehouse/css/warehouse.css}">
+</head>
+
+<body>
+
+<div class="app-shell">
+
+    <aside th:replace="~{warehouse/fragments/layout
+            :: sidebar('sgp-issue')}">
+    </aside>
+
+    <main class="main">
+
+        <header th:replace="~{warehouse/fragments/layout
+                :: topbar}">
+        </header>
+
+        <div class="page-content warehouse-page">
+
+            <div class="page-head">
+
+                <div class="page-title">
+
+                    <h1>Выдача в состав ЗП</h1>
+
+                    <p>
+                        Заказ-наряды покупателя, в строках которых есть
+                        изделие, лежащее на складе ГП: кладовщик выдаёт
+                        позиции на заказ скопом, а цех настройки привяжет
+                        приборы к конкретным изделиям на операции сборки
+                        системы
+                    </p>
+
+                </div>
+
+                <div class="page-head-actions">
+
+                    <a class="btn secondary"
+                       th:href="@{/warehouse/sgp/stock}">
+                        Позиции на складе
+                    </a>
+
+                    <a class="btn secondary"
+                       th:href="@{/warehouse/sgp/transfer}">
+                        Перемещение на СГП
+                    </a>
+
+                </div>
+            </div>
+
+            <div class="alert success"
+                 th:if="${successMessage}"
+                 th:text="${successMessage}">
+            </div>
+
+            <div class="alert danger"
+                 th:if="${errorMessage}"
+                 th:text="${errorMessage}">
+            </div>
+
+            <div th:replace="~{fragments/sgp-flow :: panel('issue')}">
+            </div>
+
+            <section class="card">
+
+                <div class="card-head">
+
+                    <div>
+
+                        <h2>Заказы к выдаче</h2>
+
+                        <small>
+                            Строка — заказ покупателя; в колонке «доступно»
+                            число свободных позиций склада ГП по изделиям
+                            строк этого заказа
+                        </small>
+
+                    </div>
+
+                </div>
+
+                <div class="card-body">
+
+                    <div class="alert danger"
+                         th:if="${rows == null or #lists.isEmpty(rows)}">
+
+                        <p>
+                            Выдавать некуда: ни в одном заказ-наряде покупателя
+                            нет строки с изделием, которое лежало бы на складе
+                            ГП свободной позицией. Переместите готовые ячейки и
+                            приборы со склада полуфабрикатов в раздел
+                            «Перемещение на СГП»
+                        </p>
+
+                    </div>
+
+                    <div class="table-wrap"
+                         th:unless="${rows == null or #lists.isEmpty(rows)}">
+
+                        <table class="data-table warehouse-batch-table warehouse-stock-table">
+
+                            <thead>
+
+                            <tr>
+                                <th>Заказ-наряд</th>
+                                <th>Заказчик</th>
+                                <th>Срок</th>
+                                <th>Статус</th>
+                                <th>Доступно позиций</th>
+                                <th></th>
+                            </tr>
+
+                            </thead>
+
+                            <tbody>
+
+                            <tr th:each="row : ${rows}">
+
+                                <td class="warehouse-number-cell">
+                                    <span class="mono" th:text="${row.number}">
+                                        ЗП-2026-005
+                                    </span>
+                                </td>
+
+                                <td th:text="${row.customerLabel}">
+                                    ООО «Роснефть»
+                                </td>
+
+                                <td th:text="${row.dueDate != null
+                                                ? #temporals.format(row.dueDate, 'dd.MM.yyyy')
+                                                : '—'}">
+                                    31.12.2026
+                                </td>
+
+                                <td>
+                                    <span class="status"
+                                          th:text="${row.statusLabel}">
+                                        В работе
+                                    </span>
+                                </td>
+
+                                <td>
+                                    <strong th:text="${row.available}">3</strong>
+                                </td>
+
+                                <td class="table-actions">
+
+                                    <a class="btn primary compact"
+                                       th:href="@{/warehouse/sgp/issue/{id}(id=${row.orderId})}">
+                                        Выдать
+                                    </a>
+
+                                </td>
+
+                            </tr>
+
+                            </tbody>
+                        </table>
+
+                    </div>
+
+                </div>
+            </section>
+
+        </div>
+    </main>
+</div>
+
+<th:block th:replace="~{warehouse/fragments/layout
+        :: commonScripts}">
+</th:block>
+
+</body>
+</html>

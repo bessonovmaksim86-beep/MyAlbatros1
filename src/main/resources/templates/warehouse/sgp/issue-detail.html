@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="ru"
+      xmlns:th="http://www.thymeleaf.org">
+
+<head>
+    <meta charset="UTF-8">
+
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1">
+
+    <title>Выдача позиций на заказ-наряд</title>
+
+    <link rel="stylesheet"
+          th:href="@{/technology/css/technology.css}">
+
+    <link rel="stylesheet"
+          th:href="@{/technology/css/common.css}">
+
+    <link rel="stylesheet"
+          th:href="@{/warehouse/css/warehouse.css}">
+</head>
+
+<body>
+
+<div class="app-shell">
+
+    <aside th:replace="~{warehouse/fragments/layout
+            :: sidebar('sgp-issue')}">
+    </aside>
+
+    <main class="main">
+
+        <header th:replace="~{warehouse/fragments/layout
+                :: topbar}">
+        </header>
+
+        <div class="page-content warehouse-page">
+
+            <div class="page-head">
+
+                <div class="page-title">
+
+                    <h1>
+                        Выдача на заказ
+                        <span class="mono" th:text="${view != null ? view.number : ''}">
+                            ЗП-2026-005
+                        </span>
+                    </h1>
+
+                    <p>
+                        Отметьте позиции склада ГП, которые уходят в этот
+                        заказ-наряд. Позиция попадает в строку заказа по
+                        своему изделию; к конкретному изделию прибор привяжет
+                        цех настройки на операции сборки системы
+                    </p>
+
+                </div>
+
+                <div class="page-head-actions">
+
+                    <a class="btn secondary"
+                       th:href="@{/warehouse/sgp/issue}">
+                        К очереди выдачи
+                    </a>
+
+                    <a class="btn secondary"
+                       th:href="@{/warehouse/sgp/stock}">
+                        Позиции на складе
+                    </a>
+
+                </div>
+            </div>
+
+            <div class="alert success"
+                 th:if="${successMessage}"
+                 th:text="${successMessage}">
+            </div>
+
+            <div class="alert danger"
+                 th:if="${errorMessage}"
+                 th:text="${errorMessage}">
+            </div>
+
+            <div th:replace="~{fragments/sgp-flow :: panel('issue')}">
+            </div>
+
+            <div class="alert danger"
+                 th:if="${view != null and !view.hasStock()}">
+
+                <p>
+                    На складе ГП нет свободных позиций по изделиям этого
+                    заказ-наряда: выдавать нечего. Проверьте реестр «Позиции
+                    на складе» и перемещение со склада полуфабрикатов
+                </p>
+
+            </div>
+
+            <form th:if="${view != null and view.hasStock()}"
+                  method="post"
+                  th:action="@{/warehouse/sgp/issue/{id}(id=${view.orderId})}">
+
+                <input th:if="${_csrf != null}"
+                       type="hidden"
+                       th:name="${_csrf.parameterName}"
+                       th:value="${_csrf.token}">
+
+                <!--
+                    Строки заказа идут блоками: в каждом — реквизиты строки и
+                    те позиции СГП, чьё изделие в ней заказано. Кладовщик
+                    физически не может отметить позицию в чужую строку, а
+                    заполненная строка остаётся без чекбоксов.
+                -->
+                <section class="card"
+                         th:each="line : ${view.lines}">
+
+                    <div class="card-head">
+
+                        <div>
+
+                            <h2>
+                                Строка
+                                <span th:text="${line.position != null ? line.position : '—'}">1</span>
+                                —
+                                <span th:text="${line.classifierLabel}">
+                                    3007 — Прибор ЯПР56М
+                                </span>
+                            </h2>
+
+                            <small>
+                                Заказано: <span th:text="${line.quantityLabel}">10 шт.</span>;
+                                закреплено номеров: <span th:text="${line.bound}">0</span>;
+                                свободно на СГП по изделию: <span th:text="${line.free}">3</span>;
+                                принимает ещё: <span th:text="${line.roomLabel}">3</span>
+                            </small>
+
+                        </div>
+
+                    </div>
+
+                    <div class="card-body">
+
+                        <div class="alert danger"
+                             th:if="${#lists.isEmpty(line.stock)}">
+
+                            <p>
+                                Строка заполнена заказанным количеством либо
+                                свободных позиций этого изделия на складе ГП
+                                нет — позиции к ней не предлагаются
+                            </p>
+
+                        </div>
+
+                        <div class="table-wrap"
+                             th:unless="${#lists.isEmpty(line.stock)}">
+
+                            <table class="data-table warehouse-batch-table warehouse-stock-table">
+
+                                <thead>
+
+                                <tr>
+                                    <th class="sgp-move-select">
+                                        <input type="checkbox"
+                                               onclick="var checked=this.checked;this.closest('table').querySelectorAll('input[name=stockItemIds]').forEach(function(c){c.checked=checked;});"
+                                               title="Выделить все позиции строки">
+                                    </th>
+                                    <th>Номер</th>
+                                    <th>Вид</th>
+                                </tr>
+
+                                </thead>
+
+                                <tbody>
+
+                                <tr th:each="stock : ${line.stock}">
+
+                                    <td class="sgp-move-select">
+                                        <input type="checkbox"
+                                               name="stockItemIds"
+                                               th:value="${stock.stockItemId}">
+                                    </td>
+
+                                    <td class="warehouse-number-cell">
+                                        <span class="mono" th:text="${stock.fullNumber}">
+                                            300700012
+                                        </span>
+                                    </td>
+
+                                    <td>
+                                        <span class="status"
+                                              th:text="${stock.typeLabel}">
+                                            Прибор
+                                        </span>
+                                    </td>
+
+                                </tr>
+
+                                </tbody>
+                            </table>
+
+                        </div>
+
+                    </div>
+                </section>
+
+                <div class="sgp-move-actions"
+                     th:if="${view != null and view.hasStock()}">
+
+                    <a class="btn secondary"
+                       th:href="@{/warehouse/sgp/issue}">
+                        Отмена
+                    </a>
+
+                    <button type="submit" class="btn primary">
+                        Провести выдачу в состав ЗП
+                    </button>
+
+                </div>
+
+            </form>
+
+        </div>
+    </main>
+</div>
+
+<th:block th:replace="~{warehouse/fragments/layout
+        :: commonScripts}">
+</th:block>
+
+</body>
+</html>

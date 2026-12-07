@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="ru"
+      xmlns:th="http://www.thymeleaf.org">
+
+<head>
+    <meta charset="UTF-8">
+
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1">
+
+    <title>Перемещение на склад ГП</title>
+
+    <link rel="stylesheet"
+          th:href="@{/technology/css/technology.css}">
+
+    <link rel="stylesheet"
+          th:href="@{/technology/css/common.css}">
+
+    <link rel="stylesheet"
+          th:href="@{/warehouse/css/warehouse.css}">
+</head>
+
+<body>
+
+<div class="app-shell">
+
+    <aside th:replace="~{warehouse/fragments/layout
+            :: sidebar('sgp-transfer')}">
+    </aside>
+
+    <main class="main">
+
+        <header th:replace="~{warehouse/fragments/layout
+                :: topbar}">
+        </header>
+
+        <div class="page-content warehouse-page">
+
+            <div class="page-head">
+
+                <div class="page-title">
+
+                    <h1>Перемещение на склад ГП</h1>
+
+                    <p>
+                        Готовые ячейки и приборы склада полуфабрикатов,
+                        которые можно переложить на склад ГП: отсюда их
+                        отгружают как отдельную единицу или выдают под
+                        систему. Позиции, уже оформленные в заказ
+                        покупателя, с перечня сняты
+                    </p>
+
+                </div>
+
+                <div class="page-head-actions">
+
+                    <a class="btn secondary"
+                       th:href="@{/warehouse/stock}">
+                        Наличие на складе
+                    </a>
+
+                    <a class="btn secondary"
+                       th:href="@{/warehouse/general}">
+                        Обзор склада
+                    </a>
+
+                </div>
+            </div>
+
+            <div class="alert success"
+                 th:if="${successMessage}"
+                 th:text="${successMessage}">
+            </div>
+
+            <div class="alert danger"
+                 th:if="${errorMessage}"
+                 th:text="${errorMessage}">
+            </div>
+
+            <div th:replace="~{fragments/sgp-flow :: panel('transfer')}">
+            </div>
+
+            <section class="card">
+
+                <div class="card-head">
+
+                    <div>
+
+                        <h2>Позиции к перемещению</h2>
+
+                        <small>
+                            Строка — одна готовая единица склада: принятая
+                            ячейка или принятый прибор. Отметьте нужные и
+                            проведите перемещение — позиции лягут на склад ГП
+                        </small>
+
+                    </div>
+
+                </div>
+
+                <div class="card-body">
+
+                    <div class="alert danger"
+                         th:if="${rows == null or #lists.isEmpty(rows)}">
+
+                        <p>
+                            Перемещать нечего: на складе полуфабрикатов нет
+                            свободных готовых ячеек и принятых приборов.
+                            Приёмку прибора проводят в разделе «Приборы»,
+                            ячейку готовят к выдаче в разделе «Ячейки»
+                        </p>
+
+                    </div>
+
+                    <form th:unless="${rows == null or #lists.isEmpty(rows)}"
+                          method="post"
+                          th:action="@{/warehouse/sgp/transfer}">
+
+                        <input th:if="${_csrf != null}"
+                               type="hidden"
+                               th:name="${_csrf.parameterName}"
+                               th:value="${_csrf.token}">
+
+                        <div class="table-wrap">
+
+                            <table class="data-table warehouse-batch-table warehouse-stock-table">
+
+                                <thead>
+
+                                <tr>
+                                    <th class="sgp-move-select">
+                                        <input type="checkbox"
+                                               id="sgpSelectAll"
+                                               onclick="var checked=this.checked;document.querySelectorAll('input[name=serialIds]').forEach(function(c){c.checked=checked;});"
+                                               title="Выделить все">
+                                    </th>
+                                    <th>Номер</th>
+                                    <th>Вид</th>
+                                    <th>Изделие</th>
+                                </tr>
+
+                                </thead>
+
+                                <tbody>
+
+                                <tr th:each="row : ${rows}">
+
+                                    <td class="sgp-move-select">
+                                        <input type="checkbox"
+                                               name="serialIds"
+                                               th:value="${row.serialId}">
+                                    </td>
+
+                                    <td class="warehouse-number-cell">
+                                        <span class="mono" th:text="${row.fullNumber}">
+                                            512700022
+                                        </span>
+                                    </td>
+
+                                    <td>
+                                        <span class="status"
+                                              th:text="${row.typeLabel}">
+                                            Ячейка
+                                        </span>
+                                    </td>
+
+                                    <td th:text="${row.productLabel}">
+                                        5127 — Прибор ЯПР56М
+                                    </td>
+
+                                </tr>
+
+                                </tbody>
+                            </table>
+
+                        </div>
+
+                        <div class="sgp-move-actions">
+
+                            <button type="submit" class="btn primary">
+                                Переместить на склад ГП
+                            </button>
+
+                        </div>
+
+                    </form>
+
+                </div>
+            </section>
+
+        </div>
+    </main>
+</div>
+
+<th:block th:replace="~{warehouse/fragments/layout
+        :: commonScripts}">
+</th:block>
+
+</body>
+</html>

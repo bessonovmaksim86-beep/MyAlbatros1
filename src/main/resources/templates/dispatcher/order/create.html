@@ -93,6 +93,9 @@
                 </div>
             </div>
 
+            <div th:replace="~{fragments/sgp-flow :: panel('order')}">
+            </div>
+
             <form method="post"
                   th:action="${editing}
                       ? @{/dispatcher/customer-order/{id}/edit(id=${customerOrderForm.id})}

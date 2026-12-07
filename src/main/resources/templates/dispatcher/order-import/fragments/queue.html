@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>Фрагменты очереди импорта ордеров</title>
+</head>
+<body>
+
+<!--
+    Таблица очереди ордеров: общая разметка для обычных позиций и для
+    блока подсборок. Держать её в одном месте нужно потому, что строка
+    очереди несёт формы (назначить ячейку, провести, пропустить), и
+    разнобой в них означал бы, что подсборку можно провести иначе, чем
+    ту же позицию в общей очереди.
+
+    rows      — строки буфера одной группы;
+    emptyText — текст пустой таблицы.
+-->
+<table class="data-table" th:fragment="table(rows, emptyText)">
+
+                            <thead>
+                            <tr>
+                                <th>Строка</th>
+                                <th>Артикул</th>
+                                <th>Позиция</th>
+                                <th>Поставщик</th>
+                                <th>Документ</th>
+                                <th>Кол-во</th>
+                                <th>Изм.</th>
+                                <th>Ячейка справочника</th>
+                                <th>Куда уйдёт</th>
+                                <th>Действия</th>
+                            </tr>
+                            </thead>
+
+                            <tbody>
+
+                            <tr th:if="${#lists.isEmpty(rows)}">
+
+                                <td colspan="10" class="empty-table"
+                                    th:text="${emptyText}">
+                                    Очередь пуста: загрузите выгрузку
+                                    документа «Поступление товаров и
+                                    услуг»
+                                </td>
+
+                            </tr>
+
+                            <tr th:each="row : ${rows}">
+
+                                <td th:text="${row.lineNo}">
+                                    12
+                                </td>
+
+                                <td th:text="${
+                                        row.article != null
+                                        ? row.article : '—'
+                                    }">
+                                    артикул1
+                                </td>
+
+                                <td>
+
+                                    <strong th:text="${row.productName}">
+                                        Ячейка ЯПР56
+                                    </strong>
+
+                                    <br>
+
+                                    <span class="status work"
+                                          th:if="${row.subassembly}">
+                                        подсборка
+                                    </span>
+
+                                    <small th:if="${row.note != null}"
+                                           th:text="${row.note}"
+                                           class="field-hint">
+                                        пометка
+                                    </small>
+
+                                </td>
+
+                                <td th:text="${
+                                        row.supplierName != null
+                                        ? row.supplierName : '—'
+                                    }">
+                                    Поставщик
+                                </td>
+
+                                <td>
+
+                                    <!--
+                                        Сопроводительный документ одной
+                                        строкой: «ТН №419 от 23.11.2026».
+                                        Выгрузка печатает номер числом, и
+                                        без префикса «ТН №» он неотличим
+                                        от номера строки или артикула.
+                                    -->
+                                    <span th:text="${row.documentLabel}">
+                                        ТН №419 от 23.11.2026
+                                    </span>
+
+                                </td>
+
+                                <td th:text="${row.quantityLabel}">
+                                    4
+                                </td>
+
+                                <td th:text="${
+                                        row.changeNumber != null
+                                        ? row.changeNumber : '—'
+                                    }">
+                                    3
+                                </td>
+
+                                <!-- Выбор ячейки: меняет и назначение -->
+                                <td>
+
+                                    <form method="post"
+                                          th:action="@{
+                                              /dispatcher/order-import/buffer/{id}/assign(
+                                                  id = ${row.id}
+                                              )
+                                          }">
+
+                                        <input th:if="${_csrf != null}"
+                                               type="hidden"
+                                               th:name="${_csrf.parameterName}"
+                                               th:value="${_csrf.token}">
+
+                                        <select name="classifierId"
+                                                aria-label="Ячейка справочника">
+
+                                            <option value=""
+                                                    th:selected="${
+                                                        row.classifier == null
+                                                    }">
+                                                — не ячейка
+                                            </option>
+
+                                            <option th:each="cell : ${cells}"
+                                                    th:value="${cell.id}"
+                                                    th:text="${
+                                                        cell.code
+                                                        + ' — '
+                                                        + cell.displayName
+                                                    }"
+                                                    th:selected="${
+                                                        row.classifier != null
+                                                        and row.classifier.id
+                                                            == cell.id
+                                                    }">
+                                                5004 — ПВБ1
+                                            </option>
+
+                                        </select>
+
+                                        <button class="btn secondary compact"
+                                                type="submit">
+                                            Назначить
+                                        </button>
+
+                                    </form>
+
+                                    <small th:if="${
+                                            row.classifier != null
+                                         }"
+                                           class="field-hint"
+                                           th:text="'подобрано: '
+                                                    + ${row.cellCode}">
+                                        подобрано: ЯПР56
+                                    </small>
+
+                                </td>
+
+                                <td>
+
+                                    <span class="status work"
+                                          th:if="${
+                                              row.destination != null
+                                              and row.destination.name()
+                                                  == 'CELL'
+                                          }">
+                                        склад: черновик прихода
+                                    </span>
+
+                                    <span class="status draft"
+                                          th:unless="${
+                                              row.destination != null
+                                              and row.destination.name()
+                                                  == 'CELL'
+                                          }">
+                                        БВК: заявка входного контроля
+                                    </span>
+
+                                </td>
+
+                                <td>
+
+                                    <div class="table-actions">
+
+                                        <form method="post"
+                                              th:action="@{
+                                                  /dispatcher/order-import/buffer/{id}/process(
+                                                      id = ${row.id}
+                                                  )
+                                              }"
+                                              th:attr="data-confirm=${
+                                                  row.destination != null
+                                                  and row.destination.name() == 'CELL'
+                                                      ? 'Создать черновик оприходования для «'
+                                                        + row.productName
+                                                        + '»? Склад получит зарезервированные'
+                                                        + ' номера и увидит партию в «Партии приходов».'
+                                                      : 'Создать заявку входного контроля для «'
+                                                        + row.productName
+                                                        + '»? БВК увидит её как неотработанную.'
+                                              }"
+                                              onsubmit="return confirm(this.getAttribute('data-confirm'));">
+
+                                            <input th:if="${_csrf != null}"
+                                                   type="hidden"
+                                                   th:name="${_csrf.parameterName}"
+                                                   th:value="${_csrf.token}">
+
+                                            <button class="btn primary compact"
+                                                    type="submit">
+                                                Провести
+                                            </button>
+
+                                        </form>
+
+                                        <form method="post"
+                                              th:action="@{
+                                                  /dispatcher/order-import/buffer/{id}/skip(
+                                                      id = ${row.id}
+                                                  )
+                                              }"
+                                              th:attr="data-confirm=${
+                                                  'Убрать позицию «' + row.productName
+                                                  + '» из очереди, ничего не создавая?'
+                                              }"
+                                              onsubmit="return confirm(this.getAttribute('data-confirm'));">
+
+                                            <input th:if="${_csrf != null}"
+                                                   type="hidden"
+                                                   th:name="${_csrf.parameterName}"
+                                                   th:value="${_csrf.token}">
+
+                                            <input type="hidden"
+                                                   name="note"
+                                                   value="Пропущено диспетчером">
+
+                                            <button class="btn danger compact"
+                                                    type="submit">
+                                                Пропустить
+                                            </button>
+
+                                        </form>
+
+                                    </div>
+
+                                </td>
+
+                            </tr>
+
+                            </tbody>
+</table>
+
+</body>
+</html>

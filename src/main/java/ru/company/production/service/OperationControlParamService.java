@@ -6,6 +6,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.company.production.dto.ControlParamView;
 import ru.company.production.dto.ControlParamValueForm;
+import ru.company.production.dto.SystemCompositionRow;
+import ru.company.production.dto.SystemBindingView;
 import ru.company.production.entity.AppUser;
 import ru.company.production.entity.ControlParam;
 import ru.company.production.entity.ControlParamType;
@@ -64,6 +66,7 @@ public class OperationControlParamService {
     private final ProductSerialRepository productSerialRepo;
     private final WorkshopDistributionService distributionService;
     private final DeviceCellBindingService deviceBindingService;
+    private final SystemBindingService systemBindingService;
 
     /**
      * Есть ли у операции строки графика контролируемые параметры.
@@ -103,7 +106,7 @@ public class OperationControlParamService {
             return deviceViews(row, links);
         }
 
-        ProductSerial serial = findSerial(row);
+        ProductSerial serial = effectiveInstance(row);
         ProductClassifier actualClassifier = classifierOf(serial);
         String actualNumber = serial == null ? null : serial.getFullNumber();
 
@@ -185,7 +188,8 @@ public class OperationControlParamService {
                 idOf(classifier),
                 labelOf(classifier),
                 cell.getFullNumber(),
-                labelOf(classifier)
+                labelOf(classifier),
+                view.bindingTypeName()
         );
     }
 
@@ -242,6 +246,85 @@ public class OperationControlParamService {
         return cell.getFullNumber();
     }
 
+    /* ============================================================
+       ПРИВЯЗКА СОСТАВА СИСТЕМЫ (V104–V107)
+       ============================================================ */
+
+    /**
+     * Требует ли строка блока привязки — есть ли в операции параметр
+     * «Привязка номера изделия».
+     *
+     * Нужен форме так же, как isDeviceRow полю ввода ячейки: блок
+     * привязки у обычной работы был бы пустой матрицей без единого
+     * поля, и исполнитель не понял бы, что от него хотят.
+     */
+    @Transactional(readOnly = true)
+    public boolean isBindingRow(Long rowId) {
+        return hasBindingLinks(findNodeParams(requireRow(rowId)));
+    }
+
+    /**
+     * Блок привязки для формы: матрица состава и номер системы.
+     *
+     * Снимок собирается одним вызовом и в одной транзакции: матрица
+     * и номер обязаны сойтись в один момент, иначе исполнитель правил
+     * бы состав вчерашнего изделия, видя рядом свежий номер.
+     */
+    @Transactional(readOnly = true)
+    public SystemBindingView bindingView(Long rowId) {
+
+        OrderScheduleRow row = requireRow(rowId);
+        ProductSerial system = row.getInstanceSerial();
+
+        List<SystemCompositionRow> rows = systemBindingService.matrix(
+                systemBindingService.classifierOf(row), system);
+
+        return new SystemBindingView(rows,
+                system == null ? null : system.getFullNumber());
+    }
+
+    /**
+     * Привязать один номер к системе экземпляра — кнопка «Привязать».
+     *
+     * Точка входа блока привязки: тип изделия определяет сам номер
+     * (датчик это или прибор), поэтому у формы одно поле и исполнитель
+     * не может ошибиться родом. Проверки состава держит
+     * {@link SystemBindingService}; контроллеру остаётся передать
+     * причину отказа.
+     *
+     * @return номер системы — он нужен сообщению, потому что с этим
+     *         номером экземпляр и пойдёт по остальным операциям.
+     */
+    @Transactional
+    public String bindSystem(Long rowId, String number, AppUser user) {
+
+        ProductSerial system = systemBindingService.bindOne(
+                requireRow(rowId), number, user);
+
+        return system.getFullNumber();
+    }
+
+    /**
+     * Отвязать номер от системы экземпляра — кнопка «Отвязать».
+     *
+     * Нужна ошибке ввода: без неё датчик остался бы числиться в
+     * изделии и не вернулся бы на полку склада.
+     */
+    @Transactional
+    public void unbindSystemPart(Long rowId, String number) {
+
+        OrderScheduleRow row = requireRow(rowId);
+        ProductSerial system = row.getInstanceSerial();
+
+        if (system == null) {
+            throw new IllegalStateException(
+                    "Система ещё не собрана: отвязывать нечего"
+            );
+        }
+
+        systemBindingService.unlink(system, number);
+    }
+
     /**
      * Проведение экземпляра с отметкой контролируемых параметров.
      *
@@ -272,8 +355,20 @@ public class OperationControlParamService {
             return;
         }
 
-        ProductSerial serial = findSerial(row);
+        ProductSerial serial = effectiveInstance(row);
         ProductClassifier actualClassifier = classifierOf(serial);
+
+        /*
+         * Операция привязки обязана закрыть состав ДО проверок
+         * параметров: строка без прибора и обязательных датчиков — не
+         * изделие, а обещание. Проверка держится здесь, а не в
+         * validate, — полноту требует маршрутная роль операции, и
+         * отказ обязан назвать весь недостающий перечень разом, а не
+         * по одному за отметку.
+         */
+        if (hasBindingLinks(links)) {
+            systemBindingService.requireAllBound(row);
+        }
 
         /*
          * Работа над прибором: фактической ячейкой параметра считается
@@ -410,13 +505,23 @@ public class OperationControlParamService {
         ControlParamView.Mode mode = modeOf(param);
 
         /*
-         * Необязательный параметр вправе остаться пустым — и тогда
-         * отметка его не требуется вовсе: исполнитель проводит работу,
-         * не трогая то, что техпроцесс не требует. Проверять
-         * соответствие ячейки при пустой отметке незачем, а вот если
-         * отметку поставили, она обязана быть верной: подтверждение
-         * ложному соответствию не повод.
+         * У параметра привязки значения нет: ответ формы — собранный
+         * состав, и его полноту проверяет requireAllBound до
+         * проведения. Здесь остаётся одно: без системы отметку ставить
+         * не на что, и пропускать такую работу нельзя.
          */
+        if (mode == ControlParamView.Mode.BINDING) {
+            if (serial == null) {
+                throw new IllegalArgumentException(
+                        "Параметр «" + param.getName() + "»: система ещё "
+                                + "не собрана — внесите прибор и датчики "
+                                + "и привяжите состав к строке"
+                );
+            }
+
+            return;
+        }
+
         if (form == null) {
             if (link.isMandatory()) {
                 throw new IllegalStateException(
@@ -563,6 +668,16 @@ public class OperationControlParamService {
              */
             fact.setCellClassifier(link.getCellClassifier());
             fact.setActualClassifier(actualClassifier);
+        } else if (mode == ControlParamView.Mode.BINDING) {
+            /*
+             * Значением привязки служит сама система: её классификатор
+             * и есть ответ на вопрос «что привязали». Значение
+             * записывается классификатором, а не номером, — номер
+             * виден в составе (production_item_links) и в журнале
+             * номера, а факту контроля нужно подтверждение, что
+             * изделие этого класса на этой операции собрали.
+             */
+            fact.setActualClassifier(actualClassifier);
         }
 
         return fact;
@@ -603,17 +718,38 @@ public class OperationControlParamService {
                  * (withBoundCell): здесь её взять неоткуда.
                  */
                 null,
-                null
+                null,
+                param.getBindingTypeName()
         );
     }
 
     /*
      * Режим заполнения параметра.
      *
+     * Привязка первична: она задана ЯВНЫМ типом (V105), тогда как
+     * режим ячейки выводится из слова в наименовании. Параметр
+     * «Внесение номера ячейки системы», заведённый привязкой, обязан
+     * отдать поле ввода серийника, а не подтверждение классификатора,
+     * — иначе исполнитель подтверждал бы то, чего не вносил.
+     *
      * Ячейка важнее типа: параметр про ячейку выбирается из состава
      * изделия, даже если в справочнике его завели полем ввода — то же
      * правило держит технология маршрута (ControlParam#isCellMode).
      */
+    private ControlParamView.Mode modeOf(ControlParam param) {
+        if (param.isBindingMode()) {
+            return ControlParamView.Mode.BINDING;
+        }
+
+        if (param.isCellMode()) {
+            return ControlParamView.Mode.CELL;
+        }
+
+        return param.getType() == ControlParamType.TEXT_INPUT
+                ? ControlParamView.Mode.TEXT
+                : ControlParamView.Mode.LIST;
+    }
+
     /*
      * Отмечен ли параметр: обязателен — отмечен всегда (пустоту
      * не пропускает валидация), необязателен — только если
@@ -642,19 +778,18 @@ public class OperationControlParamService {
             return serial != null;
         }
 
+        /*
+         * Привязка отмечена фактом сборки: у неё нет поля ввода,
+         * которое исполнитель мог бы заполнить или оставить пустым,
+         * поэтому отметкой служит собранная система.
+         */
+        if (mode == ControlParamView.Mode.BINDING) {
+            return serial != null;
+        }
+
         return mode == ControlParamView.Mode.LIST
                 ? form.getValueId() != null
                 : form.getText() != null && !form.getText().isBlank();
-    }
-
-    private ControlParamView.Mode modeOf(ControlParam param) {
-        if (param.isCellMode()) {
-            return ControlParamView.Mode.CELL;
-        }
-
-        return param.getType() == ControlParamType.TEXT_INPUT
-                ? ControlParamView.Mode.TEXT
-                : ControlParamView.Mode.LIST;
     }
 
     private List<ControlParamView.Option> optionsOf(ControlParam param) {
@@ -713,6 +848,47 @@ public class OperationControlParamService {
      * обязано подписывать работу тем же номером, что показывает
      * список, иначе исполнитель отмечал бы не то изделие.
      */
+    /*
+     * Изделие строки: система, если экземпляр на неё подписан, иначе
+     * серийник выпуска по instance_index.
+     *
+     * Различие обязано жить в одном месте. После операции привязки
+     * i-й номер выпуска — это ДАТЧИК, а изделием строки считается
+     * система (V104/V107): форма, проведение и журнал обязаны видеть
+     * один номер, иначе исполнитель отмечал бы параметры датчика,
+     * проводя работу над системой.
+     *
+     * Подпись читается из instance_serial_id, а не выводится из
+     * состава: это единственный признак того, что экземпляр перешёл
+     * на систему (см. SystemBirthService#systemOf).
+     */
+    private ProductSerial effectiveInstance(OrderScheduleRow row) {
+
+        ProductSerial system = row == null ? null : row.getInstanceSerial();
+
+        return system != null ? system : findSerial(row);
+    }
+
+    /*
+     * Есть ли среди параметров операции привязка состава.
+     *
+     * Признак нужен проведению: требовать полноту состава следует
+     * ровно на той операции, где технолог поставил параметр
+     * «Привязка номера изделия», и ни на какой другой.
+     */
+    private boolean hasBindingLinks(
+            List<TechProcessOperationControlParam> links
+    ) {
+        for (TechProcessOperationControlParam link : links) {
+            if (modeOf(link.getControlParam())
+                    == ControlParamView.Mode.BINDING) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private ProductSerial findSerial(OrderScheduleRow row) {
         Integer index = row.getInstanceIndex();
 

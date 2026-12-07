@@ -253,6 +253,44 @@
     min-width: 1280px;
 }
 
+/*
+ * Раскладка колонок фиксированная: при автоширинах одно длинное
+ * наименование или примечание сминало соседние колонки, и строки
+ * «съезжали» — заголовок стоял над одной колонкой, значение под
+ * другой. С fixed layout ширину задаёт только таблица, а текст
+ * переносится внутри своей колонки (break-word ниже).
+ */
+.bvk-journal-table {
+    table-layout: fixed;
+}
+
+.bvk-journal-table th:nth-child(1)  { width: 6%; }
+.bvk-journal-table th:nth-child(2)  { width: 4%; }
+.bvk-journal-table th:nth-child(3)  { width: 13%; }
+.bvk-journal-table th:nth-child(4)  { width: 7%; }
+.bvk-journal-table th:nth-child(5)  { width: 7%; }
+.bvk-journal-table th:nth-child(6)  { width: 7%; }
+.bvk-journal-table th:nth-child(7)  { width: 4%; }
+.bvk-journal-table th:nth-child(8)  { width: 5%; }
+.bvk-journal-table th:nth-child(9)  { width: 5%; }
+.bvk-journal-table th:nth-child(10) { width: 6%; }
+.bvk-journal-table th:nth-child(11) { width: 9%; }
+.bvk-journal-table th:nth-child(12) { width: 9%; }
+.bvk-journal-table th:nth-child(13) { width: 5%; }
+.bvk-journal-table th:nth-child(14) { width: 4%; }
+.bvk-journal-table th:nth-child(15) { width: 4%; }
+.bvk-journal-table th:nth-child(16) { width: 8%; }
+
+/* Фиксированная колонка обязана переносить всё, что в неё попало. */
+.bvk-journal-table th,
+.bvk-journal-table td {
+    overflow-wrap: anywhere;
+}
+
+.bvk-journal-table th {
+    white-space: normal;
+}
+
 .bvk-journal-table .qty {
     text-align: right;
     font-variant-numeric: tabular-nums;

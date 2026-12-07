@@ -679,6 +679,63 @@ public interface OrderScheduleRowRepository
     );
 
     /**
+     * ВСЕ строки одного экземпляра позиции — весь маршрут изделия.
+     *
+     * Отличается от {@link #findCompletedRowsOfInstance} отсутствием
+     * фильтра по completedAt, а от {@link #findRowsOfInstanceInUnits}
+     * отсутствием фильтра по подразделению.
+     *
+     * Нужен рождению системы (SystemBirthService, V104): после
+     * привязки прибора на систему переводят ВСЕ непроведённые строки
+     * экземпляра, независимо от того, чьё это подразделение —
+     * испытания и СГП принадлежат другим службам, и фильтр по
+     * цеху оборвал бы маршрут на середине.
+     */
+    @EntityGraph(attributePaths = {
+            "operation",
+            "operation.operationName",
+            "operation.operationType",
+            "customerOrder"
+    })
+    @Query("""
+            select row
+            from OrderScheduleRow row
+            where row.customerOrder.id = :customerOrderId
+              and row.itemPosition = :itemPosition
+              and row.instanceIndex = :instanceIndex
+            order by row.seq asc, row.id asc
+            """)
+    List<OrderScheduleRow> findAllRowsOfInstance(
+            @Param("customerOrderId") Long customerOrderId,
+            @Param("itemPosition") Integer itemPosition,
+            @Param("instanceIndex") Integer instanceIndex
+    );
+
+    /**
+     * Строки того же экземпляра группового ЗНП — см.
+     * {@link #findAllRowsOfInstance}.
+     */
+    @EntityGraph(attributePaths = {
+            "operation",
+            "operation.operationName",
+            "operation.operationType",
+            "productionOrder"
+    })
+    @Query("""
+            select row
+            from OrderScheduleRow row
+            where row.productionOrder.id = :productionOrderId
+              and row.itemPosition = :itemPosition
+              and row.instanceIndex = :instanceIndex
+            order by row.seq asc, row.id asc
+            """)
+    List<OrderScheduleRow> findAllRowsOfProductionOrderInstance(
+            @Param("productionOrderId") Long productionOrderId,
+            @Param("itemPosition") Integer itemPosition,
+            @Param("instanceIndex") Integer instanceIndex
+    );
+
+    /**
      * Строки того же экземпляра группового ЗНП — см.
      * {@link #findRowsOfInstanceInUnits}.
      */

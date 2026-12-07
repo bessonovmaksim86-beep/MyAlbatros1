@@ -106,6 +106,9 @@
                 Ошибка операции.
             </div>
 
+            <div th:replace="~{fragments/sgp-flow :: panel('classifier')}">
+            </div>
+
             <div th:replace="~{
                     technology/fragments/type-filter
                     :: typeFilter(

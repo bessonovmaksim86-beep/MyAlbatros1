@@ -60,10 +60,16 @@ public record ControlParamView(
         String boundCellNumber,
 
         /** Подпись классификатора привязанной ячейки. */
-        String boundCellClassifierLabel
+        String boundCellClassifierLabel,
+
+        /**
+         * Тип изделия, которое привязывает параметр (BINDING):
+         * «Датчик», «Прибор». Нужен форме, чтобы подписать поле.
+         */
+        String bindingTypeName
 ) {
 
-    public enum Mode { LIST, TEXT, CELL }
+    public enum Mode { LIST, TEXT, CELL, BINDING }
 
     public record Option(Long id, String value) {}
 
@@ -120,6 +126,17 @@ public record ControlParamView(
 
     public boolean isCellMode() {
         return mode == Mode.CELL;
+    }
+
+    /**
+     * Параметр привязывает состав (V105).
+     *
+     * Значения у него нет: ответом служит собранный состав системы,
+     * поэтому форма показывает не поле ввода, а блок привязки —
+     * матрицу датчиков и поле прибора.
+     */
+    public boolean isBindingMode() {
+        return mode == Mode.BINDING;
     }
 
 }

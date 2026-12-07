@@ -291,6 +291,7 @@ public class InputControlComponentService {
         }
 
         component.setProductName(form.getProductName());
+        component.setArticle(trimToNull(form.getArticle()));
         component.setDocNumber(trimToNull(form.getDocNumber()));
         component.setDocDate(form.getDocDate());
         component.setTotalQuantity(form.getTotalQuantity());
@@ -619,6 +620,7 @@ public class InputControlComponentService {
 
         form.setId(String.valueOf(component.getId()));
         form.setProductName(component.getProductName());
+        form.setArticle(component.getArticle());
         form.setSupplierId(component.getSupplier() == null
                 ? null
                 : String.valueOf(component.getSupplier().getId()));

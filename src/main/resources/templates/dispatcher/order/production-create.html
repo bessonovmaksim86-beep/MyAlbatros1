@@ -119,6 +119,9 @@
                 </div>
             </div>
 
+            <div th:replace="~{fragments/sgp-flow :: panel('production')}">
+            </div>
+
             <form method="post"
                   th:action="@{/dispatcher/production-order/create}"
                   th:object="${productionOrderForm}"

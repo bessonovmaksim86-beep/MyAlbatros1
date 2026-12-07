@@ -1188,3 +1188,177 @@ body {
         align-items: flex-start;
     }
 }
+
+/*
+ * ============================================================
+ * РЕГЛАМЕНТ «ИЗДЕЛИЕ ЧЕРЕЗ СКЛАД ГП»
+ * (templates/fragments/sgp-flow.html)
+ *
+ * Блок живёт в общем CSS по той же причине, что и сам фрагмент:
+ * путь изделия через склад ГП видят пять разделов, и в каждом из
+ * них он обязан выглядеть одинаково. Держать копию стилей в
+ * warehouse.css не стал бы ни диспетчер, ни цех — они подключают
+ * только common.css.
+ * ============================================================
+ */
+.flow-guide {
+    margin: 0 0 20px;
+    padding: 16px 18px 18px;
+    border: 1px solid #dbe3f0;
+    border-left: 4px solid #2563eb;
+    border-radius: 12px;
+    background: #f7f9fe;
+}
+
+.flow-guide__head {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+}
+
+.flow-guide__icon {
+    flex: 0 0 auto;
+    width: 34px;
+    height: 34px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 9px;
+    background: #dbeafe;
+    color: #1d4ed8;
+}
+
+.flow-guide__icon svg {
+    width: 20px;
+    height: 20px;
+    fill: currentColor;
+}
+
+.flow-guide__title {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 700;
+    color: #1e293b;
+}
+
+.flow-guide__subtitle {
+    margin: 2px 0 0;
+    font-size: 12.5px;
+    color: #64748b;
+}
+
+.flow-guide__role-name {
+    color: #1d4ed8;
+    font-weight: 700;
+}
+
+/* Цепочка участников: нумерованный путь, текущий шаг подсвечен. */
+.flow-guide__chain {
+    list-style: none;
+    counter-reset: flow-step;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 8px;
+    margin: 14px 0 0;
+    padding: 0;
+}
+
+.flow-guide__step {
+    counter-increment: flow-step;
+    position: relative;
+    padding: 10px 12px 10px 38px;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    background: #fff;
+    font-size: 12.5px;
+    line-height: 1.45;
+    color: #475569;
+}
+
+.flow-guide__step::before {
+    content: counter(flow-step);
+    position: absolute;
+    left: 11px;
+    top: 10px;
+    width: 19px;
+    height: 19px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    background: #e2e8f0;
+    color: #475569;
+    font-size: 11px;
+    font-weight: 800;
+}
+
+.flow-guide__step.is-current {
+    border-color: #2563eb;
+    background: #eff6ff;
+    box-shadow: 0 1px 3px rgba(37, 99, 235, .16);
+}
+
+.flow-guide__step.is-current::before {
+    background: #2563eb;
+    color: #fff;
+}
+
+.flow-guide__who {
+    display: block;
+    margin-bottom: 2px;
+    font-weight: 700;
+    color: #1e293b;
+}
+
+.flow-guide__step.is-current .flow-guide__who {
+    color: #1d4ed8;
+}
+
+/*
+ * Пояснение к шагу того, кто открыл страницу. Маркер списка —
+ * обычный, цифры цепочки и порядок действий — разные списки.
+ */
+.flow-guide__role {
+    margin-top: 14px;
+    padding-top: 12px;
+    border-top: 1px dashed #cbd5e1;
+}
+
+.flow-guide__role-title {
+    margin: 0 0 6px;
+    font-size: 13px;
+    font-weight: 700;
+    color: #1e293b;
+}
+
+.flow-guide__list {
+    margin: 0;
+    padding-left: 20px;
+    font-size: 12.5px;
+    line-height: 1.5;
+    color: #475569;
+}
+
+.flow-guide__list li + li {
+    margin-top: 4px;
+}
+
+.flow-guide__rule {
+    margin: 10px 0 0;
+    padding: 8px 11px;
+    border-radius: 8px;
+    background: #fef3c7;
+    color: #8a4b00;
+    font-size: 12.5px;
+    line-height: 1.45;
+}
+
+@media (max-width: 760px) {
+    .flow-guide {
+        padding: 14px;
+    }
+
+    .flow-guide__chain {
+        grid-template-columns: 1fr;
+    }
+}

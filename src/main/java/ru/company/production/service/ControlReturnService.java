@@ -83,6 +83,14 @@ public class ControlReturnService {
      */
     private final InstanceReworkService instanceReworkService;
 
+    /**
+     * Отзыв привязки системы при снятии проведения со строки
+     * настройки: изолятор отбирает изделие, а подписанные системой
+     * строки плана не должны оставаться висящими на списанном
+     * составе.
+     */
+    private final SystemBirthService systemBirthService;
+
     /*
      * Роли, ведущие контроль и возвращающие работу цеху: мастер и
      * контролёр БТК.
@@ -349,13 +357,25 @@ public class ControlReturnService {
          */
         int unwritten = 0;
 
+        List<OrderScheduleRow> removed = new ArrayList<>();
+
         for (OrderScheduleRow sample : instances.values()) {
             for (OrderScheduleRow row : completedRowsOfInstance(sample)) {
                 row.setCompletedAt(null);
                 row.setCompletedBy(null);
                 scheduleRowRepository.save(row);
+                removed.add(row);
                 unwritten++;
             }
+        }
+
+        /*
+         * Привязка отзывается после всех снятий: со строки снимаются
+         * подписи всех идущих после неё строк экземпляра, а полон
+         * этот перечень только когда снято последнее проведение.
+         */
+        for (OrderScheduleRow row : removed) {
+            systemBirthService.detachAfterUnwrittenBirth(row);
         }
 
         return "В изолятор брака: " + isolated

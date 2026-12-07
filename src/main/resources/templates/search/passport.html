@@ -212,6 +212,78 @@
                     </div>
                 </section>
 
+                <!--
+                    Состав изделия (V104).
+
+                    Хронология ниже отвечает, КОГДА номер вошёл в
+                    изделие, а этот перечень — что в нём сейчас:
+                    после правки состава события остаются, связи
+                    меняются, и без отдельного блока фактический состав
+                    пришлось бы выводить из последней строки журнала.
+
+                    У системы строки показывают её прибор и датчики,
+                    у датчика и прибора — систему, которая их собрала.
+                -->
+                <section class="card" th:unless="${#lists.isEmpty(passport.composition)}">
+
+                    <div class="card-head">
+
+                        <div>
+
+                            <h2>Состав изделия</h2>
+
+                            <p>
+                                Прибор и датчики, входящие в систему,
+                                либо изделие, внутрь которого вошёл
+                                этот номер.
+                            </p>
+                        </div>
+                    </div>
+
+                    <div class="card-body">
+
+                        <div class="table-wrap">
+
+                        <table>
+
+                            <thead>
+                            <tr>
+                                <th>Связь</th>
+                                <th>Номер</th>
+                                <th>Вид</th>
+                                <th>Наименование</th>
+                            </tr>
+                            </thead>
+
+                            <tbody>
+                            <tr th:each="part : ${passport.composition}">
+
+                                <td th:text="${part.directionLabel}">
+                                    состав изделия
+                                </td>
+
+                                <td>
+                                    <a th:href="@{/search/passport(number=${part.fullNumber})}"
+                                       th:text="${part.fullNumber}">
+                                        119200111
+                                    </a>
+                                </td>
+
+                                <td th:text="${part.kindLabel}">
+                                    Датчик
+                                </td>
+
+                                <td th:text="${part.itemLabel}">
+                                    ДУУ2М
+                                </td>
+                            </tr>
+                            </tbody>
+                        </table>
+
+                        </div>
+                    </div>
+                </section>
+
                 <section class="card">
 
                     <div class="card-head">

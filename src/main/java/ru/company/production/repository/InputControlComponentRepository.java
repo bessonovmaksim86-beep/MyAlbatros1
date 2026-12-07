@@ -101,7 +101,9 @@ public interface InputControlComponentRepository
             where (:dateFrom is null or j.controlDate >= :dateFrom)
               and (:dateTo is null or j.controlDate < :dateTo)
               and (:supplierId is null or j.supplier.id = :supplierId)
-              and (:productName is null or lower(j.productName) like lower(:productName))
+              and (:productName is null
+                   or lower(j.productName) like lower(:productName)
+                   or lower(coalesce(j.article, '')) like lower(:productName))
               and (:unprocessedOnly = false or j.processedAt is null)
             order by j.controlDate desc, j.id desc
             """)

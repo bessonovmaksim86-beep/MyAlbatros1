@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="ru"
+      xmlns:th="http://www.thymeleaf.org">
+
+<head>
+    <meta charset="UTF-8">
+
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1">
+
+    <title>Позиции на складе ГП</title>
+
+    <link rel="stylesheet"
+          th:href="@{/technology/css/technology.css}">
+
+    <link rel="stylesheet"
+          th:href="@{/technology/css/common.css}">
+
+    <link rel="stylesheet"
+          th:href="@{/warehouse/css/warehouse.css}">
+</head>
+
+<body>
+
+<div class="app-shell">
+
+    <aside th:replace="~{warehouse/fragments/layout
+            :: sidebar('sgp-stock')}">
+    </aside>
+
+    <main class="main">
+
+        <header th:replace="~{warehouse/fragments/layout
+                :: topbar}">
+        </header>
+
+        <div class="page-content warehouse-page">
+
+            <div class="page-head">
+
+                <div class="page-title">
+
+                    <h1>Позиции на складе ГП</h1>
+
+                    <p>
+                        Ячейки, приборы, датчики и системы, перемещённые на
+                        склад готовой продукции: свободные позиции можно
+                        перенести в состав заказ-наряда покупателя либо выдать
+                        под систему
+                    </p>
+
+                </div>
+
+                <div class="page-head-actions">
+
+                    <a class="btn secondary"
+                       th:href="@{/warehouse/sgp/transfer}">
+                        Перемещение на СГП
+                    </a>
+
+                    <a class="btn secondary"
+                       th:href="@{/warehouse/stock}">
+                        Наличие на складе
+                    </a>
+
+                </div>
+            </div>
+
+            <div class="alert success"
+                 th:if="${successMessage}"
+                 th:text="${successMessage}">
+            </div>
+
+            <div class="alert danger"
+                 th:if="${errorMessage}"
+                 th:text="${errorMessage}">
+            </div>
+
+            <div th:replace="~{fragments/sgp-flow :: panel('stock')}">
+            </div>
+
+            <!-- ============================================================
+                 ОТБОР РЕЕСТРА
+
+                 Форма отдаёт GET'ом: ссылку на «свободные позиции» передают
+                 коллеге, и выбор не должен сбрасываться от перехода по прочим
+                 пунктам меню. Значение возвращается в модель, поэтому после
+                 применения форма не «забывает» отбор.
+                 ============================================================ -->
+            <form class="ws-filter"
+                  method="get"
+                  th:action="@{/warehouse/sgp/stock}">
+
+                <div class="ws-filter__field">
+
+                    <label for="sgpStatus">
+                        Состояние позиции
+                    </label>
+
+                    <select id="sgpStatus"
+                            name="status"
+                            onchange="this.form.submit()">
+
+                        <option value=""
+                                th:selected="${filterStatus == null}">
+                            Все позиции на складе
+                        </option>
+
+                        <option th:each="st : ${statuses}"
+                                th:value="${st.name()}"
+                                th:text="${st.title}"
+                                th:selected="${filterStatus != null and filterStatus == st}">
+                            Числится на СГП
+                        </option>
+
+                    </select>
+
+                </div>
+
+                <div class="ws-filter__actions">
+
+                    <button type="submit" class="btn primary compact">
+                        Применить
+                    </button>
+
+                    <a class="btn secondary compact"
+                       th:if="${filterStatus != null}"
+                       th:href="@{/warehouse/sgp/stock}">
+                        Сбросить
+                    </a>
+
+                </div>
+
+            </form>
+
+            <div class="stats stats--stock">
+
+                <div class="stat">
+                    <small>Позиций на СГП</small>
+
+                    <strong th:text="${summary != null ? summary.total : 0}">
+                        0
+                    </strong>
+
+                    <span class="trend">
+                        С учётом выбранного отбора
+                    </span>
+                </div>
+
+                <div class="stat">
+                    <small>Свободно</small>
+
+                    <strong th:text="${summary != null ? summary.free : 0}">
+                        0
+                    </strong>
+
+                    <span class="trend">
+                        Можно перенести в состав ЗП или выдать под систему
+                    </span>
+                </div>
+
+                <div class="stat">
+                    <small>Выдано под систему</small>
+
+                    <strong th:text="${summary != null ? summary.issued : 0}">
+                        0
+                    </strong>
+
+                    <span class="trend">
+                        Прибор получен цехом настройки под систему
+                    </span>
+                </div>
+
+                <div class="stat">
+                    <small>Вошло в состав ЗП</small>
+
+                    <strong th:text="${summary != null ? summary.inOrder : 0}">
+                        0
+                    </strong>
+
+                    <span class="trend">
+                        Позиция оформлена в заказ покупателя
+                    </span>
+                </div>
+            </div>
+
+            <section class="card">
+
+                <div class="card-head">
+
+                    <div>
+
+                        <h2>Реестр склада ГП</h2>
+
+                        <small>
+                            Строка — одна перемещённая единица со снятой с неё
+                            отметки; позиция, оформленная в заказ покупателя,
+                            остаётся в перечне, чтобы было видно, куда она делась
+                        </small>
+
+                    </div>
+
+                </div>
+
+                <div class="card-body">
+
+                    <div class="alert danger"
+                         th:if="${rows == null or #lists.isEmpty(rows)}">
+
+                        <p>
+                            На складе ГП нет позиций под выбранный отбор:
+                            переместите готовые ячейки и приборы со склада
+                            полуфабрикатов либо снимите условие по состоянию
+                        </p>
+
+                    </div>
+
+                    <div class="table-wrap"
+                         th:unless="${rows == null or #lists.isEmpty(rows)}">
+
+                        <table class="data-table warehouse-batch-table warehouse-stock-table">
+
+                            <thead>
+
+                            <tr>
+                                <th>Номер</th>
+                                <th>Вид</th>
+                                <th>Изделие</th>
+                                <th>Состояние</th>
+                                <th>Назначение</th>
+                                <th>Перемещена на СГП</th>
+                                <th>Переместил</th>
+                                <th></th>
+                            </tr>
+
+                            </thead>
+
+                            <tbody>
+
+                            <tr th:each="row : ${rows}">
+
+                                <td class="warehouse-number-cell">
+                                    <span class="mono" th:text="${row.fullNumber}">
+                                        512700022
+                                    </span>
+                                </td>
+
+                                <td>
+                                    <span class="status"
+                                          th:text="${row.typeLabel}">
+                                        Прибор
+                                    </span>
+                                </td>
+
+                                <td th:text="${row.productLabel}">
+                                    5127 — Прибор ЯПР56М
+                                </td>
+
+                                <td>
+                                    <span class="status"
+                                          th:classappend="' ' + ${row.statusBadgeClass}"
+                                          th:text="${row.statusLabel}">
+                                        Числится на СГП
+                                    </span>
+                                </td>
+
+                                <td th:text="${row.destinationLabel}">
+                                    ЗП-2026-005 · строка 3
+                                </td>
+
+                                <td th:text="${row.arrivedLabel}">
+                                    05.12.2026 14:20
+                                </td>
+
+                                <td th:text="${row.arrivedByLabel}">
+                                    Иванов И. И.
+                                </td>
+
+                                <!--
+                                    Откат выдачи снимает позицию с выдачи, но
+                                    только пока цех настройки не подтвердил
+                                    номер: после привязки состав изделия меняет
+                                    цех своей отвязкой, иначе склад снял бы
+                                    позицию из собранной системы.
+                                -->
+                                <td class="table-actions">
+
+                                    <form th:if="${row.cancellable}"
+                                          method="post"
+                                          th:action="@{/warehouse/sgp/stock/{id}/cancel(id=${row.itemId})}"
+                                          onsubmit="return confirm('Снять выдачу позиции и вернуть её на склад ГП?');">
+
+                                        <input th:if="${_csrf != null}"
+                                               type="hidden"
+                                               th:name="${_csrf.parameterName}"
+                                               th:value="${_csrf.token}">
+
+                                        <input th:if="${filterStatus != null}"
+                                               type="hidden"
+                                               name="status"
+                                               th:value="${filterStatus.name()}">
+
+                                        <button type="submit"
+                                                class="btn secondary compact">
+                                            Отменить выдачу
+                                        </button>
+                                    </form>
+
+                                    <small class="text-muted"
+                                           th:if="${row.assembled and row.status.name() != 'ON_STOCK'}">
+                                        привязана цехом — отменяет цех
+                                    </small>
+
+                                </td>
+
+                            </tr>
+
+                            </tbody>
+                        </table>
+
+                    </div>
+
+                </div>
+            </section>
+
+        </div>
+    </main>
+</div>
+
+<th:block th:replace="~{warehouse/fragments/layout
+        :: commonScripts}">
+</th:block>
+
+</body>
+</html>

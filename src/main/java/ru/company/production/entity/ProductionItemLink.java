@@ -79,6 +79,54 @@ public class ProductionItemLink {
     @Column(name = "link_type", nullable = false, length = 30)
     private ItemLinkType linkType;
 
+    /*
+     * Заказ-комплектующий, в рамках которого собран состав.
+     *
+     * V104. Нужен для проверки на СГП: привязки сверяются с
+     * заказом, исполнитель видит состав своего заказа, а чужой
+     * номер отклоняется (см. DeviceCellBindingService#requireCell,
+     * V91 — там тот же приём для ячейки ⇄ прибор).
+     */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(
+            name = "production_order_id",
+            foreignKey = @ForeignKey(
+                    name = "fk_production_item_link_order"
+            )
+    )
+    private ProductionOrder productionOrder;
+
+    /*
+     * Операция, на которой выполнена привязка.
+     *
+     * V104. Состав системы рождается на настройке (или на другой
+     * операции, заданной технологом); колонка отвечает на вопрос
+     * «где именно вошёл номер», а не только «куда».
+     */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(
+            name = "operation_id",
+            foreignKey = @ForeignKey(
+                    name = "fk_production_item_link_operation"
+            )
+    )
+    private Operation operation;
+
+    /*
+     * Кто выполнил привязку.
+     *
+     * V104. Нужен для паспорта: видно, какой исполнитель собрал
+     * систему и когда (created_at — момент, created_by — кто).
+     */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(
+            name = "created_by",
+            foreignKey = @ForeignKey(
+                    name = "fk_production_item_link_created_by"
+            )
+    )
+    private AppUser createdBy;
+
     @CreationTimestamp
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;

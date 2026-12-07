@@ -20,6 +20,8 @@ import ru.company.production.entity.OrderImportRow;
 import ru.company.production.repository.UserRepository;
 import ru.company.production.service.OrderImportService;
 
+import java.util.List;
+
 /**
  * Раздел диспетчера «Импорт ордеров из 1С».
  *
@@ -160,7 +162,22 @@ public class DispatcherOrderImportController {
 
         model.addAttribute("activePage", "orderImport");
 
-        model.addAttribute("queue", importService.pendingQueue());
+        /*
+         * Подсборки идут отдельным списком, и очередь их не содержит.
+         * Строка «Подсборка ЯПР56М» — не комплектующая и не ячейка из
+         * справочника в том же смысле: её сдают на склад как узел, и
+         * диспетчеру нужно видеть такие позиции собрал вместе, а не
+         * искать их среди строк комплектации.
+         */
+        List<OrderImportRow> pending = importService.pendingQueue();
+
+        model.addAttribute("queue", pending.stream()
+                .filter(row -> !row.isSubassembly())
+                .toList());
+        model.addAttribute("subassemblies", pending.stream()
+                .filter(OrderImportRow::isSubassembly)
+                .toList());
+
         model.addAttribute("skipped", importService.skippedQueue());
         model.addAttribute("questionable",
                 importService.questionableQueue());

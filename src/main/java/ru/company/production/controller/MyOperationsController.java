@@ -16,8 +16,9 @@ import ru.company.production.entity.ControlReturn;
 import ru.company.production.entity.ReworkReturn;
 import ru.company.production.dto.AssignedOperationView;
 import ru.company.production.dto.ControlParamCompletionForm;
-import ru.company.production.dto.ControlParamValueForm;
 import ru.company.production.dto.ControlParamView;
+import ru.company.production.dto.ControlParamValueForm;
+import ru.company.production.dto.SystemBindingView;
 import ru.company.production.dto.QuarantineFilter;
 import ru.company.production.dto.RepairKittingGroup;
 import ru.company.production.entity.QuarantineCellKind;
@@ -720,6 +721,26 @@ public class MyOperationsController {
                         .filter(param -> !param.isCellBound())
                         .count()
                 : 0L);
+
+        /*
+         * Блок привязки состава (V104–V107): у операции настройки
+         * исполнитель вносит номера датчиков и прибора, и система
+         * получает свой номер. Пустой блок — классификатор не задал
+         * состав, и показывать нечего.
+         */
+        SystemBindingView binding = controlParamService.isBindingRow(rowId)
+                ? controlParamService.bindingView(rowId)
+                : new SystemBindingView(List.of(), null);
+
+        model.addAttribute("binding", binding);
+
+        /*
+         * Привязка держит проведение так же, как ячейки прибора: пока
+         * обязательный состав не внесён, изделием строки остаётся
+         * датчик выпуска, и работу над ним закрывать нельзя.
+         */
+        model.addAttribute("pendingBindingCount", binding.pendingCount());
+
         /*
          * Режим возвращается на форму и обратно: закрытие последнего
          * экземпляра переносит группу в проведённую половину, и человек,
@@ -819,6 +840,93 @@ public class MyOperationsController {
             redirectAttributes.addFlashAttribute(
                     "successMessage",
                     "Ячейка " + number + " привязана к прибору"
+            );
+        } catch (RuntimeException ex) {
+            redirectError(redirectAttributes, ex);
+            return formUrl;
+        }
+
+        return formUrl;
+    }
+
+    /**
+     * Привязать номер к системе экземпляра — кнопка «Привязать» блока
+     * состава (V104–V107).
+     *
+     * Отдельный POST по той же причине, что и привязка ячейки: номер
+     * вносится по одному, а проведение обязано остаться закрытым, пока
+     * обязательный состав не внесён. Тип изделия определяет сам номер
+     * — датчик это или прибор, — поэтому у формы одно поле и
+     * исполнитель не может ошибиться родом.
+     *
+     * Проверки (номер в реестре, состав по классификатору, границы
+     * количества, занятость в другом изделии) держит
+     * {@link SystemBindingService}; контроллер передаёт причину отказа.
+     */
+    @PostMapping("/complete/{rowId}/bind-system")
+    public String bindSystem(
+            @PathVariable("rowId") Long rowId,
+            @RequestParam(name = "number", required = false) String number,
+            @RequestParam(name = "mode", required = false) String mode,
+            @RequestParam(name = "expanded", required = false) String expanded,
+            @RequestParam(name = "periodFrom", required = false) String periodFrom,
+            @RequestParam(name = "periodTo", required = false) String periodTo,
+            Authentication authentication,
+            RedirectAttributes redirectAttributes
+    ) {
+        AppUser user = currentUser(authentication);
+
+        String formUrl = "redirect:"
+                + completeFormUrl(rowId, mode, expanded, periodFrom, periodTo);
+
+        try {
+            suspensionService.assertRowOperable(rowId);
+
+            String systemNumber = controlParamService.bindSystem(
+                    rowId, number, user);
+
+            redirectAttributes.addFlashAttribute(
+                    "successMessage",
+                    "Система " + systemNumber + " собрана, номер внесён в состав"
+            );
+        } catch (RuntimeException ex) {
+            redirectError(redirectAttributes, ex);
+            return formUrl;
+        }
+
+        return formUrl;
+    }
+
+    /**
+     * Отвязать номер от системы — кнопка «Отвязать» строки состава.
+     *
+     * Нужна ошибке ввода: без неё датчик остался бы числиться в
+     * изделии и не вернулся бы на полку склада.
+     */
+    @PostMapping("/complete/{rowId}/unbind-system")
+    public String unbindSystem(
+            @PathVariable("rowId") Long rowId,
+            @RequestParam(name = "number", required = false) String number,
+            @RequestParam(name = "mode", required = false) String mode,
+            @RequestParam(name = "expanded", required = false) String expanded,
+            @RequestParam(name = "periodFrom", required = false) String periodFrom,
+            @RequestParam(name = "periodTo", required = false) String periodTo,
+            Authentication authentication,
+            RedirectAttributes redirectAttributes
+    ) {
+        currentUser(authentication);
+
+        String formUrl = "redirect:"
+                + completeFormUrl(rowId, mode, expanded, periodFrom, periodTo);
+
+        try {
+            suspensionService.assertRowOperable(rowId);
+
+            controlParamService.unbindSystemPart(rowId, number);
+
+            redirectAttributes.addFlashAttribute(
+                    "successMessage",
+                    "Номер " + number + " отвязан от системы"
             );
         } catch (RuntimeException ex) {
             redirectError(redirectAttributes, ex);

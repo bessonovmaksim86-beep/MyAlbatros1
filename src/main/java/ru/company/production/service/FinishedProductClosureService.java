@@ -6,15 +6,21 @@ import org.springframework.transaction.annotation.Transactional;
 import ru.company.production.entity.CustomerOrder;
 import ru.company.production.entity.OrderScheduleRow;
 import ru.company.production.entity.ProductSerial;
+import ru.company.production.entity.ProductSerialStatus;
+import ru.company.production.entity.ProductionItemLink;
 import ru.company.production.entity.ProductionOrder;
 import ru.company.production.entity.ProductionOrderStatus;
 import ru.company.production.entity.SerialProductionOrder;
 import ru.company.production.repository.OrderScheduleRowRepository;
+import ru.company.production.repository.ProductSerialRepository;
+import ru.company.production.repository.ProductionItemLinkRepository;
 import ru.company.production.repository.ProductionOrderRepository;
 import ru.company.production.repository.ProductionOrderSerialProjection;
 import ru.company.production.repository.SerialProductionOrderRepository;
 
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -63,6 +69,15 @@ public class FinishedProductClosureService {
     private final SerialProductionOrderRepository serialProductionOrderRepository;
     private final WorkshopDistributionSerialService distributionSerialService;
 
+    /*
+     * Состав системы (V104/V17): склад проводит изделие, а его датчики
+     * и прибор заканчивают путь внутри него — отдельного проведения
+     * складом у них больше нет, и без этого их комплектующие повисли
+     * бы открытыми навсегда.
+     */
+    private final ProductionItemLinkRepository itemLinkRepository;
+    private final ProductSerialRepository serialRepository;
+
     /**
      * Проведение экземпляра: если его провёл СГП — закрывает ЗНП,
      * дождавшиеся всех своих датчиков.
@@ -96,7 +111,7 @@ public class FinishedProductClosureService {
             return;
         }
 
-        Long serialId = serialIdOf(row);
+        Long serialId = instanceIdOf(row);
 
         /*
          * Серийника нет — выпуска ещё нет, а без номера нельзя ни найти
@@ -108,15 +123,45 @@ public class FinishedProductClosureService {
             return;
         }
 
+        Set<Long> sgpDone = sgpCompletedSerialIds(customerOrder.getId());
+
+        /*
+         * Состав изделий, проведённых складом (V104): у датчика и
+         * прибора, вошедших в систему, своего проведения складом
+         * больше нет — их путь закончился внутри изделия. Без этого
+         * их комплектующие остались бы открытыми, а кладовщик видел бы
+         * номер на полке рядом с изделием, которое его поглотило.
+         */
+        Set<Long> composition = closeCompositionOf(sgpDone);
+
+        /*
+         * Дошедшими считаются и сами изделия, и их состав: комплектующий
+         * закрывается по факту «все его датчики закончены», а закончить
+         * датчик могла именно система.
+         */
+        Set<Long> reached = new HashSet<>(sgpDone);
+        reached.addAll(composition);
+
+        Set<Long> targets = new LinkedHashSet<>();
+        targets.add(serialId);
+        targets.addAll(composition);
+
+        for (Long member : targets) {
+            closeComponentOrders(member, reached);
+        }
+    }
+
+    /**
+     * Закрыть комплектующие, дождавшиеся своих изделий.
+     *
+     * Тот же критерий, что держал метод до выделения: заказ закрывается,
+     * когда каждый входящий в него номер провёл СГП.
+     */
+    private void closeComponentOrders(Long serialId, Set<Long> reached) {
+
         List<SerialProductionOrder> entered =
                 serialProductionOrderRepository
                         .findDetailsBySerialId(serialId);
-
-        if (entered.isEmpty()) {
-            return;
-        }
-
-        Set<Long> sgpDone = sgpCompletedSerialIds(customerOrder.getId());
 
         for (SerialProductionOrder link : entered) {
 
@@ -126,11 +171,53 @@ public class FinishedProductClosureService {
                 continue;
             }
 
-            if (allSerialsReachedSgp(component.getId(), sgpDone)) {
+            if (allSerialsReachedSgp(component.getId(), reached)) {
                 component.setStatus(ProductionOrderStatus.DONE);
                 productionOrderRepository.save(component);
             }
         }
+    }
+
+    /**
+     * Закрыть состав проведённых складом систем.
+     *
+     * Составной части выставляется тот же статус «собран», что и
+     * изделию: её маршрут кончился входом в изделие, и держать её
+     * «в работе» означало бы вечный хвост в реестре и на складе.
+     *
+     * @param systemIds экземпляры, проведённые складом готовой
+     *                  продукции; не-системы просто не дадут состава
+     * @return идентификаторы составных частей — они считаются
+     *         дошедшими наравне с изделиями
+     */
+    private Set<Long> closeCompositionOf(Set<Long> systemIds) {
+
+        if (systemIds.isEmpty()) {
+            return Set.of();
+        }
+
+        Set<Long> members = new HashSet<>();
+
+        for (ProductionItemLink link
+                : itemLinkRepository.findCompositionsOfParents(systemIds)) {
+
+            ProductSerial child = link.getChildSerial();
+
+            if (child == null || child.getId() == null) {
+                continue;
+            }
+
+            members.add(child.getId());
+
+            if (child.getStatus() == ProductSerialStatus.DONE) {
+                continue;
+            }
+
+            child.setStatus(ProductSerialStatus.DONE);
+            serialRepository.save(child);
+        }
+
+        return members;
     }
 
     /** Экземпляр проводится складом готовой продукции. */
@@ -147,7 +234,18 @@ public class FinishedProductClosureService {
      * достаётся тем же сопоставлением «заказ + позиция + индекс
      * экземпляра → позиция выпуска», что и экран распределения.
      */
-    private Long serialIdOf(OrderScheduleRow row) {
+    private Long instanceIdOf(OrderScheduleRow row) {
+
+        /*
+         * Экземпляр может быть подписан системой (V104): после
+         * привязки изделием строки считается она, а не i-й номер
+         * выпуска. Резолвинг выпуска про подпись не знает — он
+         * обслуживает экраны распределения, — поэтому подпись
+         * читается здесь первой.
+         */
+        if (row.getInstanceSerial() != null) {
+            return row.getInstanceSerial().getId();
+        }
 
         Map<Long, ProductionOrderSerialProjection> resolved =
                 distributionSerialService.resolve(List.of(row));
@@ -165,6 +263,10 @@ public class FinishedProductClosureService {
      * подвязывает тот же резолвинг выпуска. Пакетно: один запрос строк
      * и один запрос серийников на заказ, а не по обращению на датчик.
      *
+     * Строки, подписанные системой, дают её номер: изделие провёл
+     * склад, и именно оно дошло до финала, а не датчик, вошедший в
+     * него (V104).
+     *
      * Датчик без серийника (выпуск не создан) в множество не попадает,
      * поэтому закрытие откладывается, а не наступает раньше времени:
      * консервативная сторона ошибки предпочтительна — закрытый заказ
@@ -181,9 +283,25 @@ public class FinishedProductClosureService {
         }
 
         Set<Long> serialIds = new HashSet<>();
+        List<OrderScheduleRow> unsigned = new ArrayList<>();
+
+        for (OrderScheduleRow row : rows) {
+
+            if (row.getInstanceSerial() != null
+                    && row.getInstanceSerial().getId() != null) {
+                serialIds.add(row.getInstanceSerial().getId());
+                continue;
+            }
+
+            unsigned.add(row);
+        }
+
+        if (unsigned.isEmpty()) {
+            return serialIds;
+        }
 
         for (ProductionOrderSerialProjection projection
-                : distributionSerialService.resolve(rows).values()) {
+                : distributionSerialService.resolve(unsigned).values()) {
 
             if (projection.getSerialId() != null) {
                 serialIds.add(projection.getSerialId());

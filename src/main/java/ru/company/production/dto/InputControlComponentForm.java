@@ -40,6 +40,8 @@ public class InputControlComponentForm {
     @Size(max = 500, message = "Наименование: не более 500 символов")
     private String productName;
 
+    private String article;
+
     /*
      * Поставщик из справочника. Пустое значение означает «не выбран»,
      * поэтому поле читается строкой: выпадающий список отдаёт пустую

@@ -121,6 +121,21 @@
         </small>
     </div>
 
+    <div class="bvk-journal-form__field bvk-journal-form__field--wide">
+
+        <label for="article">
+            Артикул
+        </label>
+
+        <input type="text"
+               id="article"
+               th:field="*{article}"
+               maxlength="100"
+               autocomplete="off"
+               placeholder="УНКР.758724.088">
+
+    </div>
+
     <!--
         Предприятие-поставщик: справочник либо новое написание.
         Оба поля не заполняют одновременно — исключение видно по

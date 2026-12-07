@@ -21,6 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
 /**
  * Разбор выгрузки 1С «Поступление товаров и услуг» (УПП 1.3).
@@ -88,6 +89,11 @@ class OneCOrderImportParserTest {
 
         row.createCell(TEXT_COLUMN).setCellValue(text);
         row.createCell(QUANTITY_COLUMN).setBlank();
+    }
+
+    /** Пустая строка листа: так выгрузка разделяет документы. */
+    private void blank(Sheet sheet, int[] cursor) {
+        sheet.createRow(cursor[0]++);
     }
 
     /** Строка заголовка документа: текст и сумма по документу. */
@@ -194,6 +200,385 @@ class OneCOrderImportParserTest {
     /** Строка текстовой выгрузки без количества — так печатан артикул. */
     private static String tab(String text) {
         return text + "\t";
+    }
+
+    /**
+     * Строка шапки отчёта, задающая группировки листа «приход».
+     *
+     * Она есть в каждой книге выгрузки и именно по ней парсер
+     * определяет, сколько строк в группе позиции и есть ли в ней
+     * артикул.
+     */
+    private void groupHeader(Sheet sheet, int[] cursor, boolean withArticle) {
+
+        String groups = "Группировки строк: Документ оприходования (Элементы);"
+                + " Номенклатура (Элементы);";
+
+        if (withArticle) {
+            groups += " Номенклатура.Артикул  (Элементы);";
+        }
+
+        groups += " ДокументОприходования.Контрагент (Элементы);"
+                + " ДокументОприходования.Дата (Элементы);"
+                + " ДокументОприходования.Договор  контрагента (Элементы);"
+                + " ДокументОприходования.Номер документа сторонней организации (Элементы);"
+                + " ДокументОприходования.Дата документа сторонней организации (Элементы);";
+
+        if (withArticle) {
+            groups += " ДокументОприходования.Счет учета (БУ) (Элементы);";
+        }
+
+        Row row = sheet.createRow(cursor[0]++);
+
+        row.createCell(TEXT_COLUMN).setCellValue(groups);
+    }
+
+    /**
+     * Пишет позицию группы так, как её печатает лист «приход»:
+     * наименование, артикул, контрагент, дата, договор, номер и дата
+     * накладной, и строка-итог группы.
+     *
+     * Строка артикула несёт то же количество, что и прочие строки —
+     * в этом суть листовой группировки: пустой колонки количества у
+     * артикула нет.
+     */
+    private void slotPosition(Sheet sheet,
+                              int[] cursor,
+                              String product,
+                              String article,
+                              String supplier,
+                              String arrivalDate,
+                              String contract,
+                              String transferNumber,
+                              String transferDate,
+                              double quantity) {
+
+        line(sheet, cursor, product, quantity);
+
+        if (article != null) {
+            line(sheet, cursor, article, quantity);
+        }
+
+        line(sheet, cursor, supplier, quantity);
+        line(sheet, cursor, arrivalDate, quantity);
+        line(sheet, cursor, contract, quantity);
+        line(sheet, cursor, transferNumber, quantity);
+        line(sheet, cursor, transferDate, quantity);
+
+        /* Строка итога группы: колонка количества есть, текста нет. */
+        line(sheet, cursor, "", quantity);
+    }
+
+    // === Лист с группировкой строк (знп-выгрузка) ====================
+
+    @Test
+    @DisplayName("Артикул группы читается, хотя в его строке напечатано количество")
+    void readsGroupArticleWithQuantity() throws IOException {
+
+        try (XSSFWorkbook workbook = new XSSFWorkbook()) {
+
+            Sheet sheet = workbook.createSheet("приход");
+            int[] cursor = {0};
+
+            groupHeader(sheet, cursor, true);
+
+            header(sheet, cursor,
+                    "Поступление товаров и услуг 00000001214 "
+                            + "от 02.11.2026 11:38:50", -1158.0);
+            slotPosition(sheet, cursor,
+                    "Плата", "УНКР.758724.088", "ЭЛЕКТРОконнект",
+                    "02.11.2026 11:38:50", "Договор №01/2025/036/25-Т",
+                    "24609", "30.10.2026 0:00:00", -60.0);
+
+            List<OneCOrderRow> rows = parse(workbook).rows();
+
+            assertEquals(1, rows.size());
+
+            OneCOrderRow row = rows.get(0);
+
+            /*
+             * Строка артикула несёт количество 60,000 — как и все
+             * строки группы. Разбор по признаку «пустое количество»
+             * принял бы за артикул поставщика и сдвинуло бы весь блок.
+             */
+            assertEquals("Плата", row.productName());
+            assertEquals("УНКР.758724.088", row.article());
+            assertEquals("ЭЛЕКТРОконнект", row.supplier());
+            assertEquals("24609", row.docNumber());
+            assertEquals(LocalDate.of(2026, 10, 30), row.docDate());
+            assertEquals(0, row.quantity()
+                    .compareTo(new BigDecimal("60")));
+            assertFalse(row.noDocument());
+        }
+    }
+
+    @Test
+    @DisplayName("Строка договора «Комплектация» не сбивает роли группы")
+    void readsContractLineWithoutWordContract() throws IOException {
+
+        try (XSSFWorkbook workbook = new XSSFWorkbook()) {
+
+            Sheet sheet = workbook.createSheet("приход");
+            int[] cursor = {0};
+
+            groupHeader(sheet, cursor, true);
+
+            header(sheet, cursor,
+                    "Поступление товаров и услуг 00000001216 "
+                            + "от 02.11.2026 13:07:22", -10.0);
+
+            /*
+             * Договор контрагента в справочнике 1С назван
+             * «Комплектация»: слова «договор» в строке нет вовсе, а
+             * артикул у позиции не заполнен — строка группы пуста.
+             */
+            slotPosition(sheet, cursor,
+                    "Бумага SvetoCopy (А4, 500л)", "", "КОМУС",
+                    "02.11.2026 13:07:22", "Комплектация",
+                    "55985529", "30.10.2026 0:00:00", -10.0);
+
+            List<OneCOrderRow> rows = parse(workbook).rows();
+
+            assertEquals(1, rows.size());
+
+            OneCOrderRow row = rows.get(0);
+
+            assertNull(row.article());
+            assertEquals("КОМУС", row.supplier());
+            assertEquals("55985529", row.docNumber());
+            assertEquals(0, row.quantity()
+                    .compareTo(new BigDecimal("10")));
+        }
+    }
+
+    @Test
+    @DisplayName("Позиции группы идут подряд: без пустой строки между ними")
+    void readsGroupPositionsBackToBack() throws IOException {
+
+        try (XSSFWorkbook workbook = new XSSFWorkbook()) {
+
+            Sheet sheet = workbook.createSheet("приход");
+            int[] cursor = {0};
+
+            groupHeader(sheet, cursor, true);
+
+            header(sheet, cursor,
+                    "Поступление товаров и услуг 00000001214 "
+                            + "от 02.11.2026 11:38:50", -1158.0);
+
+            /*
+             * Лист печатает позиции документа подряд, одна за другой;
+             * пустая строка стоит между ДОКУМЕНТАМИ, а не между
+             * позициями. Ждать её перед следующей позицией — значит
+             * потерять все наименования кроме первого.
+             */
+            slotPosition(sheet, cursor,
+                    "Плата", "УНКР.758724.088", "ЭЛЕКТРОконнект",
+                    "02.11.2026 11:38:50", "Договор №01/2025/036/25-Т",
+                    "24609", "30.10.2026 0:00:00", -60.0);
+            slotPosition(sheet, cursor,
+                    "Плата", "УНКР.758725.065", "ЭЛЕКТРОконнект",
+                    "02.11.2026 11:38:50", "Договор №01/2025/036/25-Т",
+                    "24609", "30.10.2026 0:00:00", -24.0);
+
+            blank(sheet, cursor);
+
+            List<OneCOrderRow> rows = parse(workbook).rows();
+
+            assertEquals(2, rows.size());
+            assertEquals("УНКР.758724.088", rows.get(0).article());
+            assertEquals("УНКР.758725.065", rows.get(1).article());
+            assertEquals(0, rows.get(0).quantity()
+                    .compareTo(new BigDecimal("60")));
+            assertEquals(0, rows.get(1).quantity()
+                    .compareTo(new BigDecimal("24")));
+        }
+    }
+
+    @Test
+    @DisplayName("Сумма строки документа уходит в примечание первой позиции")
+    void putsDocumentTotalIntoFirstPositionNote() throws IOException {
+
+        try (XSSFWorkbook workbook = new XSSFWorkbook()) {
+
+            Sheet sheet = workbook.createSheet("приход");
+            int[] cursor = {0};
+
+            groupHeader(sheet, cursor, true);
+
+            header(sheet, cursor,
+                    "Поступление товаров и услуг 00000001214 "
+                            + "от 02.11.2026 11:38:50", -1158.0);
+            slotPosition(sheet, cursor,
+                    "Плата", "УНКР.758724.088", "ЭЛЕКТРОконнект",
+                    "02.11.2026 11:38:50", "Договор №01/2025/036/25-Т",
+                    "24609", "30.10.2026 0:00:00", -60.0);
+            slotPosition(sheet, cursor,
+                    "Плата", "УНКР.758725.065", "ЭЛЕКТРОконнект",
+                    "02.11.2026 11:38:50", "Договор №01/2025/036/25-Т",
+                    "24609", "30.10.2026 0:00:00", -24.0);
+
+            List<OneCOrderRow> rows = parse(workbook).rows();
+
+            assertEquals(2, rows.size());
+
+            /*
+             * Сумма 1158 — не количество ни одной из позиций (60 и
+             * 24), и в позицию она не берётся; диспетчеру она
+             * показана в примечании первой строки комплекта.
+             */
+            assertEquals("Сумма: 1158", rows.get(0).note());
+            assertNull(rows.get(1).note());
+            assertEquals(0, rows.get(0).quantity()
+                    .compareTo(new BigDecimal("60")));
+        }
+    }
+
+    @Test
+    @DisplayName("Другой документ отчёта закрывает блок: его строки не читаются позициями")
+    void stopsAtAnotherDocumentTitle() throws IOException {
+
+        try (XSSFWorkbook workbook = new XSSFWorkbook()) {
+
+            Sheet sheet = workbook.createSheet("приход");
+            int[] cursor = {0};
+
+            groupHeader(sheet, cursor, true);
+
+            header(sheet, cursor,
+                    "Поступление товаров и услуг 00000001212 "
+                            + "от 02.11.2026 11:09:55", -6.0);
+            slotPosition(sheet, cursor,
+                    "Кольцо", "УНКР.711161.004", "ИП Беляева О. В.",
+                    "02.11.2026 11:09:55", "Основной договор",
+                    "35", "02.11.2026 0:00:00", -6.0);
+
+            blank(sheet, cursor);
+
+            /*
+             * Строки отчёта производства стоят той же группировкой и
+             * выглядели бы как продолжение прихода, если бы блок
+             * закрывался только пустой строкой.
+             */
+            header(sheet, cursor,
+                    "Отчет производства за смену 00000008102 "
+                            + "от 02.11.2026 11:18:46", -19.0);
+            slotPosition(sheet, cursor,
+                    "Ячейка преобразования ЯПР21М-1", "УНКР.468157.121-01",
+                    "", "02.11.2026 11:18:46", "", "", "", -19.0);
+
+            List<OneCOrderRow> rows = parse(workbook).rows();
+
+            assertEquals(1, rows.size());
+            assertEquals("Кольцо", rows.get(0).productName());
+        }
+    }
+
+    @Test
+    @DisplayName("Лист без группировки по артикулу читается без съезда ролей")
+    void readsSheetWithoutArticleGrouping() throws IOException {
+
+        try (XSSFWorkbook workbook = new XSSFWorkbook()) {
+
+            Sheet sheet = workbook.createSheet("Лист4");
+            int[] cursor = {0};
+
+            groupHeader(sheet, cursor, false);
+
+            header(sheet, cursor,
+                    "Поступление товаров и услуг 00000002011 "
+                            + "от 28.09.2010 14:36:19", -2.0);
+
+            /*
+             * Группировка этого листа артикул не печатает: строка
+             * сразу за наименованием — контрагент. Считать группу
+             * неизменным числом строк значило бы записать поставщика
+             * артикулом, а дату — поставщиком.
+             */
+            line(sheet, cursor, "Винт М2х4 А2", -2.0);
+            line(sheet, cursor, "Крептаун", -2.0);
+            line(sheet, cursor, "28.09.2010 14:36:19", -2.0);
+            line(sheet, cursor, "Комплектация", -2.0);
+            line(sheet, cursor, "Кр000005291", -2.0);
+            line(sheet, cursor, "28.09.2010 0:00:00", -2.0);
+            blank(sheet, cursor);
+
+            List<OneCOrderRow> rows = parse(workbook).rows();
+
+            assertEquals(1, rows.size());
+
+            OneCOrderRow row = rows.get(0);
+
+            assertEquals("Винт М2х4 А2", row.productName());
+            assertNull(row.article());
+            assertEquals("Крептаун", row.supplier());
+            assertEquals("Кр000005291", row.docNumber());
+            assertEquals(LocalDate.of(2010, 9, 28), row.docDate());
+            assertEquals(0, row.quantity()
+                    .compareTo(new BigDecimal("2")));
+        }
+    }
+
+    @Test
+    @DisplayName("Поступление из переработки в листовом режиме не разбирается")
+    void skipsPererabotkaInSheetMode() throws IOException {
+
+        try (XSSFWorkbook workbook = new XSSFWorkbook()) {
+
+            Sheet sheet = workbook.createSheet("приход");
+            int[] cursor = {0};
+
+            groupHeader(sheet, cursor, true);
+
+            header(sheet, cursor,
+                    "Поступление товаров и услуг 00000001214 "
+                            + "от 02.11.2026 11:38:50", -60.0);
+            slotPosition(sheet, cursor,
+                    "Плата", "УНКР.758724.088", "ЭЛЕКТРОконнект",
+                    "02.11.2026 11:38:50", "Договор №01/2025/036/25-Т",
+                    "24609", "30.10.2026 0:00:00", -60.0);
+
+            blank(sheet, cursor);
+
+            header(sheet, cursor,
+                    "Поступление товаров из переработки 00000000197 "
+                            + "от 02.11.2026 14:59:03", -80.0);
+            slotPosition(sheet, cursor,
+                    "Подсборка ЯИЗ9", "426475.032", "Энфорсис",
+                    "02.11.2026 14:59:03", "Договор подряда №102/24-Т",
+                    "", "", -80.0);
+
+            List<OneCOrderRow> rows = parse(workbook).rows();
+
+            assertEquals(1, rows.size());
+            assertEquals("Плата", rows.get(0).productName());
+        }
+    }
+
+    @Test
+    @DisplayName("Наименование «Подсборка …» помечается признаком подсборки")
+    void marksSubassemblyName() throws IOException {
+
+        try (XSSFWorkbook workbook = new XSSFWorkbook()) {
+
+            Sheet sheet = workbook.createSheet("приход");
+            int[] cursor = {0};
+
+            groupHeader(sheet, cursor, true);
+
+            header(sheet, cursor,
+                    "Поступление товаров и услуг 00000001271 "
+                            + "от 12.11.2026 11:12:38", -20.0);
+            slotPosition(sheet, cursor,
+                    "Подсборка ЯПР56М", "УНКР.758725.198", "ЭЛЕКТРОконнект",
+                    "12.11.2026 11:12:38", "Договор №01/2025/036/25-Т",
+                    "25535", "10.11.2026 0:00:00", -20.0);
+
+            List<OneCOrderRow> rows = parse(workbook).rows();
+
+            assertEquals(1, rows.size());
+            assertTrue(rows.get(0).subassemblyHint());
+        }
     }
 
     // === Один документ — несколько позиций ==========================
@@ -679,10 +1064,10 @@ class OneCOrderImportParserTest {
                     -4.0
             );
 
-            /* Приход из переработки: накладной в блоке нет. */
+            /* Поступление, в котором накладную не напечатали. */
             arrivalBlock(
                     sheet, cursor,
-                    "Поступление товаров из переработки 00000000538 "
+                    "Поступление товаров и услуг 00000000538 "
                             + "от 10.10.2017 9:00:00",
                     "Корпус УНКР.713341.035",
                     "Цех № 4",
@@ -695,8 +1080,8 @@ class OneCOrderImportParserTest {
             List<OneCOrderRow> rows = parse(workbook).rows();
 
             /*
-             * Оба блока доходят до сервиса: приход из переработки —
-             * законный приход ячейки, и отбрасывать его при разборе
+             * Оба блока доходят до сервиса: поступление без напечатанной
+             * накладной — законная позиция, и отбрасывать её при разборе
              * значило бы лишить склад позиции. Годность для очереди
              * определяется наименованием и контрагентом, а их парсер
              * обязан сохранить.
@@ -717,20 +1102,14 @@ class OneCOrderImportParserTest {
     }
 
     @Test
-    @DisplayName("Блок переработки со строкой контрагента читается целиком")
-    void readsPererabotkaBlockWithCounterparty() throws IOException {
+    @DisplayName("Поступление из переработки не разбирается — не приход от поставщика")
+    void doesNotParsePererabotkaBlock() throws IOException {
 
         try (XSSFWorkbook workbook = new XSSFWorkbook()) {
 
             Sheet sheet = workbook.createSheet("приход");
             int[] cursor = {0};
 
-            /*
-             * Блок из выгрузки пользователя: приход из переработки,
-             * наименование, контрагент, дата, договор — и две пустые
-             * строки вместо накладной. Пустые строки не должны ни
-             * сдвинуть роли, ни остаться наименованием.
-             */
             header(sheet, cursor,
                     "Поступление товаров из переработки 00000000538 "
                             + "от 24.11.2017 14:38:49", -2.0);
@@ -738,20 +1117,14 @@ class OneCOrderImportParserTest {
             line(sheet, cursor, "Руспромтехнология", -2.0);
             line(sheet, cursor, "24.11.2017 14:38:49", -2.0);
             line(sheet, cursor, "договор 055/08-Т/02/08 от 09.01.08", -2.0);
-            line(sheet, cursor, "", -2.0);
-            line(sheet, cursor, "", -2.0);
 
-            List<OneCOrderRow> rows = parse(workbook).rows();
-
-            assertEquals(1, rows.size());
-
-            OneCOrderRow row = rows.get(0);
-
-            assertEquals("Поплавок", row.productName());
-            assertEquals("Руспромтехнология", row.supplier());
-            assertTrue(row.noDocument());
-            assertNull(row.docNumber());
-            assertEquals(0, row.quantity().compareTo(new BigDecimal("2")));
+            try {
+                parse(workbook);
+                fail("Ожидалось исключение — разбираемых позиций нет");
+            } catch (IllegalArgumentException expected) {
+                assertTrue(expected.getMessage()
+                        .contains("Поступление товаров и услуг"));
+            }
         }
     }
 

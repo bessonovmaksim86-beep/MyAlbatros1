@@ -192,18 +192,18 @@
                 <div class="bvk-filter__field bvk-filter__field--wide">
 
                     <label for="filterProductName">
-                        Наименование
+                        Наименование или артикул
                     </label>
 
                     <input type="text"
                            id="filterProductName"
                            name="productName"
                            maxlength="200"
-                           placeholder="Втулка, корпус, кабельный ввод"
+                           placeholder="Втулка, корпус, УНКР.713341.035"
                            th:value="${filterProductName}">
 
                     <span class="bvk-filter__hint">
-                        Подстрока в наименовании, марке или типе
+                        Подстрока в наименовании, марке, типе или артикуле
                     </span>
                 </div>
 
@@ -288,6 +288,7 @@
                                 <th>Дата контроля</th>
                                 <th>Вид</th>
                                 <th>Наименование, марка, тип</th>
+                                <th>Артикул</th>
                                 <th>Поставщик</th>
                                 <th>Документ</th>
                                 <th class="qty">Всего</th>
@@ -320,6 +321,11 @@
                                 <td class="doc"
                                     th:text="${row.productName}">
                                     Втулка УНКР.713341.035
+                                </td>
+
+                                <td class="mono"
+                                    th:text="${row.article != null ? row.article : '—'}">
+                                    УНКР.713341.035
                                 </td>
 
                                 <td th:text="${row.supplierLabel}">

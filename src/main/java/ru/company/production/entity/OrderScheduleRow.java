@@ -104,6 +104,29 @@ public class OrderScheduleRow {
     )
     private Integer instanceIndex;
 
+    /*
+     * Серийный номер, подписывающий экземпляр (миграция V104).
+     *
+     * Заполняется только у строк системы ПОСЛЕ операции привязки
+     * (SystemBirthService): система рождается на середине маршрута,
+     * и instance_index больше не отвечает на вопрос «какой номер у
+     * этой работы» — i-й серийник выпуска это датчик, а не система.
+     *
+     * null — прежний порядок: экземпляр решается по instance_index
+     * (датчик, прибор, ячейка; строки системы ДО настройки).
+     *
+     * При возврате с контроля БТК (V88) и снятии проведения
+     * (ReworkReturnService#markForRework) строки после настройки
+     * теряют и эту подпись: переделка идёт заново, и система
+     * переживает её тем же номером, а не новым.
+     */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(
+            name = "instance_serial_id",
+            foreignKey = @ForeignKey(name = "fk_osr_instance_serial")
+    )
+    private ProductSerial instanceSerial;
+
     @ManyToOne(
             fetch = FetchType.LAZY,
             optional = false

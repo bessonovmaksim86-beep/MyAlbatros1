@@ -79,6 +79,47 @@ public interface CustomerOrderItemRepository
             Long orderId
     );
 
+    /**
+     * Пары «заказ → изделие строки» для перечня заказов.
+     *
+     * Очередь выдачи со СГП по этой карте решает, сколько позиций доступно
+     * заказу: свободный склад известен одной картой по изделиям, и связка
+     * «заказ → его изделия» нужна ровно один раз на весь экран, а не на
+     * каждый заказ очереди.
+     */
+    @Query("""
+            select
+                item.customerOrder.id as orderId,
+                classifier.id         as classifierId
+            from CustomerOrderItem item
+            join item.productClassifier classifier
+            where item.customerOrder.id in :orderIds
+            """)
+    List<OrderClassifierPairView> findOrderClassifierPairs(
+            @Param("orderIds") java.util.Collection<Long> orderIds
+    );
+
+    /**
+     * Назначение позиций СГП по строкам заказа: номер заказ-наряда и позиция
+     * строки.
+     *
+     * Реестр склада ГП обязан показать, в какой заказ ушла позиция, — иначе
+     * откат выдачи кладовщик делал бы вслепую. Один запрос на весь перечень
+     * строк, как у прочих реестров склада.
+     */
+    @Query("""
+            select
+                item.id      as itemId,
+                co.number    as orderNumber,
+                item.position as itemPosition
+            from CustomerOrderItem item
+            join item.customerOrder co
+            where item.id in :itemIds
+            """)
+    List<SgpIssueDestinationView> findIssueDestinations(
+            @Param("itemIds") java.util.Collection<Long> itemIds
+    );
+
     /*
      * Количество позиций заказа в заданном статусе —
      * используется для счётчиков статуса самого заказа.

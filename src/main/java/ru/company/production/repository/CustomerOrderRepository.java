@@ -260,4 +260,86 @@ public interface CustomerOrderRepository
     boolean existsPerformedSerialOperation(
             @Param("customerOrderId") Long customerOrderId
     );
+
+    /*
+     * ============================================================
+     * Выдача позиций склада ГП в состав заказ-наряда покупателя
+     * ============================================================
+     */
+
+    /**
+     * Заказы покупателя, которым что-то можно выдать со склада ГП.
+     *
+     * В очередь попадает только заказ, в строках которого есть изделие,
+     * лежащее на СГП свободной позицией: показывать заказ, куда выдать
+     * нечего, значило бы заставлять кладовщика открывать пустой экран —
+     * тот же принцип, что у очереди комплектования, где заказ ждут свои
+     * ячейки.
+     *
+     * Закрытые, отменённые, удалённые и приостановленные заказы исключены
+     * списком статусов: выдать позицию в такой заказ нельзя, а её привязка
+     * к строке закрытого заказа исказила бы состав выпуска.
+     */
+    @Query("""
+            select distinct
+                   co.id          as id,
+                   co.number      as number,
+                   co.dueDate     as dueDate,
+                   co.status      as status,
+                   customer.name  as customerName
+            from CustomerOrder co
+            left join co.customer customer
+            where co.status in :statuses
+              and exists (
+                    select 1
+                    from CustomerOrderItem item, SgpStockItem sgp
+                    where item.customerOrder.id = co.id
+                      and sgp.removedAt is null
+                      and sgp.status =
+                          ru.company.production.entity.SgpStockStatus.ON_STOCK
+                      and sgp.classifier.id = item.productClassifier.id
+              )
+            order by co.dueDate asc, co.number asc
+            """)
+    List<SgpIssueOrderQueueView> findSgpIssueQueue(
+            @Param("statuses") List<CustomerOrderStatus> statuses
+    );
+
+    /**
+     * Заказы покупателя, в которых заказана система и на СГП лежит свободный
+     * прибор.
+     *
+     * От {@link #findSgpIssueQueue} отличается парой условий: строка заказа
+     * обязана быть СИСТЕМОЙ, а свободная позиция СГП — ПРИБОРОМ. Смысл
+     * отдельный: выдача прибора под систему — не отгрузка, а комплектование
+     * под сборку изделия, и цех настройки обязан подтвердить полученный
+     * номер, чего при выдаче в состав заказ-наряда нет.
+     */
+    @Query("""
+            select distinct
+                   co.id          as id,
+                   co.number      as number,
+                   co.dueDate     as dueDate,
+                   co.status      as status,
+                   customer.name  as customerName
+            from CustomerOrder co
+            left join co.customer customer
+            where co.status in :statuses
+              and exists (
+                    select 1
+                    from CustomerOrderItem item, SgpStockItem sgp
+                    where item.customerOrder.id = co.id
+                      and item.productClassifier.productType =
+                          ru.company.production.entity.ProductType.SYSTEM
+                      and sgp.removedAt is null
+                      and sgp.status =
+                          ru.company.production.entity.SgpStockStatus.ON_STOCK
+                      and sgp.productType =
+                          ru.company.production.entity.ProductType.DEVICE
+              )
+            order by co.dueDate asc, co.number asc
+            """)
+    List<SgpIssueOrderQueueView> findSgpSystemQueue(
+            @Param("statuses") List<CustomerOrderStatus> statuses
+    );
 }

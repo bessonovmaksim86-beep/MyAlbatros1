@@ -645,6 +645,71 @@ public class SerialMovementJournalService {
     }
 
     /**
+     * Система собрана на операции привязки (V106).
+     *
+     * Ставится на саму систему в момент рождения номера
+     * (см. SystemBirthService): до привязки прибора системы в реестре
+     * нет вовсе, и без этой строки паспорт начинался бы с первой
+     * цеховой операции — по хронологии нельзя было бы узнать, кто и
+     * когда собрал изделие.
+     *
+     * Донор серии попадает в note: читателю паспорта важно не только
+     * «система появилась», но и «номер 300755555 — от прибора
+     * 200155555».
+     */
+    @Transactional
+    public void recordSystemCreated(ProductSerial system,
+                                    ProductSerial device,
+                                    ProductionOrder order,
+                                    AppUser actor,
+                                    LocalDateTime moment) {
+
+        SerialMovementEvent event = newEvent(
+                system.getFullNumber(), system.getId(),
+                SerialMovementType.SYSTEM_CREATED,
+                moment, actor, null, order, null);
+
+        applySerialState(event, system);
+        event.setNote(truncate(device == null
+                ? "Собрана без прибора"
+                : "Собрана с прибором «" + device.getFullNumber() + "»", 500));
+
+        journalRepository.save(event);
+    }
+
+    /**
+     * Датчик или прибор вошёл в систему (V106).
+     *
+     * Пара к {@link #recordEnteredInstrument}: тот тип пишет вход
+     * ячейки в прибор, этот — вход составной части в систему. Раздельно
+     * потому, что состав различается проверками: у прибора он задан
+     * классификатором ячейки, у системы — родом датчика и количеством
+     * из {@code system_components} (V11).
+     *
+     * Система называется номером, а не идентификатором: исполнитель
+     * ищет в паспорте глазами ответ «куда делся датчик», и номер
+     * читается быстрее, чем внутренняя ссылка.
+     */
+    @Transactional
+    public void recordEnteredSystem(ProductSerial part,
+                                    ProductSerial system,
+                                    ProductionOrder order,
+                                    AppUser actor,
+                                    LocalDateTime moment) {
+
+        SerialMovementEvent event = newEvent(
+                part.getFullNumber(), part.getId(),
+                SerialMovementType.ENTERED_SYSTEM,
+                moment, actor, null, order, null);
+
+        applySerialState(event, part);
+        event.setNote(truncate(
+                "Вошёл в систему «" + system.getFullNumber() + "»", 500));
+
+        journalRepository.save(event);
+    }
+
+    /**
      * Позиции переданы со склада в другое подразделение (V81).
      *
      * Записывает склад в момент, когда вносит позицию в заказ чужого
@@ -843,6 +908,110 @@ public class SerialMovementJournalService {
         }
 
         return handover.getToUnit().getName();
+    }
+
+    /**
+     * Позиции перемещены со склада полуфабрикатов на склад ГП.
+     *
+     * От {@link #recordAccepted} событие отличается тем, что позицию
+     * перекладывают между складами, а не принимают из производства: без
+     * этой строки паспорт изделия обрывался на приёмке склада
+     * полуфабрикатов, и по журналу нельзя было узнать, что номер вообще
+     * побывал на складе готовой продукции.
+     *
+     * Разновидность снимается: на СГП лежат приборы, ячейки, датчики и
+     * системы, а колонку «Вид» читают только ячейки — ставить прибору
+     * «ячейку» значило бы соврать в паспорте.
+     */
+    @Transactional
+    public void recordMovedToSgp(List<ProductSerial> serials,
+                                 AppUser actor,
+                                 LocalDateTime moment) {
+        for (ProductSerial serial : serials) {
+            SerialMovementEvent event = newEvent(
+                    serial.getFullNumber(), serial.getId(),
+                    SerialMovementType.MOVED_TO_SGP,
+                    moment, actor, null, null, null);
+
+            applySerialState(event, serial);
+            event.setCellKind(null);
+
+            journalRepository.save(event);
+        }
+    }
+
+    /**
+     * Позиции выданы со склада ГП в состав заказ-наряда покупателя.
+     *
+     * Пара к {@link #recordMovedToSgp}: та строка говорит «лежит на СГП»,
+     * эта — «ушла в заказ покупателя». Раздельно потому, что у ухода с СГП
+     * два назначения с разными проверками, и паспортом обязан быть виден
+     * конкретный.
+     */
+    @Transactional
+    public void recordIssuedToOrder(List<ProductSerial> serials,
+                                    AppUser actor,
+                                    LocalDateTime moment) {
+        for (ProductSerial serial : serials) {
+            SerialMovementEvent event = newEvent(
+                    serial.getFullNumber(), serial.getId(),
+                    SerialMovementType.ISSUED_TO_ORDER,
+                    moment, actor, null, null, null);
+
+            applySerialState(event, serial);
+            event.setCellKind(null);
+
+            journalRepository.save(event);
+        }
+    }
+
+    /**
+     * Приборы выданы со склада ГП под систему (комплектование).
+     *
+     * От {@link #recordIssuedToOrder} отличается назначением: позицию берут
+     * не для отгрузки, а для сборки системы, и дальше номер обязан
+     * подтверждаться начальником цеха настройки.
+     */
+    @Transactional
+    public void recordIssuedToSystem(List<ProductSerial> serials,
+                                     AppUser actor,
+                                     LocalDateTime moment) {
+        for (ProductSerial serial : serials) {
+            SerialMovementEvent event = newEvent(
+                    serial.getFullNumber(), serial.getId(),
+                    SerialMovementType.ISSUED_TO_SYSTEM,
+                    moment, actor, null, null, null);
+
+            applySerialState(event, serial);
+            event.setCellKind(null);
+
+            journalRepository.save(event);
+        }
+    }
+
+    /**
+     * Выдача со склада ГП отменена — позиция вернулась на склад.
+     *
+     * Писается и на возврат из состава заказ-наряда, и на отзыв выдачи под
+     * систему: строку выдачи не переписывают, и без этого события паспорт
+     * показал бы номер ушедшим в заказ (или выданным под систему), хотя склад
+     * уже снял выдачу.
+     */
+    @Transactional
+    public void recordSgpIssueCancelled(List<ProductSerial> serials,
+                                        AppUser actor,
+                                        LocalDateTime moment) {
+        for (ProductSerial serial : serials) {
+            SerialMovementEvent event = newEvent(
+                    serial.getFullNumber(), serial.getId(),
+                    SerialMovementType.SGP_ISSUE_CANCELLED,
+                    moment, actor, null, null, null);
+
+            applySerialState(event, serial);
+            event.setCellKind(null);
+
+            journalRepository.save(event);
+        }
     }
 
     /** Хронология номера (карточка/отчёт). */

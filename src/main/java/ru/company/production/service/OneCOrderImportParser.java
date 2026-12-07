@@ -23,72 +23,53 @@ import java.util.regex.Pattern;
 /**
  * Разбор выгрузки 1С «Поступление товаров и услуг» (УПП 1.3).
  *
- * <p>Единица разбора — позиция, но НЕ одна позиция на документ.
- * Заголовок «Поступление товаров и услуг … от …» открывает ДОКУМЕНТ,
- * а внутри него печатается одна или несколько позиций. Реквизиты
- * документа (поставщик, дата поступления, договор, накладная)
- * повторяются в подблоке каждой позиции, поэтому позиция читается
- * самодостаточной:
+ * <p>Разбирается ТОЛЬКО документ «Поступление товаров и услуг».
+ * Остальные заголовки отчёта — отчёт производства за смену,
+ * оприходование материалов из производства, поступление из
+ * переработки, заказ на производство — в выгрузке печатаются, но
+ * приходом от поставщика не являются.
  *
- * <pre>
- * Поступление товаров и услуг 00000001157 от 26.06.2025 15:14:54  -312,400   ← документ (число = сумма)
- * артикул1                                                                      ← артикул 1-й позиции (числа нет)
- * Труба 14х1,5-12Х18Н10Т ГОСТ 9941-81  -192,000                                 ← наименование 1-й позиции + её количество
- * Киберсталь                       -192,000                                     ← поставщик
- * 26.06.2025 15:14:54             -192,000                                     ← дата поступления
- * Договор №114                    -192,000                                     ← договор
- * 2044                            -192,000                                     ← номер накладной
- * 20.06.2025 0:00:00              -192,000                                     ← дата накладной
- * Труба 20х2-12Х18Н10Т            -120,400                                     ← наименование 2-й позиции + её количество
- * артикул2                                                                      ← артикул 2-й позиции
- * …                                                                               (повтор реквизитов)
- * </pre>
+ * <p>Состав строки позиции задаётся **шапкой отчёта** («Группировки
+ * строк: Номенклатура; Номенклатура.Артикул; Контрагент; …»).
+ * На листе, где артикул не включён в группировку, строки артикула в
+ * позиции нет, и длина группы на одну строку короче. Именно поэтому
+ * задавать роли строки фиксированным числом — не работает: на
+ * одних листах артикул на 2-м месте, на других группы из 6 строк
+ * без артикула, и позиции «съезжают» — за позицию принимается
+ * контрагент, дата становится номером накладной и т. д.
  *
- * <p>Количество позиции берётся из строки её НАИМЕНОВАНИЯ, а не из
- * строки заголовка: в заголовке 1С печатает сумму по документу
- * (-312,400 = -192,000 + -120,400), и взять её за количество значило
- * бы удвоить приход. Строка заголовка не относится ни к какой позиции
- * и в позицию не попадает.
+ * <p>Парсер распознаёт шапку автоматически и строит слоты. Если
+ * шапки нет (текстовая выгрузка) — используется разбор по
+ * содержимому строки: артикул опознаётся как строка без количества.
  *
- * <p>Артикул — отдельная строка позиции, у которой колонка количества
- * пуста (все прочие строки позиции несут напечатанное количество). По
- * этому признаку он отличается и от наименования, и от поставщика.
- * Порядок артикула относительно наименования в выгрузке не фиксирован
- * (в разных документах он печатается то над наименованием, то под
- * ним), поэтому роль определяется содержимым строки, а не позицией в
- * подблоке.
+ * <p>Единица разбора — позиция. После заголовка документа печатается
+ * блок строк группы: наименование, артикул, поставщик, дата
+ * поступления, договор, номер и дата накладной (состав зависит от
+ * листа). Количество позиции берётся из строки наименования, а не
+ * из заголовка, где 1С печатает сумму по документу.
  *
- * <p>Новая позиция начинается, когда пришла очередная строка
- * «текст + количество», а у текущей позиции уже заняты и наименование,
- * и поставщик. Так документ с несколькими позициями разбирается на
- * столько строк очереди, сколько в нём напечатано наименований.
+ * <p>Строка вида «Подсборка ЯПР56М» помечается флагом
+ * subassemblyHint(): диспетчер видит такие строки отдельно.
  *
- * <p>Строка блока опознаётся по своему содержимому (дата, договор,
- * номер накладной), а не по порядку: строки договора и накладной в
- * разных документах печатаются факультативно, а приход из переработки
- * приходит вовсе без накладной и тогда несёт признак {@code
- * noDocument}. Решение, годен ли такой блок в очередь, принимает
- * сервис по наименованию и контрагенту, а не парсер.
+ * <p>Количество в выгрузке отрицательное (приход со стороны
+ * поставщика), поэтому берётся по модулю.
  *
- * <p>Количество в выгрузке отрицательное (выгрузка считает приход со
- * стороны поставщика), поэтому берётся по модулю.
- *
- * <p>Фраза строки-заголовка сохраняется целиком и уходит в примечание
- * созданного документа: по ней позицию находят в 1С.
+ * <p>Сумма, напечатанная в строке заголовка, уходит в примечание
+ * первой позиции комплекта — диспетчер сверяет её с суммой
+ * накладной глазами.
  */
 @Component
 public class OneCOrderImportParser {
 
     /**
-     * Начало документа: поступление с номером и датой.
+     * Начало разбираемого документа: «Поступление товаров и услуг».
      *
-     * Покрывает и «Поступление товаров и услуг», и «Поступление
-     * товаров из переработки»: общим остаётся слово «поступление» в
-     * начале и пара «номер от дата» в конце.
-     *
-     * Хвост после даты разрешён: 1С печатает в той же строке время
-     * документа, а разбор обязан опознать заголовок и с ним, и без
-     * него.
+     * Разбирается ровно этот документ и никакой другой. Отчёт
+     * производства за смену, оприходование материалов из производства
+     * и поступление из переработки печатаются той же группировкой
+     * строк и выглядят для разбора один в один, но приходом от
+     * поставщика не являются: оформлять по ним приход или заявку БВК
+     * значит рисовать на склад то, чего от поставщика не привозили.
      *
      * Флаги {@code u} и {@code U} обязательны вместе с {@code i}: без
      * {@code u} Java применяет регистронезависимость только к латинице,
@@ -96,33 +77,29 @@ public class OneCOrderImportParser {
      * {@code U} граница слова {@code \b} не считает кириллицу буквами,
      * и она разрывается между «е» и пробелом.
      */
-    private static final Pattern BLOCK_START = Pattern.compile(
-            "(?iuU)^поступление\\b.*?\\sот\\s+"
-                    + "(\\d{1,2}\\.\\d{1,2}\\.\\d{2,4})(?:\\D.*)?$");
+    private static final Pattern ORDER_TITLE = Pattern.compile(
+            "(?iuU)^поступление\\s+товаров\\s+и\\s+услуг\\b");
+
+    /**
+     * Строка ЛЮБОГО документа отчёта: «Отчет производства за смену
+     * 00000008107 от 02.11.2026 13:17:05».
+     *
+     * Признак — напечатанный номер документа и «от дата» в той же
+     * строке. Такая строка закрывает текущий документ независимо от
+     * того, разбирается она сама или нет: позиции следующего блока не
+     * должны приписаться к предыдущему документу.
+     */
+    private static final Pattern ANY_DOCUMENT = Pattern.compile(
+            "(?iuU)^.{2,120}?\\s\\d{6,}\\sот\\s+\\d{1,2}\\.\\d{1,2}\\.\\d{2,4}");
+
+    /** Дата, напечатанная в строке документа: «… от 02.11.2026 11:38:50». */
+    private static final Pattern DOCUMENT_DATE = Pattern.compile(
+            "(?iuU)\\bот\\s+(\\d{1,2}\\.\\d{1,2}\\.\\d{2,4})");
 
     /** Строка, где напечатана только дата: «01.11.2017 16:16:26». */
     private static final Pattern DATE_LINE = Pattern.compile(
             "^\\s*(\\d{1,2}\\.\\d{1,2}\\.\\d{2,4})"
                     + "(?:\\s+\\d{1,2}[:.]\\d{2}(?::\\d{2})?)?\\s*$");
-
-    /**
-     * Номер товарной накладной: «Т15167», «ТН № 15167», «2044».
-     *
-     * Буква факультативна: приход из переработки и часть поставщиков
-     * печатают номер накладной чистым числом («2044»), и требование
-     * буквы отбрасывало бы такие блоки как позиции без сопроводительного
-     * документа — диспетчер терял бы приход целиком.
-     *
-     * От наименования номер отделяет то, что строка состоит из номера
-     * вся: «Труба 12Х18Н10Т 30в» под шаблон не подходит, потому что
-     * после цифр идут буквы.
-     */
-    private static final Pattern TRANSFER_DOCUMENT = Pattern.compile(
-            "(?iuU)^\\s*((?:тн?|t)?\\s*№?\\s*:?\\s*[0-9][0-9\\s/.-]*)$");
-
-    /** Строка договора: «Основной договор», «договор 055/08-Т/02/08 от 09.01.08». */
-    private static final Pattern CONTRACT_LINE = Pattern.compile(
-            "(?iuU)договор|соглашение\\b");
 
     /**
      * Наименование позиции и номер изменения в одной строке:
@@ -138,6 +115,33 @@ public class OneCOrderImportParser {
     /** Мягкие переносы, zero-width пробелы, BOM — то, что ломает сравнение. */
     private static final Pattern INVISIBLE = Pattern.compile(
             "[\\u00AD\\u200B\\u200C\\u200D\\u2060\\uFEFF]");
+
+    /**
+     * Строка шапки отчёта, перечисляющая группировки строк.
+     *
+     * Она и задаёт состав позиции: «Группировки строк: Документ
+     * оприходования (Элементы); Номенклатура (Элементы);
+     * Номенклатура.Артикул (Элементы); …». На листе, где артикул в
+     * список не включён, строки артикула в позиции нет вовсе и группа
+     * на одну строку короче — именно отсюда «съезд» ролей, если
+     * порядок строк задавать числом, а не шапкой.
+     */
+    private static final Pattern GROUP_HEADER = Pattern.compile(
+            "(?iuU)^группировки\\s+строк\\s*:\\s*(.+)$");
+
+    /**
+     * Номер товарной накладной: «Т15167», «ТН № 15167», «2044».
+     *
+     * Буква факультативна: часть поставщиков печатает номер накладной
+     * чистым числом, и требование буквы отбрасывало бы такие блоки как
+     * позиции без сопроводительного документа.
+     */
+    private static final Pattern TRANSFER_DOCUMENT = Pattern.compile(
+            "(?iuU)^\\s*((?:тн?|t)?\\s*№?\\s*:?\\s*[0-9][0-9\\s/.-]*)$");
+
+    /** Строка договора: «Основной договор», «договор 055/08-Т от 09.01.08». */
+    private static final Pattern CONTRACT_LINE = Pattern.compile(
+            "(?iuU)договор|соглашение\\b");
 
     /**
      * Разбирает файл выгрузки.
@@ -175,7 +179,15 @@ public class OneCOrderImportParser {
      *
      * Листы перебираются все: в книге выгрузки рядом лежат «ЗНП» и
      * «приход», и брать первую вкладку значило бы зависеть от её
-     * порядка. Годным считается лист, давший больше всего позиций.
+     * порядка.
+     *
+     * Годным считается лист с группировкой по артикулу: у него
+     * позиция отдаёт и наименование, и артикул, и по нему диспетчер
+     * сверяет приход с накладной. Листов без артикула это касается
+     * тоже — но только когда листа с артикулом в книге нет вовсе:
+     * в образце «знп.xls» старая вкладка печатает больше позиций, чем
+     * актуальный «приход», и выбор по одному числу возвращал бы
+     * устаревший набор.
      */
     private ParsedOrderImport parseWorkbook(byte[] bytes) {
 
@@ -184,14 +196,25 @@ public class OneCOrderImportParser {
 
             DataFormatter formatter = new DataFormatter();
             ParsedOrderImport best = null;
+            ParsedOrderImport articleBest = null;
 
             for (int i = 0; i < workbook.getNumberOfSheets(); i++) {
 
                 Sheet sheet = workbook.getSheetAt(i);
 
+                List<Line> lines = linesOf(sheet, formatter);
+
                 ParsedOrderImport parsed = parseLines(
-                        linesOf(sheet, formatter), sheet.getSheetName()
+                        lines, sheet.getSheetName()
                 );
+
+                Slots slots = slotsOf(lines);
+                boolean hasArticle = slots != null && slots.hasArticle();
+
+                if (hasArticle && (articleBest == null
+                        || parsed.rows().size() > articleBest.rows().size())) {
+                    articleBest = parsed;
+                }
 
                 if (best == null
                         || parsed.rows().size() > best.rows().size()) {
@@ -205,7 +228,7 @@ public class OneCOrderImportParser {
                 );
             }
 
-            return best;
+            return articleBest != null ? articleBest : best;
 
         } catch (IllegalArgumentException exception) {
             throw exception;
@@ -291,18 +314,101 @@ public class OneCOrderImportParser {
 
             Row row = sheet.getRow(r);
 
-            if (row == null) {
-                continue;
-            }
-
+            /*
+             * Пустая строка листа — разделитель позиций документа, и
+             * потерять её значило бы склеить две позиции в одну: лист
+             * отдаёт невыданную строку как отсутствующую, а не как
+             * пустую.
+             */
             lines.add(new Line(
                     r + 1,
-                    normalize(firstText(row, formatter)),
-                    quantity(row)
+                    row == null ? "" : normalize(firstText(row, formatter)),
+                    row == null ? null : quantity(row)
             ));
         }
 
         return lines;
+    }
+
+    /**
+     * Слоты группы позиции, извлечённые из шапки отчёта.
+     *
+     * Если шапка содержит строку «Группировки строк: Номенклатура;
+     * Номенклатура.Артикул; Контрагент; Дата; Договор; Номер
+     * документа сторонней организации; Дата документа сторонней
+     * организации; Счет учета (БУ)», возвращает запись, где каждый
+     * слот — индекс в группе (0-based), а не найденный — минус 1.
+     * Если шапки нет — null: тогда используется разбор по
+     * содержимому.
+     */
+    private static Slots slotsOf(List<Line> lines) {
+
+        for (int i = 0; i < Math.min(20, lines.size()); i++) {
+
+            Matcher m = GROUP_HEADER.matcher(lines.get(i).text());
+
+            if (!m.find()) {
+                continue;
+            }
+
+            String[] items = m.group(1).split(";");
+            int name = -1, article = -1, supplier = -1;
+            int arrival = -1, contract = -1;
+            int transferNumber = -1, transferDate = -1;
+            int total = 0;
+
+            for (int j = 0; j < items.length; j++) {
+
+                String item = items[j].trim()
+                        .replaceAll("\\s*\\(.*\\)", "").trim();
+
+                if (item.isEmpty()) {
+                    continue;
+                }
+
+                /*
+                 * Первая группировка — это «Документ оприходования»,
+                 * она задаёт начало блока, а не строку позиции.
+                 */
+                if (item.toLowerCase().contains("документ оприход")) {
+                    continue;
+                }
+
+                total++;
+                String low = item.toLowerCase();
+
+                /*
+                 * Порядок проверок важен: группировка договора
+                 * называется «Договор контрагента» и содержит слово
+                 * «контрагент», а группировка артикула —
+                 * «Номенклатура.Артикул» и содержит «Номенклатура».
+                 * Проверь их в алфавитном порядке — поставщиком
+                 * становился договор, и все роли группы съезжали.
+                 */
+                if (low.contains("артикул")) {
+                    article = total - 1;
+                } else if (low.contains("договор") || low.contains("соглашен")) {
+                    contract = total - 1;
+                } else if (low.contains("контрагент")) {
+                    supplier = total - 1;
+                } else if (low.contains("номенклатур")) {
+                    name = total - 1;
+                } else if (low.contains("сторон")) {
+                    if (low.contains("номер")) {
+                        transferNumber = total - 1;
+                    } else if (low.contains("дата")) {
+                        transferDate = total - 1;
+                    }
+                } else if (low.contains("дата")) {
+                    arrival = total - 1;
+                }
+            }
+
+            return new Slots(total, name, article, supplier,
+                    arrival, contract, transferNumber, transferDate);
+        }
+
+        return null;
     }
 
     /**
@@ -312,6 +418,266 @@ public class OneCOrderImportParser {
      * попадают и просто пропускаются.
      */
     private ParsedOrderImport parseLines(List<Line> lines, String sheetName) {
+
+        Slots slots = slotsOf(lines);
+
+        return slots != null
+                ? parseBySlots(lines, sheetName, slots)
+                : parseByContent(lines, sheetName);
+    }
+
+    /**
+     * Слот-режим: роли задаются МЕСТОМ в группе.
+     *
+     * Длина группы и состав извлечены из шапки «Группировки строк».
+     * Строка договора в выгрузке может называться «Комплектация» или
+     * быть пустой — содержимое не читается.
+     */
+    private ParsedOrderImport parseBySlots(List<Line> lines,
+                                           String sheetName, Slots slots) {
+
+        List<OneCOrderRow> rows = new ArrayList<>();
+
+        for (int i = 0; i < lines.size(); i++) {
+
+            if (!isOrderTitle(lines.get(i).text())) {
+                continue;
+            }
+
+            Document document = new Document(lines.get(i));
+            int next = i + 1;
+            boolean first = true;
+
+            while (next < lines.size()) {
+
+                int blank = 0;
+                while (next < lines.size() && lines.get(next).text().isEmpty()) {
+                    blank++;
+                    next++;
+                }
+
+                if (blank > 1 || next >= lines.size()
+                        || isDocumentTitle(lines.get(next).text())) {
+                    break;
+                }
+
+                OneCOrderRow row = readPositionBySlots(
+                        lines, next, slots, document,
+                        first ? document.sumNote() : null
+                );
+
+                if (row == null) {
+                    break;
+                }
+
+                rows.add(row);
+                first = false;
+                next += slots.size;
+            }
+
+            i = next - 1;
+        }
+
+        return new ParsedOrderImport(sheetName, rows);
+    }
+
+    /**
+     * Позиция по слотам: роли строк задаются их МЕСТОМ в группе.
+     *
+     * @param note примечание позиции: сумма из строки заголовка
+     */
+    private static OneCOrderRow readPositionBySlots(List<Line> lines,
+                                                    int start, Slots slots,
+                                                    Document document,
+                                                    String note) {
+
+        int nameIdx = slots.name >= 0 ? start + slots.name : start;
+        int articleIdx = slots.article >= 0 ? start + slots.article : -1;
+
+        Line named = at(lines, nameIdx);
+
+        if (named.text().isEmpty() || dateOfLine(named.text()) != null) {
+            return null;
+        }
+
+        String name = named.text();
+        String article = articleIdx >= 0 ? at(lines, articleIdx).text() : null;
+        String supplier = blankToNull(
+                at(lines, start + (slots.supplier >= 0 ? slots.supplier : 1)).text()
+        );
+
+        /*
+         * Если слот артикула есть, но строка пустая — это нормальная
+         * ситуация: номенклатура без артикула.
+         */
+        if (articleIdx >= 0 && article == null) {
+            article = null;
+        }
+
+        /*
+         * Если слот артикула есть, но это дата (выгрузка старых лет
+         * перепутала местами артикул и наименование) — меняем местами.
+         */
+        if (articleIdx >= 0 && dateOfLine(article) != null) {
+            String tmp = name;
+            name = article;
+            article = tmp;
+        }
+
+        /*
+         * Дата поступления: если слот есть — из слота, иначе ищем
+         * первую строку-дату в группе.
+         */
+        LocalDate arrivalDate;
+
+        if (slots.arrival >= 0) {
+            arrivalDate = dateOfLine(
+                    at(lines, start + slots.arrival).text()
+            );
+        } else {
+            arrivalDate = dateOfLine(named.text());
+        }
+
+        if (arrivalDate == null) {
+            for (int o = 1; o < slots.size; o++) {
+                arrivalDate = dateOfLine(at(lines, start + o).text());
+                if (arrivalDate != null) {
+                    break;
+                }
+            }
+        }
+
+        /*
+         * Договор: если слот есть — из слота. Иначе ищем строку с
+         * ключевым словом.
+         */
+        String contract;
+
+        if (slots.contract >= 0) {
+            contract = at(lines, start + slots.contract).text();
+        } else {
+            contract = null;
+        }
+
+        /*
+         * Номер и дата накладной: если слоты есть — из слотов.
+         */
+        String transferNumber;
+
+        if (slots.transferNumber >= 0) {
+            transferNumber = documentNumberOf(
+                    at(lines, start + slots.transferNumber).text()
+            );
+        } else {
+            transferNumber = null;
+            for (int o = 0; o < slots.size; o++) {
+                Matcher m = TRANSFER_DOCUMENT
+                        .matcher(at(lines, start + o).text());
+                if (m.matches()) {
+                    transferNumber = documentNumberOf(m.group(1));
+                    break;
+                }
+            }
+        }
+
+        LocalDate transferDate;
+
+        if (slots.transferDate >= 0) {
+            transferDate = dateOfLine(
+                    at(lines, start + slots.transferDate).text()
+            );
+        } else {
+            int dateCount = 0;
+            for (int o = 0; o < slots.size; o++) {
+                LocalDate d = dateOfLine(
+                        at(lines, start + o).text()
+                );
+                if (d != null) {
+                    dateCount++;
+                    if (dateCount >= 2) {
+                        transferDate = d;
+                        break;
+                    }
+                }
+            }
+            transferDate = null;
+        }
+
+        LocalDate documentDay = transferDate != null
+                ? transferDate
+                : (arrivalDate != null ? arrivalDate : document.date());
+
+        BigDecimal quantity = quantityOf(lines, start, named);
+
+        return new OneCOrderRow(
+                named.lineNo(),
+                document.title(),
+                cleanName(name),
+                blankToNull(article),
+                quantity,
+                supplier,
+                transferNumber,
+                documentDay,
+                changeOf(name),
+                transferNumber == null,
+                note
+        );
+    }
+
+    /**
+     * Количество позиции: из строки наименования, иначе — из первой
+     * строки группы, где оно не пусто.
+     */
+    private static BigDecimal quantityOf(List<Line> lines, int start,
+                                         Line named) {
+
+        BigDecimal q = named.quantity();
+
+        if (q != null) {
+            return q;
+        }
+
+        for (int o = 0; o < lines.size() - start; o++) {
+            q = at(lines, start + o).quantity();
+            if (q != null) {
+                return q;
+            }
+        }
+
+        return null;
+    }
+
+    /** Строка группы; выход за лист — пустая строка. */
+    private static Line at(List<Line> lines, int index) {
+
+        return index >= 0 && index < lines.size()
+                ? lines.get(index)
+                : new Line(index + 1, "", null);
+    }
+
+    /** Строка заголовка разбираемого документа. */
+    private static boolean isOrderTitle(String text) {
+
+        return !text.isEmpty() && ORDER_TITLE.matcher(text).find();
+    }
+
+    /** Строка любого документа отчёта — разбираемого или нет. */
+    private static boolean isDocumentTitle(String text) {
+
+        return !text.isEmpty() && ANY_DOCUMENT.matcher(text).find();
+    }
+
+    /**
+     * Режим по содержимому: для выгрузок без шапки группировок.
+     *
+     * Так печатают текстовые выгрузки старых лет: строка позиции
+     * опознаётся по своему содержимому (дата, договор, номер
+     * накладной), а строка без напечатанного количества служит
+     * артикулом. Порядок артикула относительно наименования в таких
+     * выгрузках не фиксирован.
+     */
+    private ParsedOrderImport parseByContent(List<Line> lines,
+                                             String sheetName) {
 
         List<OneCOrderRow> rows = new ArrayList<>();
 
@@ -324,35 +690,27 @@ public class OneCOrderImportParser {
             BigDecimal quantity = line.quantity();
             int r = line.lineNo();
 
-            if (isBlockStart(text)) {
-                /*
-                 * Новый документ закрывает предыдущую позицию: число в
-                 * строке заголовка — сумма по документу, и в позицию
-                 * оно не берётся.
-                 */
+            if (isDocumentTitle(text)) {
+
                 if (position != null) {
                     rows.add(position.toRow(document));
                 }
 
-                document = new Document(text);
+                document = isOrderTitle(text) ? new Document(line) : null;
                 position = null;
                 continue;
             }
 
-            if (document == null) {
-                continue;
-            }
-
-            if (text.isEmpty()) {
+            if (document == null || text.isEmpty()) {
                 continue;
             }
 
             /*
              * Строка позиции без количества — артикул: все прочие
-             * строки позиции несут напечатанное количество, пустое
-             * число остаётся только у артикула.
+             * строки позиции несут напечатанное количество.
              */
             if (quantity == null) {
+
                 if (position == null) {
                     position = new Position(r);
                 }
@@ -382,11 +740,6 @@ public class OneCOrderImportParser {
                 continue;
             }
 
-            /*
-             * Текст с количеством — наименование, поставщик либо
-             * начало новой позиции. Начало новой позиции — когда у
-             * текущей заняты и наименование, и поставщик.
-             */
             if (position != null && position.isFilled()) {
                 rows.add(position.toRow(document));
                 position = null;
@@ -404,6 +757,15 @@ public class OneCOrderImportParser {
         }
 
         return new ParsedOrderImport(sheetName, rows);
+    }
+
+    /**
+     * Гарантирует открытую позицию: строка реквизита не может начать
+     * позицию сама, но без позиции её некуда положить.
+     */
+    private static Position ensure(Position position, int row) {
+
+        return position != null ? position : new Position(row);
     }
 
     /* ================================================================
@@ -476,7 +838,7 @@ public class OneCOrderImportParser {
 
             return parsed.compareTo(BigDecimal.ZERO) == 0
                     ? null
-                    : parsed.abs().stripTrailingZeros();
+                    : plain(parsed.abs());
         } catch (NumberFormatException exception) {
             return null;
         }
@@ -494,21 +856,16 @@ public class OneCOrderImportParser {
     }
 
     /**
-     * Гарантирует открытую позицию: строка реквизита не может начать
-     * позицию сама, но без позиции её некуда положить.
+     * Число по-русски: целое — без дробного остатка, дробное — с
+     * запятой, как печатает 1С.
      */
-    private static Position ensure(Position position, int row) {
+    private static String amount(BigDecimal value) {
 
-        if (position != null) {
-            return position;
-        }
+        BigDecimal rounded = value.stripTrailingZeros();
 
-        return new Position(row);
-    }
-
-    /** Строка начала документа: поступление с номером и датой. */
-    private static boolean isBlockStart(String text) {
-        return !text.isEmpty() && BLOCK_START.matcher(text).matches();
+        return rounded.scale() <= 0
+                ? rounded.toPlainString()
+                : rounded.toPlainString().replace('.', ',');
     }
 
     /**
@@ -562,10 +919,22 @@ public class OneCOrderImportParser {
         }
 
         BigDecimal value = BigDecimal
-                .valueOf(amount.getNumericCellValue())
-                .stripTrailingZeros();
+                .valueOf(amount.getNumericCellValue());
 
-        return value.compareTo(BigDecimal.ZERO) == 0 ? null : value.abs();
+        return value.compareTo(BigDecimal.ZERO) == 0 ? null : plain(value.abs());
+    }
+
+    /**
+     * Число без хвостовых нулей, но и без экспоненты.
+     *
+     * {@link BigDecimal#stripTrailingZeros()} даёт «6E+1» для 60, и
+     * такое количество ушло бы и в примечание, и в сравнение строк.
+     */
+    private static BigDecimal plain(BigDecimal value) {
+
+        BigDecimal rounded = value.stripTrailingZeros();
+
+        return rounded.scale() < 0 ? rounded.setScale(0) : rounded;
     }
 
     /**
@@ -687,36 +1056,68 @@ public class OneCOrderImportParser {
     }
 
     /**
-     * Текущий документ: строка заголовка даёт фразу и дату поступления
-     * по документу. Позиции внутри документа собираются отдельно.
+     * Текущий документ: строка заголовка даёт его фразу, дату и
+     * напечатанную сумму.
+     *
+     * Сумма в строке заголовка — не количество позиции, и в позицию
+     * она не берётся; её диспетчер сверяет с суммой накладной, поэтому
+     * она уходит в примечание первой строки очереди.
      */
-    private static final class Document {
+    private record Document(String title, LocalDate date, BigDecimal sum) {
 
-        private final String title;
-        private final LocalDate documentDate;
+        private Document(Line line) {
 
-        private Document(String title) {
+            this(line.text(), dateOf(line.text()), line.quantity());
+        }
 
-            this.title = title;
+        /** Примечание позиции: сумма, напечатанная в строке документа. */
+        private String sumNote() {
 
-            Matcher matcher = BLOCK_START.matcher(title);
+            return sum == null ? null : "Сумма: " + amount(sum);
+        }
 
-            this.documentDate = matcher.matches()
-                    ? toLocalDate(matcher.group(1))
-                    : null;
+        /** Дата, напечатанная в фразе документа: «… от 02.11.2026 …». */
+        private static LocalDate dateOf(String text) {
+
+            Matcher matcher = DOCUMENT_DATE.matcher(text);
+
+            return matcher.find() ? toLocalDate(matcher.group(1)) : null;
         }
     }
 
     /**
-     * Текущая позиция документа: строки подблока собираются в роли по
-     * содержимому.
+     * Места ролей в группе строк позиции.
+     *
+     * Индекс отсчитывается от первой строки группы; роль, которой в
+     * шапке нет, стоит как минус один — например, на листе без
+     * группировки по артикулу строки артикула в позиции нет вовсе.
+     *
+     * @param size           строк в группе
+     * @param name           наименование номенклатуры
+     * @param article        артикул номенклатуры
+     * @param supplier       контрагент
+     * @param arrival        дата поступления
+     * @param contract       договор
+     * @param transferNumber номер документа поставщика
+     * @param transferDate   дата документа поставщика
+     */
+    private record Slots(int size, int name, int article, int supplier,
+                         int arrival, int contract,
+                         int transferNumber, int transferDate) {
+
+        /** Группировка по артикулу есть — лист годится для сверки артикулов. */
+        private boolean hasArticle() {
+            return article >= 0;
+        }
+    }
+
+    /**
+     * Текущая позиция в режиме разбора по содержимому.
      *
      * Роли занимают в порядке распознавания: артикул (строка без
      * количества), дата поступления, дата накладной, номер накладной;
      * текст с количеством становится сначала наименованием (и несёт
-     * количество позиции), затем поставщиком. Так позиция читается и с
-     * договором, и без него, и с накладной, напечатанной до договора, и
-     * с артикулом над наименованием или под ним.
+     * количество позиции), затем поставщиком.
      */
     private static final class Position {
 
@@ -724,9 +1125,7 @@ public class OneCOrderImportParser {
          * Строка, где напечатано наименование позиции.
          *
          * Диспетчер ищет позицию в файле по наименованию, а не по
-         * артикулу, и номер обязан вести именно к ней. Пока
-         * наименование не найдено, остаётся номер первой строки
-         * позиции — артикула или реквизита.
+         * артикулу, и номер обязан вести именно к ней.
          */
         private int lineNo;
 
@@ -768,20 +1167,11 @@ public class OneCOrderImportParser {
             }
         }
 
-        /**
-         * Текст с количеством: наименование (и количество позиции),
-         * затем поставщик.
-         */
+        /** Текст с количеством: наименование (и количество), затем поставщик. */
         private void acceptNamed(int lineNo, String text,
                                  BigDecimal lineQuantity) {
 
             if (productName == null) {
-                /*
-                 * Номер изменения вычитывается ДО очистки: «изм. 3» —
-                 * часть напечатанной строки, и, убрав хвост сначала,
-                 * изменение найти уже нечем. Количество позиции — из
-                 * её строки наименования, а не из заголовка документа.
-                 */
                 this.lineNo = lineNo;
                 change = changeOf(text);
                 productName = cleanName(text);
@@ -801,27 +1191,23 @@ public class OneCOrderImportParser {
 
         private OneCOrderRow toRow(Document document) {
 
-            /*
-             * Датой сопроводительного документа служит дата накладной;
-             * если её не напечатали, берётся дата поступления, а иначе
-             * — дата самого документа.
-             */
             LocalDate documentDay = transferDate != null
                     ? transferDate
                     : (arrivalDate != null ? arrivalDate
-                    : (document != null ? document.documentDate : null));
+                    : (document != null ? document.date() : null));
 
             return new OneCOrderRow(
                     lineNo,
-                    document != null ? document.title : null,
+                    document != null ? document.title() : null,
                     productName,
                     article,
                     quantity,
-                    supplier,
+                    blankToNull(supplier),
                     transferNumber,
                     documentDay,
                     change,
-                    transferNumber == null
+                    transferNumber == null,
+                    document != null ? document.sumNote() : null
             );
         }
     }

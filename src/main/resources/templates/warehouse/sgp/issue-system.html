@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="ru"
+      xmlns:th="http://www.thymeleaf.org">
+
+<head>
+    <meta charset="UTF-8">
+
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1">
+
+    <title>Выдача прибора под систему</title>
+
+    <link rel="stylesheet"
+          th:href="@{/technology/css/technology.css}">
+
+    <link rel="stylesheet"
+          th:href="@{/technology/css/common.css}">
+
+    <link rel="stylesheet"
+          th:href="@{/warehouse/css/warehouse.css}">
+</head>
+
+<body>
+
+<div class="app-shell">
+
+    <aside th:replace="~{warehouse/fragments/layout
+            :: sidebar('sgp-issue-system')}">
+    </aside>
+
+    <main class="main">
+
+        <header th:replace="~{warehouse/fragments/layout
+                :: topbar}">
+        </header>
+
+        <div class="page-content warehouse-page">
+
+            <div class="page-head">
+
+                <div class="page-title">
+
+                    <h1>Выдача прибора под систему</h1>
+
+                    <p>
+                        Заказ-наряды, в которых заказана система, а на складе
+                        ГП есть свободный прибор: склад выдаёт прибор под
+                        сборку изделия, а номер полученного прибора
+                        подтверждает начальник цеха настройки на операции
+                        получения
+                    </p>
+
+                </div>
+
+                <div class="page-head-actions">
+
+                    <a class="btn secondary"
+                       th:href="@{/warehouse/sgp/stock}">
+                        Позиции на складе
+                    </a>
+
+                    <a class="btn secondary"
+                       th:href="@{/warehouse/sgp/issue}">
+                        Выдача в состав ЗП
+                    </a>
+
+                </div>
+            </div>
+
+            <div class="alert success"
+                 th:if="${successMessage}"
+                 th:text="${successMessage}">
+            </div>
+
+            <div class="alert danger"
+                 th:if="${errorMessage}"
+                 th:text="${errorMessage}">
+            </div>
+
+            <div th:replace="~{fragments/sgp-flow :: panel('issue-system')}">
+            </div>
+
+            <section class="card">
+
+                <div class="card-head">
+
+                    <div>
+
+                        <h2>Заказы с системами к выдаче приборов</h2>
+
+                        <small>
+                            Строка — заказ покупателя, где есть строка-система;
+                            в колонке «свободно приборов» — число приборов на
+                            складе ГП. Заказ-наряд с системами нельзя провести,
+                            пока прибор под них не выдан
+                        </small>
+
+                    </div>
+
+                </div>
+
+                <div class="card-body">
+
+                    <div class="alert danger"
+                         th:if="${rows == null or #lists.isEmpty(rows)}">
+
+                        <p>
+                            Выдавать нечего: ни в одном заказ-наряде нет
+                            строки-системы, либо на складе ГП нет свободных
+                            приборов. Прибор на СГП перемещают со склада
+                            полуфабрикатов в разделе «Перемещение на СГП»
+                        </p>
+
+                    </div>
+
+                    <div class="table-wrap"
+                         th:unless="${rows == null or #lists.isEmpty(rows)}">
+
+                        <table class="data-table warehouse-batch-table warehouse-stock-table">
+
+                            <thead>
+
+                            <tr>
+                                <th>Заказ-наряд</th>
+                                <th>Заказчик</th>
+                                <th>Срок</th>
+                                <th>Статус</th>
+                                <th>Свободно приборов</th>
+                                <th></th>
+                            </tr>
+
+                            </thead>
+
+                            <tbody>
+
+                            <tr th:each="row : ${rows}">
+
+                                <td class="warehouse-number-cell">
+                                    <span class="mono" th:text="${row.number}">
+                                        ЗП-2026-011
+                                    </span>
+                                </td>
+
+                                <td th:text="${row.customerLabel}">
+                                    ООО «Роснефть»
+                                </td>
+
+                                <td th:text="${row.dueDate != null
+                                                ? #temporals.format(row.dueDate, 'dd.MM.yyyy')
+                                                : '—'}">
+                                    31.12.2026
+                                </td>
+
+                                <td>
+                                    <span class="status"
+                                          th:text="${row.statusLabel}">
+                                        В работе
+                                    </span>
+                                </td>
+
+                                <td>
+                                    <strong th:text="${row.available}">2</strong>
+                                </td>
+
+                                <td class="table-actions">
+
+                                    <a class="btn primary compact"
+                                       th:href="@{/warehouse/sgp/issue/system/{id}(id=${row.orderId})}">
+                                        Выдать прибор
+                                    </a>
+
+                                </td>
+
+                            </tr>
+
+                            </tbody>
+                        </table>
+
+                    </div>
+
+                </div>
+            </section>
+
+        </div>
+    </main>
+</div>
+
+<th:block th:replace="~{warehouse/fragments/layout
+        :: commonScripts}">
+</th:block>
+
+</body>
+</html>

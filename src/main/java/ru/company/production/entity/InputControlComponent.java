@@ -84,6 +84,17 @@ public class InputControlComponent {
     @Column(name = "product_name", nullable = false, length = 500)
     private String productName;
 
+    /**
+     * Артикул позиции — обозначение из выгрузки 1С («УНКР.758724.088»).
+     *
+     * Наименование в журнале печатают коротким («Плата»), и по нему
+     * позицию не найти: у разных изделий наименования совпадают.
+     * Артикул различает их однозначно, и БВК сверяет по нему
+     * накладную поставщика. У ручных записей и старых строк его нет.
+     */
+    @Column(name = "article", length = 100)
+    private String article;
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(
             name = "supplier_id",
@@ -209,6 +220,7 @@ public class InputControlComponent {
         }
 
         productName = trimToNull(productName);
+        article = trimToNull(article);
 
         /*
          * Справочник важнее свободной строки: привязанная запись

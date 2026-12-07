@@ -210,6 +210,16 @@ public interface ProductSerialRepository
     );
 
     /**
+     * Сколько серийников уже закреплено за позицией заказа покупателя.
+     *
+     * Считает по {@code customer_order_item_id} — то есть включает и номера,
+     * привязанные выпуском, и те, что перенёс на СГП кладовщик: лимит строки
+     * заказа обязан учитывать и тех, и других, иначе выдача с СГП
+     * добавила бы к заказу лишние изделия поверх заказанного количества.
+     */
+    long countByCustomerOrderItem_Id(Long customerOrderItemId);
+
+    /**
      * Присваиваемые серийники всего заказа покупателя — по позициям.
      *
      * Тот же фильтр, что у
@@ -1091,6 +1101,79 @@ public interface ProductSerialRepository
         String getSupplierKey();
 
         String getDisplayName();
+    }
+
+    /*
+     * ============================================================
+     * Перемещение ячеек и приборов на склад ГП (СГП)
+     * ============================================================
+     */
+
+    /**
+     * Свободные позиции склада полуфабрикатов, которые можно переместить
+     * на СГП: готовые принятые ячейки и принятые приборы, ещё не вошедшие
+     * в заказ покупателя и уже не лежащие на СГП.
+     *
+     * Ячейка обязана быть принятой складом И готовой (cellReadyAt):
+     * подсборка, ещё не ставшая ячейкой, отдельной единицей отгрузки не
+     * является. Прибор достаточно принять (acceptedAt) — он готовая
+     * единица с момента приёмки. Отдельная отгрузка ячейки — тот случай,
+     * когда она идёт наряду с приборами и датчиками, а не вкладывается в
+     * них (см. SgpStockService).
+     *
+     * Позиции, уже оформленные в заказ покупателя (customerOrderItem), с
+     * перечня сняты: они ушли в состав ЗП минуя СГП. Уже лежащие на СГП
+     * (активная строка sgp_stock_items) не дублируются — перемещение
+     * повторное не требуется.
+     */
+    @Query("""
+            select
+                serial.id            as id,
+                serial.productType   as productType,
+                serial.serial        as serial,
+                classifier.id        as classifierId,
+                classifier.code      as classifierCode,
+                classifier.name      as classifierName
+            from ProductSerial serial
+            join serial.productClassifier classifier
+            where serial.customerOrderItem is null
+              and (
+                    (serial.productType =
+                          ru.company.production.entity.ProductType.CELL
+                     and serial.acceptedAt is not null
+                     and serial.cellReadyAt is not null)
+                 or (serial.productType =
+                          ru.company.production.entity.ProductType.DEVICE
+                     and serial.acceptedAt is not null)
+              )
+              and not exists (
+                    select sgp.id
+                    from SgpStockItem sgp
+                    where sgp.serialId = serial.id
+                      and sgp.removedAt is null
+              )
+            order by classifier.code asc, serial.serial asc
+            """)
+    List<SgpTransferProjection> findSgpTransferCandidates();
+
+    /**
+     * Строка перечня «Перемещение на СГП»: позиция склада, годная к
+     * перемещению. Полный номер собирает сервис (код классификатора и
+     * серия), поэтому здесь только слагаемые номера.
+     */
+    interface SgpTransferProjection {
+
+        Long getId();
+
+        ProductType getProductType();
+
+        Integer getSerial();
+
+        Long getClassifierId();
+
+        Integer getClassifierCode();
+
+        String getClassifierName();
     }
 
     /*

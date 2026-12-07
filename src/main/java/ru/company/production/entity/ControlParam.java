@@ -36,6 +36,25 @@ public class ControlParam {
     @Column(nullable = false, length = 20)
     private ControlParamType type = ControlParamType.LIST;
 
+    /*
+     * Тип изделия, которое параметр привязывает к экземпляру
+     * (миграция V105).
+     *
+     * Заполнено только у параметра типа SERIAL_BINDING и отвечает на
+     * вопрос «ЧТО вносит исполнитель»: датчик, прибор или ячейку.
+     * Сверка введённого номера идёт именно с этим типом, поэтому
+     * колонка держится отдельно от type: тип говорит о режиме
+     * заполнения, а тип изделия — о содержательной стороне
+     * требования.
+     *
+     * Значение выбирает технолог в справочнике, а не выводит сервис
+     * из наименования: привязка меняет состав изделия, и неверно
+     * определённый тип привязал бы в систему ячейку вместо датчика.
+     */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "binding_product_type", length = 20)
+    private ProductType bindingProductType;
+
     @OneToMany(
             mappedBy = "controlParam",
             fetch = FetchType.LAZY,
@@ -63,6 +82,37 @@ public class ControlParam {
     public boolean isCellMode() {
         return name != null
                 && name.toLowerCase().contains("ячейк");
+    }
+
+    /**
+     * Параметр привязки — исполнитель вводит серийный номер, и номер
+     * входит в изделие (тип SERIAL_BINDING, V105).
+     *
+     * Режим определён ЯВНО типом, а не словом в наименовании, как у
+     * режима ячейки выше: привязка переписывает состав изделия, и
+     * здесь цена эвристики — чужой серийник внутри изделия.
+     *
+     * Признак держит и обязательность сверки с составом классификатора
+     * (system_components): без типа привязки сервис не знал бы, что
+     * требовать от введённого номера.
+     */
+    @Transient
+    public boolean isBindingMode() {
+        return type == ControlParamType.SERIAL_BINDING;
+    }
+
+    /**
+     * Требуемый тип привязываемого изделия; null — параметр не
+     * привязка.
+     *
+     * Нужен форме, чтобы подписать поле («Номер прибора» / «Номер
+     * датчика») и отсечь номер чужого типа до записи в состав.
+     */
+    @Transient
+    public String getBindingTypeName() {
+        return bindingProductType == null
+                ? null
+                : bindingProductType.getDisplayName();
     }
 
     public void addValue(ControlParamValue value) {

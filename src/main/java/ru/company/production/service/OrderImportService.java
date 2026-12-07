@@ -695,6 +695,7 @@ public class OrderImportService {
         InputControlComponent component = new InputControlComponent();
 
         component.setProductName(row.getProductName());
+        component.setArticle(row.getArticle());
         component.setSupplier(supplier);
         component.setDocNumber(row.getDocNumber());
         component.setDocDate(row.getDocDate());
@@ -732,6 +733,15 @@ public class OrderImportService {
 
         if (row.getDocumentTitle() != null) {
             text.append(". Строка выгрузки: ").append(row.getDocumentTitle());
+        }
+
+        /*
+         * Сумма строки документа из выгрузки («Сумма: 1158»): в
+         * приход она не идёт — это не количество, — но БВК сверяет с
+         * ней итог накладной, и терять её при переносе нельзя.
+         */
+        if (row.getNote() != null && !row.getNote().isBlank()) {
+            text.append(". ").append(row.getNote().trim());
         }
 
         return text.toString();
@@ -882,6 +892,14 @@ public class OrderImportService {
         entity.setQuantity(row.quantity());
         entity.setChangeNumber(trimToNull(row.changeNumber()));
         entity.setSubassembly(row.subassemblyHint());
+
+        /*
+         * Сумма, напечатанная в строке документа, — не количество
+         * позиции, и в приход она не идёт: диспетчер сверяет её с
+         * суммой накладной глазами, поэтому она остаётся в примечании
+         * строки.
+         */
+        entity.setNote(trimToLength(row.note(), 2000));
 
         OrderProductMatcher.CellMatch match =
                 matcher.matchCell(row.productName());

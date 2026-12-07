@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="ru"
+      xmlns:th="http://www.thymeleaf.org">
+
+<head>
+    <meta charset="UTF-8">
+
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1">
+
+    <title>Выдача приборов под системы</title>
+
+    <link rel="stylesheet"
+          th:href="@{/technology/css/technology.css}">
+
+    <link rel="stylesheet"
+          th:href="@{/technology/css/common.css}">
+
+    <link rel="stylesheet"
+          th:href="@{/warehouse/css/warehouse.css}">
+</head>
+
+<body>
+
+<div class="app-shell">
+
+    <aside th:replace="~{warehouse/fragments/layout
+            :: sidebar('sgp-issue-system')}">
+    </aside>
+
+    <main class="main">
+
+        <header th:replace="~{warehouse/fragments/layout
+                :: topbar}">
+        </header>
+
+        <div class="page-content warehouse-page">
+
+            <div class="page-head">
+
+                <div class="page-title">
+
+                    <h1>
+                        Приборы под системы заказа
+                        <span class="mono" th:text="${view != null ? view.number : ''}">
+                            ЗП-2026-011
+                        </span>
+                    </h1>
+
+                    <p>
+                        Отметьте приборы склада ГП, которые уходят под сборку
+                        систем этого заказ-наряда. Номер система получит только
+                        на операции привязки в цехе настройки, и начальник цеха
+                        подтвердит полученный прибор там же
+                    </p>
+
+                </div>
+
+                <div class="page-head-actions">
+
+                    <a class="btn secondary"
+                       th:href="@{/warehouse/sgp/issue/system}">
+                        К очереди выдачи
+                    </a>
+
+                    <a class="btn secondary"
+                       th:href="@{/warehouse/sgp/stock}">
+                        Позиции на складе
+                    </a>
+
+                </div>
+            </div>
+
+            <div class="alert success"
+                 th:if="${successMessage}"
+                 th:text="${successMessage}">
+            </div>
+
+            <div class="alert danger"
+                 th:if="${errorMessage}"
+                 th:text="${errorMessage}">
+            </div>
+
+            <div th:replace="~{fragments/sgp-flow :: panel('issue-system')}">
+            </div>
+
+            <section class="card">
+
+                <div class="card-head">
+
+                    <div>
+
+                        <h2>Состав заказа по системам</h2>
+
+                        <small>
+                            Заказано систем: <span th:text="${view.requiredLabel}">3</span>;
+                            приборов выдано под системы: <span th:text="${view.issued}">0</span>;
+                            принимает ещё: <span th:text="${view.roomLabel}">3</span>
+                        </small>
+
+                        <ul class="sgp-system-lines">
+                            <li th:each="line : ${view.systemLines}"
+                                th:text="${line}">
+                                Строка 1 — Система ЯПР56 (3 шт.)
+                            </li>
+                        </ul>
+
+                    </div>
+
+                </div>
+
+            </section>
+
+            <div class="alert danger"
+                 th:if="${view != null and !view.hasDevices()}">
+
+                <p>
+                    На складе ГП нет свободных приборов: выдавать нечего.
+                    Примите собранные цехом приборы в разделе «Приборы» и
+                    переместите их на склад ГП в разделе «Перемещение на СГП»
+                </p>
+
+            </div>
+
+            <form th:if="${view != null and view.hasDevices()}"
+                  method="post"
+                  th:action="@{/warehouse/sgp/issue/system/{id}(id=${view.orderId})}">
+
+                <input th:if="${_csrf != null}"
+                       type="hidden"
+                       th:name="${_csrf.parameterName}"
+                       th:value="${_csrf.token}">
+
+                <section class="card">
+
+                    <div class="card-head">
+
+                        <div>
+
+                            <h2>Свободные приборы склада ГП</h2>
+
+                            <small>
+                                Отметьте не больше приборов, чем заказано систем:
+                                лишний прибор завис бы выданным без изделия
+                            </small>
+
+                        </div>
+
+                    </div>
+
+                    <div class="card-body">
+
+                        <div class="table-wrap">
+
+                            <table class="data-table warehouse-batch-table warehouse-stock-table">
+
+                                <thead>
+
+                                <tr>
+                                    <th class="sgp-move-select">
+                                        <input type="checkbox"
+                                               onclick="var checked=this.checked;this.closest('table').querySelectorAll('input[name=stockItemIds]').forEach(function(c){c.checked=checked;});"
+                                               title="Выделить все">
+                                    </th>
+                                    <th>Номер</th>
+                                    <th>Вид</th>
+                                </tr>
+
+                                </thead>
+
+                                <tbody>
+
+                                <tr th:each="stock : ${view.devices}">
+
+                                    <td class="sgp-move-select">
+                                        <input type="checkbox"
+                                               name="stockItemIds"
+                                               th:value="${stock.stockItemId}">
+                                    </td>
+
+                                    <td class="warehouse-number-cell">
+                                        <span class="mono" th:text="${stock.fullNumber}">
+                                            300700012
+                                        </span>
+                                    </td>
+
+                                    <td>
+                                        <span class="status"
+                                              th:text="${stock.typeLabel}">
+                                            Прибор
+                                        </span>
+                                    </td>
+
+                                </tr>
+
+                                </tbody>
+                            </table>
+
+                        </div>
+
+                    </div>
+                </section>
+
+                <div class="sgp-move-actions">
+
+                    <a class="btn secondary"
+                       th:href="@{/warehouse/sgp/issue/system}">
+                        Отмена
+                    </a>
+
+                    <button type="submit" class="btn primary">
+                        Провести выдачу прибора под систему
+                    </button>
+
+                </div>
+
+            </form>
+
+        </div>
+    </main>
+</div>
+
+<th:block th:replace="~{warehouse/fragments/layout
+        :: commonScripts}">
+</th:block>
+
+</body>
+</html>
