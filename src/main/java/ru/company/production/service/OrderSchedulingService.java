@@ -15,11 +15,13 @@ import ru.company.production.entity.OrderPriority;
 import ru.company.production.entity.OrderScheduleRow;
 import ru.company.production.entity.OrganizationUnit;
 import ru.company.production.entity.ProductClassifier;
+import ru.company.production.entity.ProductType;
 import ru.company.production.entity.ProductionOrder;
 import ru.company.production.entity.ScheduleRowStatus;
 import ru.company.production.entity.TechProcess;
 import ru.company.production.entity.TechProcessClassifier;
 import ru.company.production.entity.TechProcessOperation;
+import ru.company.production.entity.TechProcessType;
 import ru.company.production.entity.WorkPlace;
 import ru.company.production.repository.CustomerOrderRepository;
 import ru.company.production.repository.EmployeeAbsenceRepository;
@@ -549,9 +551,24 @@ public class OrderSchedulingService {
             TechProcess process = resolveTechProcess(item);
 
             if (process == null) {
-                warnings.add("Позиция «" + itemLabel(item)
-                        + "»: у изделия нет базового техпроцесса — "
-                        + "она не поставлена в график");
+                /*
+                 * Системе собственный маршрут не нужен: она собирается
+                 * из состава, и работы задают позициям состава. Молча
+                 * пропускать такую позицию нельзя лишь тогда, когда
+                 * изделие просит маршрут, которого у него нет — тогда
+                 * причину называют по типу позиции.
+                 */
+                if (item.getProductClassifier() == null
+                        || item.getProductClassifier().getProductType()
+                        != ProductType.SYSTEM) {
+                    warnings.add("Позиция «" + itemLabel(item) + "»: у "
+                            + "изделия нет "
+                            + (item.getTechProcessType()
+                                    == TechProcessType.SYSTEM
+                                    ? "техпроцесса «на систему»"
+                                    : "базового техпроцесса")
+                            + " — она не поставлена в график");
+                }
                 continue;
             }
 
@@ -680,18 +697,29 @@ public class OrderSchedulingService {
     }
 
     /*
-     * Базовый техпроцесс изделия позиции. Позиция хранит только тип
-     * (BASIC), поэтому маршрут ищется по изделию классификатора.
+     * Техпроцесс изделия позиции по её типу.
+     *
+     * Тип «на систему» берёт маршрут изделия в составе системы,
+     * «базовое» — основной маршрут классификатора. Раньше позиция
+     * хранила только BASIC и маршрут всегда искался по базовости;
+     * теперь выбор держится в одном месте, и план строится по тому же
+     * маршруту, который назван в заказе (см. V112).
      */
     private TechProcess resolveTechProcess(CustomerOrderItem item) {
         if (item.getProductClassifier() == null) {
             return null;
         }
 
-        return techProcessClassifierRepository
-                .findBasicForClassifier(
-                        item.getProductClassifier().getId()
-                )
+        Long classifierId = item.getProductClassifier().getId();
+
+        var link = item.getTechProcessType()
+                == TechProcessType.SYSTEM
+                ? techProcessClassifierRepository
+                        .findSystemPurposeForClassifier(classifierId)
+                : techProcessClassifierRepository
+                        .findBasicForClassifier(classifierId);
+
+        return link
                 .map(TechProcessClassifier::getTechProcess)
                 .orElse(null);
     }

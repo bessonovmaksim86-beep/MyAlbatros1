@@ -17,6 +17,7 @@ import ru.company.production.entity.ScheduleRowStatus;
 import ru.company.production.entity.TechProcess;
 import ru.company.production.entity.TechProcessClassifier;
 import ru.company.production.entity.TechProcessOperation;
+import ru.company.production.entity.TechProcessType;
 import ru.company.production.repository.HolidayDayRepository;
 import ru.company.production.repository.OrderPriorityRepository;
 import ru.company.production.repository.OrderScheduleRowRepository;
@@ -128,13 +129,21 @@ public class CapacityForecastService {
                     "Изделие не найдено — выберите его из справочника.");
         }
 
-        TechProcess process = resolveProcess(classifier, warnings);
+        TechProcess process = resolveProcess(
+                classifier,
+                form.techProcessType(),
+                warnings
+        );
 
         if (process == null) {
             return emptyResult(quantity, requestedStart, warnings,
                     "Для изделия «" + classifier.getDisplayName()
-                            + "» не задан техпроцесс. "
-                            + "Сначала создайте маршрут операций.");
+                            + "» не задан "
+                            + (form.techProcessType()
+                                    == TechProcessType.SYSTEM
+                                    ? "техпроцесс «на систему»"
+                                    : "техпроцесс")
+                            + ". Сначала создайте маршрут операций.");
         }
 
         List<TechProcessOperation> route = orderedRoute(process);
@@ -518,20 +527,30 @@ public class CapacityForecastService {
     }
 
     /*
-     * Техпроцесс изделия: базовый маршрут классификатора, а при его
-     * отсутствии — первый действующий применённый маршрут.
+     * Техпроцесс изделия по типу маршрута: базовый — основной маршрут
+     * классификатора, «на систему» — маршрут изделия в составе
+     * системы. При отсутствии нужного маршрута берётся первый
+     * действующий применённый, о чём расчёт предупреждает.
      */
     private TechProcess resolveProcess(
             ProductClassifier classifier,
+            TechProcessType techProcessType,
             List<String> warnings
     ) {
-        TechProcessClassifier basic =
-                techProcessClassifierRepository
-                        .findBasicForClassifier(classifier.getId())
+        TechProcessClassifier link =
+                (techProcessType == TechProcessType.SYSTEM
+                        ? techProcessClassifierRepository
+                                .findSystemPurposeForClassifier(
+                                        classifier.getId()
+                                )
+                        : techProcessClassifierRepository
+                                .findBasicForClassifier(
+                                        classifier.getId()
+                                ))
                         .orElse(null);
 
-        TechProcess process = basic != null
-                ? basic.getTechProcess()
+        TechProcess process = link != null
+                ? link.getTechProcess()
                 : null;
 
         if (process == null) {
@@ -545,8 +564,11 @@ public class CapacityForecastService {
                     .orElse(null);
 
             if (process != null) {
-                warnings.add("У изделия нет базового техпроцесса — "
-                        + "взят первый действующий применённый маршрут «"
+                warnings.add("У изделия нет "
+                        + (techProcessType == TechProcessType.SYSTEM
+                                ? "маршрута «на систему»"
+                                : "базового техпроцесса")
+                        + " — взят первый действующий применённый маршрут «"
                         + process.getCode() + "».");
             }
         }

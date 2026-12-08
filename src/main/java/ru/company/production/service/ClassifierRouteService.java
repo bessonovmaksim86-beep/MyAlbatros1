@@ -73,6 +73,37 @@ public class ClassifierRouteService {
             Long processId,
             boolean asBasic
     ) {
+        applyRoute(classifierId, processId, asBasic, false);
+    }
+
+    /**
+     * Применяет маршрут к изделию с назначением роли: базовый или
+     * «на систему».
+     *
+     * Роль передаётся дальше в {@link TechProcessService}: правила
+     * единственности и взаимоисключения ролей живут там же, где у
+     * базовости, — иначе страница классификатора и страница
+     * техпроцессов разошлись бы в трактовке.
+     */
+    @Transactional
+    public void applyRoute(
+            Long classifierId,
+            Long processId,
+            boolean asBasic,
+            boolean asSystemPurpose
+    ) {
+        /*
+         * Роли исключают друг друга: изделие не бывает выпущено по
+         * базовому и системному маршруту одновременно, и форма с двумя
+         * галочками означала бы невозможную настройку.
+         */
+        if (asBasic && asSystemPurpose) {
+            throw new IllegalArgumentException(
+                    "Маршрут нельзя назначить одновременно "
+                            + "базовым и «на систему»"
+            );
+        }
+
         techProcessService.applyToClassifier(
                 processId,
                 classifierId,
@@ -81,6 +112,11 @@ public class ClassifierRouteService {
 
         if (asBasic) {
             techProcessService.makeBasicForClassifier(
+                    processId,
+                    classifierId
+            );
+        } else if (asSystemPurpose) {
+            techProcessService.makeSystemPurposeForClassifier(
                     processId,
                     classifierId
             );

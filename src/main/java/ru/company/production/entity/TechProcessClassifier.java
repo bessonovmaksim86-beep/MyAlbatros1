@@ -13,12 +13,17 @@ import java.util.Objects;
  * Связка стала сущностью, а не чистой ManyToMany, потому что у изделия
  * появилось два разных отношения к маршруту:
  *
- *   basic = true  — базовый техпроцесс изделия, основной маршрут, по
- *                   которому изделие выпускают по умолчанию;
- *   basic = false — применённый (обычный) техпроцесс: тот же маршрут
- *                   назначен ещё одному изделию.
+ *   basic = true          — базовый техпроцесс изделия, основной маршрут,
+ *                           по которому изделие выпускают по умолчанию;
+ *   system_purpose = true — маршрут изделия в составе системы: по нему
+ *                           изделие выпускают, когда собирают внутрь
+ *                           системы (см. V112);
+ *   оба флага сняты       — применённый (обычный) техпроцесс: тот же
+ *                           маршрут назначен ещё одному изделию.
  *
- * У изделия может быть несколько техпроцессов, но базовый — только один.
+ * У изделия может быть несколько техпроцессов, но базовый — только один
+ * и «на систему» — только один, причём роли не соседствуют в одной
+ * связке: маршрут не бывает одновременно основным и системным.
  */
 @Entity
 @Table(
@@ -71,14 +76,32 @@ public class TechProcessClassifier {
     @Column(nullable = false)
     private boolean basic;
 
+    /*
+     * Маршрут изделия в составе системы. По умолчанию — нет: он
+     * назначается отдельным действием технолога и не соседствует с
+     * базовым в одной связке.
+     */
+    @Column(name = "system_purpose", nullable = false)
+    private boolean systemPurpose;
+
     public TechProcessClassifier(
             TechProcess techProcess,
             ProductClassifier classifier,
             boolean basic
     ) {
+        this(techProcess, classifier, basic, false);
+    }
+
+    public TechProcessClassifier(
+            TechProcess techProcess,
+            ProductClassifier classifier,
+            boolean basic,
+            boolean systemPurpose
+    ) {
         this.techProcess = techProcess;
         this.classifier = classifier;
         this.basic = basic;
+        this.systemPurpose = systemPurpose;
     }
 
     @Override

@@ -202,6 +202,17 @@
                                                     classifier.id
                                                 )
                                                 : null
+                                        },
+                                        systemCode=${
+                                            systemRouteCode
+                                            != null
+                                            and systemRouteCode.containsKey(
+                                                classifier.id
+                                            )
+                                                ? systemRouteCode.get(
+                                                    classifier.id
+                                                )
+                                                : null
                                         }">
 
                                     <td th:text="${classifier.code}">
@@ -229,9 +240,17 @@
                                                 ТП-0001
                                             </span>
 
+                                            <span class="tp-code tp-code--basic"
+                                                  th:if="${systemCode != null}"
+                                                  th:text="${systemCode} + ' (система)'">
+                                                ТП-0003
+                                            </span>
+
                                             <span class="tp-code"
                                                   th:each="link : ${links}"
-                                                  th:unless="${link.basic}"
+                                                  th:unless="${
+                                                      link.basic
+                                                      or link.systemPurpose}"
                                                   th:text="${link.code}">
                                                 ТП-0002
                                             </span>

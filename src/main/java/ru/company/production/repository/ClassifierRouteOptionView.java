@@ -6,6 +6,10 @@ package ru.company.production.repository;
  * Список строят так, чтобы базовый маршрут изделия шёл первым,
  * поэтому признак базовости отдают вместе с кодом: шаблон рисует
  * по нему метку «Базовый», а не вычисляет её заново.
+ *
+ * Роль «на систему» отдают тем же способом: маршрут изделия в
+ * составе системы подписывают отдельно, иначе технолог не отличил
+ * бы его от применённого (см. V112).
  */
 public interface ClassifierRouteOptionView {
 
@@ -15,6 +19,9 @@ public interface ClassifierRouteOptionView {
     String getCode();
 
     boolean isBasic();
+
+    /** Маршрут изделия в составе системы. */
+    boolean isSystemPurpose();
 
     long getOperationCount();
 }

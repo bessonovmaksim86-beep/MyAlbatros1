@@ -549,6 +549,29 @@ public class TechProcessService {
             Long targetClassifierId,
             boolean asBasic
     ) {
+        return applyToClassifier(
+                processId,
+                targetClassifierId,
+                asBasic,
+                false
+        );
+    }
+
+    /**
+     * Применяет маршрут к изделию с назначением роли.
+     *
+     * Базовый и «на систему» — разные роли одного изделия, и в одной
+     * связке они не соседствуют: маршрут либо основной, либо
+     * системный. Поэтому при назначении любой из ролей прежние
+     * отметки изделия снимаются обе, а новая ставится на новую связку.
+     */
+    @Transactional
+    public TechProcess applyToClassifier(
+            Long processId,
+            Long targetClassifierId,
+            boolean asBasic,
+            boolean asSystemPurpose
+    ) {
         TechProcess process = techProcessRepository
                 .findWithAppliedClassifiers(processId)
                 .orElseThrow(() -> new EntityNotFoundException(
@@ -577,17 +600,22 @@ public class TechProcessService {
         }
 
         /*
-         * Базовый маршрут у изделия один, поэтому прежнюю отметку
-         * снимают до добавления новой. Иначе изделие получило бы два
-         * «основных» маршрута, и порядок в списке выбора стал бы
-         * зависеть от порядка строк в базе.
+         * Роль маршрута у изделия единственная, поэтому прежние
+         * отметки снимают до добавления новой. Иначе изделие
+         * получило бы два «основных» маршрута, и порядок в списке
+         * выбора стал бы зависеть от порядка строк в базе.
          */
-        if (asBasic) {
-            linkRepository.clearBasicForClassifier(target.getId());
+        if (asBasic || asSystemPurpose) {
+            linkRepository.clearRolesForClassifier(target.getId());
         }
 
         process.getClassifierLinks().add(
-                new TechProcessClassifier(process, target, asBasic)
+                new TechProcessClassifier(
+                        process,
+                        target,
+                        asBasic,
+                        asSystemPurpose
+                )
         );
 
         try {
@@ -625,9 +653,51 @@ public class TechProcessService {
             return link.getTechProcess();
         }
 
-        linkRepository.clearBasicForClassifier(classifierId);
+        /*
+         * Роли не соседствуют в одной связке: маршрут, ставший
+         * базовым, перестаёт быть «на систему», а прежние отметки
+         * изделия снимаются обе.
+         */
+        linkRepository.clearRolesForClassifier(classifierId);
 
         link.setBasic(true);
+        link.setSystemPurpose(false);
+        linkRepository.saveAndFlush(link);
+
+        return link.getTechProcess();
+    }
+
+    /**
+     * Назначает техпроцесс маршрутом изделия «на систему».
+     *
+     * Это второй маршрут изделия: по нему изделие выпускают, когда
+     * собирают внутрь системы (настройка датчика в составе системы
+     * отличается от настройки одиночного датчика). Роль единственная
+     * и не соседствует с базовой — прежние отметки изделия снимаются
+     * обе, а с выбранной связки снимается базовость.
+     */
+    @Transactional
+    public TechProcess makeSystemPurposeForClassifier(
+            Long processId,
+            Long classifierId
+    ) {
+        TechProcessClassifier link = linkRepository
+                .findByTechProcess_IdAndClassifier_Id(
+                        processId,
+                        classifierId
+                )
+                .orElseThrow(() -> new IllegalArgumentException(
+                        "Техпроцесс не применён к выбранному изделию"
+                ));
+
+        if (link.isSystemPurpose()) {
+            return link.getTechProcess();
+        }
+
+        linkRepository.clearRolesForClassifier(classifierId);
+
+        link.setSystemPurpose(true);
+        link.setBasic(false);
         linkRepository.saveAndFlush(link);
 
         return link.getTechProcess();

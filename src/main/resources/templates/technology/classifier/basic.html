@@ -201,7 +201,7 @@
                                     <th>Техпроцесс</th>
                                     <th>Операций</th>
                                     <th>Статус</th>
-                                    <th>Базовый</th>
+                                    <th>Роль</th>
                                 </tr>
                                 </thead>
 
@@ -224,8 +224,15 @@
                                             Базовый
                                         </span>
 
+                                        <span class="tp-code tp-code--basic"
+                                              th:if="${route.systemPurpose}">
+                                            На систему
+                                        </span>
+
                                         <span class="tp-code"
-                                              th:unless="${route.basic}">
+                                              th:unless="${
+                                                  route.basic
+                                                  or route.systemPurpose}">
                                             Применённый
                                         </span>
                                     </td>
@@ -237,6 +244,11 @@
                                             <span class="tp-code-empty"
                                                   th:if="${route.basic}">
                                                 текущий базовый
+                                            </span>
+
+                                            <span class="tp-code-empty"
+                                                  th:if="${route.systemPurpose}">
+                                                текущий «на систему»
                                             </span>
 
                                             <form th:unless="${route.basic}"
@@ -258,6 +270,28 @@
                                                 <button class="btn secondary compact"
                                                         type="submit">
                                                     Сделать базовым
+                                                </button>
+                                            </form>
+
+                                            <form th:unless="${route.systemPurpose}"
+                                                  method="post"
+                                                  th:action="@{
+                                                      /technology/classifier/{id}/tp/system(
+                                                          id=${classifier.id}
+                                                      )}">
+
+                                                <input th:if="${_csrf != null}"
+                                                       type="hidden"
+                                                       th:name="${_csrf.parameterName}"
+                                                       th:value="${_csrf.token}">
+
+                                                <input type="hidden"
+                                                       name="processId"
+                                                       th:value="${route.id}">
+
+                                                <button class="btn secondary compact"
+                                                        type="submit">
+                                                    На систему
                                                 </button>
                                             </form>
                                         </div>

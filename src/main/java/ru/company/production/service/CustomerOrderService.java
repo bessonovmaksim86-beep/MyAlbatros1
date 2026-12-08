@@ -26,6 +26,7 @@ import ru.company.production.repository.OrderScheduleRowRepository;
 import ru.company.production.repository.ProductClassifierRepository;
 import ru.company.production.repository.ProductSerialOperationRepository;
 import ru.company.production.repository.SystemComponentProjection;
+import ru.company.production.repository.TechProcessClassifierRepository;
 import ru.company.production.repository.TechProcessRepository;
 import ru.company.production.repository.ProductSerialRepository;
 
@@ -50,6 +51,14 @@ public class CustomerOrderService {
     private final CustomerRepository customerRepository;
     private final ProductClassifierRepository productClassifierRepository;
     private final TechProcessRepository techProcessRepository;
+
+    /*
+     * Проверка маршрута позиции типа «на систему»: у такого изделия
+     * ищут именно системный маршрут, а не любой действующий (V112).
+     */
+    private final TechProcessClassifierRepository
+            techProcessClassifierRepository;
+
     private final SensorClassifierMatcher sensorClassifierMatcher;
     private final OrderPriorityRepository orderPriorityRepository;
     private final OrderPriorityService orderPriorityService;
@@ -338,34 +347,16 @@ public class CustomerOrderService {
             ProductClassifier classifier = resolution.classifier();
 
             TechProcessType techProcessType =
-                    TechProcessType.orDefault(
-                            itemForm.getTechProcessType()
-                    );
+                    resolveTechProcessType(classifier, itemForm);
 
             /*
-             * «Базовое» — это текущий техпроцесс, привязанный к изделию.
-             * Для производственного заказа позиция не может ссылаться
-             * на отсутствующий маршрут, поэтому при его отсутствии
-             * заказ не сохраняется и пользователь получает понятную
-             * ошибку с кодом изделия.
-             *
-             * Прибор и ячейка из этого правила исключены: они
-             * выпускаются заранее по группам ЗНП и привязываются к
-             * системе в процессе производства, поэтому собственного
-             * техпроцесса в заказе у них нет — там остаются только
-             * количество и примечание. Требовать маршрут значило бы
-             * не дать диспетчеру завести заказ с составом системы.
+             * Позиция производственного заказа обязана ссылаться на
+             * действующий маршрут: «базовое» — текущий техпроцесс
+             * изделия, «на систему» — маршрут изделия в составе
+             * системы. Прибор, ячейка и система исключены: у них
+             * собственного техпроцесса в заказе нет (см. requireRoute).
              */
-            if (requiresTechProcess(classifier, orderType, techProcessType)
-                    && techProcessRepository.countActiveForClassifier(
-                            classifier.getId()) == 0) {
-                throw new IllegalArgumentException(
-                        "Изделию «" + classifier.getCode()
-                                + "» не назначен техпроцесс. "
-                                + "Разработайте техпроцесс или примените "
-                                + "существующий к этому изделию."
-                );
-            }
+            requireRoute(classifier, orderType, techProcessType);
 
             CustomerOrderItem item = new CustomerOrderItem();
 
@@ -506,20 +497,9 @@ public class CustomerOrderService {
             ProductClassifier classifier = resolution.classifier();
 
             TechProcessType techProcessType =
-                    TechProcessType.orDefault(
-                            itemForm.getTechProcessType()
-                    );
+                    resolveTechProcessType(classifier, itemForm);
 
-            if (requiresTechProcess(classifier, orderType, techProcessType)
-                    && techProcessRepository.countActiveForClassifier(
-                            classifier.getId()) == 0) {
-                throw new IllegalArgumentException(
-                        "Изделию «" + classifier.getCode()
-                                + "» не назначен техпроцесс. "
-                                + "Разработайте техпроцесс или примените "
-                                + "существующий к этому изделию."
-                );
-            }
+            requireRoute(classifier, orderType, techProcessType);
 
             CustomerOrderItem item = new CustomerOrderItem();
 
@@ -871,29 +851,78 @@ public class CustomerOrderService {
     }
 
     /**
-     * Позиция обязана иметь действующий техпроцесс изделия.
+     * Тип техпроцесса позиции из формы.
      *
-     * Требование касается только производственного заказа с
-     * «базовым» типом: другой тип указывает на иной маршрут, а
-     * несвязанный заказ (например, склада) техпроцесса не ждёт.
-     *
-     * Прибор и ячейка исключены: они выпускаются заранее по группам
-     * ЗНП и привязываются к системе в процессе производства, поэтому
-     * собственного техпроцесса в заказе у них нет и быть не может.
+     * Пустое значение — «базовое»: так старые формы и импорт без
+     * выбора типа получают текущий маршрут изделия. У системы тип не
+     * выбирают вовсе — ей собственный маршрут не нужен.
      */
-    private boolean requiresTechProcess(
+    private TechProcessType resolveTechProcessType(
+            ProductClassifier classifier,
+            CustomerOrderForm.CustomerOrderItemForm itemForm
+    ) {
+
+        if (classifier.getProductType() == ProductType.SYSTEM) {
+            return TechProcessType.BASIC;
+        }
+
+        return TechProcessType.orDefault(itemForm.getTechProcessType());
+    }
+
+    /**
+     * Позиция обязана иметь действующий маршрут нужного назначения.
+     *
+     * Требование касается только производственного заказа. Прибор,
+     * ячейка и система исключены: прибор и ячейка выпускаются заранее
+     * по группам ЗНП и привязываются к системе в процессе
+     * производства, а система собирается из состава — собственного
+     * техпроцесса в заказе у них нет и быть не может. Требовать
+     * маршрут значило бы не дать диспетчеру завести заказ с составом
+     * системы.
+     *
+     * Для позиции «на систему» проверяется именно системный маршрут
+     * изделия, а не любой действующий: иначе заказ ссылался бы на
+     * базовый маршрут там, где нужен системный, и план строился бы не
+     * по тому маршруту.
+     */
+    private void requireRoute(
             ProductClassifier classifier,
             CustomerOrderType orderType,
             TechProcessType techProcessType
     ) {
 
-        if (orderType != CustomerOrderType.PRODUCTION
-                || techProcessType != TechProcessType.BASIC) {
-            return false;
+        if (orderType != CustomerOrderType.PRODUCTION) {
+            return;
         }
 
-        return classifier.getProductType() != ProductType.DEVICE
-                && classifier.getProductType() != ProductType.CELL;
+        if (classifier.getProductType() == ProductType.DEVICE
+                || classifier.getProductType() == ProductType.CELL
+                || classifier.getProductType() == ProductType.SYSTEM) {
+            return;
+        }
+
+        boolean missing = techProcessType == TechProcessType.SYSTEM
+                ? techProcessClassifierRepository
+                        .findSystemPurposeForClassifier(
+                                classifier.getId()
+                        )
+                        .isEmpty()
+                : techProcessRepository
+                        .countActiveForClassifier(
+                                classifier.getId()
+                        ) == 0;
+
+        if (missing) {
+            throw new IllegalArgumentException(
+                    "Изделию «" + classifier.getCode()
+                            + "» не назначен "
+                            + (techProcessType == TechProcessType.SYSTEM
+                                    ? "техпроцесс «на систему»"
+                                    : "техпроцесс")
+                            + ". Разработайте техпроцесс или назначьте "
+                            + "его изделию."
+            );
+        }
     }
 
     /**

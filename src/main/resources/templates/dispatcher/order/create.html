@@ -677,7 +677,11 @@
 
                                             <option th:each="tpType : ${techProcessTypes}"
                                                     th:value="${tpType.name()}"
-                                                    th:selected="${tpType.name() == 'BASIC'}"
+                                                    th:selected="${
+                                                        item.techProcessType != null
+                                                        ? tpType.name() == item.techProcessType.name()
+                                                        : tpType.name() == 'BASIC'
+                                                    }"
                                                     th:text="${tpType.displayName}">
                                                 Тип ТП
                                             </option>

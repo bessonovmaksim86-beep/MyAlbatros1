@@ -93,13 +93,14 @@ public interface TechProcessRepository
 
     /*
      * Все техпроцессы одного изделия для страницы выбора маршрута:
-     * базовый всегда первым, остальные — по коду.
+     * базовый всегда первым, затем «на систему», остальные — по коду.
      */
     @Query("""
             select
                 process.id as id,
                 process.code as code,
                 link.basic as basic,
+                link.systemPurpose as systemPurpose,
                 (
                     select count(node)
                     from TechProcessOperation node
@@ -109,7 +110,8 @@ public interface TechProcessRepository
             join process.classifierLinks link
             where process.active = true
               and link.classifier.id = :classifierId
-            order by link.basic desc, process.code
+            order by link.basic desc, link.systemPurpose desc,
+                     process.code
             """)
     List<ClassifierRouteOptionView> findRoutesForClassifier(
             @Param("classifierId") Long classifierId

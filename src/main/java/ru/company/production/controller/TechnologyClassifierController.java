@@ -156,14 +156,24 @@ public class TechnologyClassifierController {
         }
 
         Map<Long, String> basicCode = new HashMap<>();
+        Map<Long, String> systemCode = new HashMap<>();
 
         for (ProductClassifier classifier : all) {
-            byClassifier
-                    .getOrDefault(classifier.getId(), List.of())
-                    .stream()
+            List<ClassifierRouteLinkView> links = byClassifier
+                    .getOrDefault(classifier.getId(), List.of());
+
+            links.stream()
                     .filter(ClassifierRouteLinkView::isBasic)
                     .findFirst()
                     .ifPresent(link -> basicCode.put(
+                            classifier.getId(),
+                            link.getCode()
+                    ));
+
+            links.stream()
+                    .filter(ClassifierRouteLinkView::isSystemPurpose)
+                    .findFirst()
+                    .ifPresent(link -> systemCode.put(
                             classifier.getId(),
                             link.getCode()
                     ));
@@ -171,6 +181,7 @@ public class TechnologyClassifierController {
 
         model.addAttribute("routesByClassifier", byClassifier);
         model.addAttribute("basicRouteCode", basicCode);
+        model.addAttribute("systemRouteCode", systemCode);
     }
 
     /**
@@ -476,10 +487,14 @@ public class TechnologyClassifierController {
     /**
      * Применение существующего маршрута к изделию.
      *
-     * Галочка «сделать базовым» передаётся флагом asBasic; без неё
-     * маршрут остаётся обычным применённым. Иначе выпуск изделия
-     * молча переключался бы на последний добавленный маршрут, а
-     * технолог терял бы основной маршрут, который не менял.
+     * Галочка «сделать базовым» передаётся флагом asBasic, галочка
+     * «на систему» — флагом asSystemPurpose; без обеих маршрут
+     * остаётся обычным применённым. Иначе выпуск изделия молча
+     * переключался бы на последний добавленный маршрут, а технолог
+     * терял бы основной маршрут, который не менял.
+     *
+     * Роли взаимоисключающие: выбор одной снимает другую, и это
+     * правило держит сервис, а не форма.
      *
      * Привязка и перенос базовости выполняются одним действием
      * сервиса: при отказе переноса откатывается и привязка, чтобы
@@ -494,17 +509,30 @@ public class TechnologyClassifierController {
                     defaultValue = "false"
             )
             boolean asBasic,
+            @RequestParam(
+                    name = "asSystemPurpose",
+                    defaultValue = "false"
+            )
+            boolean asSystemPurpose,
             RedirectAttributes redirectAttributes
     ) {
         try {
-            routeService.applyRoute(id, processId, asBasic);
+            routeService.applyRoute(
+                    id,
+                    processId,
+                    asBasic,
+                    asSystemPurpose
+            );
 
             redirectAttributes.addFlashAttribute(
                     "successMessage",
                     asBasic
                             ? "Техпроцесс добавлен к изделию "
                                     + "и стал базовым"
-                            : "Техпроцесс добавлен к изделию"
+                            : asSystemPurpose
+                                    ? "Техпроцесс добавлен к изделию "
+                                            + "и назначен «на систему»"
+                                    : "Техпроцесс добавлен к изделию"
             );
         } catch (
                 EntityNotFoundException |
@@ -576,6 +604,45 @@ public class TechnologyClassifierController {
             redirectAttributes.addFlashAttribute(
                     "successMessage",
                     "Базовый техпроцесс изделия изменён"
+            );
+        } catch (
+                EntityNotFoundException |
+                IllegalArgumentException |
+                IllegalStateException exception
+        ) {
+            redirectAttributes.addFlashAttribute(
+                    "errorMessage",
+                    exception.getMessage()
+            );
+
+            return "redirect:/technology/classifier/"
+                    + id + "/tp/basic";
+        }
+
+        return "redirect:/technology/classifier";
+    }
+
+    /**
+     * Перенос роли «на систему» на выбранный маршрут изделия.
+     *
+     * Прежние отметки (базовость и системность) снимаются в сервисе:
+     * маршрут изделия в составе системы обязан остаться единственным.
+     */
+    @PostMapping("/{id}/tp/system")
+    public String changeSystemTechProcess(
+            @PathVariable("id") Long id,
+            @RequestParam("processId") Long processId,
+            RedirectAttributes redirectAttributes
+    ) {
+        try {
+            techProcessService.makeSystemPurposeForClassifier(
+                    processId,
+                    id
+            );
+
+            redirectAttributes.addFlashAttribute(
+                    "successMessage",
+                    "Техпроцесс «на систему» для изделия изменён"
             );
         } catch (
                 EntityNotFoundException |

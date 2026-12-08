@@ -1638,8 +1638,10 @@ public class DispatcherController {
          * такая строка — система, и её изделие подбирается по
          * классификатору.
          */
-        Set<String> parents = systemSheetMatcher
-                .componentsByParent(parsed.rows()).keySet();
+        Map<String, List<ChecklistParser.ParsedRow>> components =
+                systemSheetMatcher.componentsByParent(parsed.rows());
+
+        Set<String> parents = components.keySet();
 
         for (ChecklistParser.ParsedRow row : parsed.rows()) {
 
@@ -1651,8 +1653,18 @@ public class DispatcherController {
                  * выпускаются изделия и выдаются серийные номера, а
                  * блок «Состав системы» под строкой системы — только
                  * справка из классификатора.
+                 *
+                 * Датчик в составе системы, где есть прибор,
+                 * выпускают по маршруту «на систему»: настройка
+                 * датчика внутри системы отличается от настройки
+                 * одиночного датчика. Без прибора в составе система
+                 * собирается из одних датчиков, и их маршрут —
+                 * базовый.
                  */
-                form.getItems().add(componentItem(row));
+                form.getItems().add(componentItem(
+                        row,
+                        parentHasDevice(row, components)
+                ));
             } else if (row.number() != null && parents.contains(row.number())) {
                 form.getItems().add(systemItem(row));
             } else {
@@ -1779,6 +1791,35 @@ public class DispatcherController {
     }
 
     /**
+     * Есть ли в составе системы прибор.
+     *
+     * Строка состава, не похожая на датчик, — прибор (или ячейка):
+     * именно он заставляет выпускать датчик по маршруту «на систему»,
+     * потому что наличие прибора меняет и настройку датчика, и порядок
+     * сборки системы.
+     */
+    private boolean parentHasDevice(
+            ChecklistParser.ParsedRow row,
+            Map<String, List<ChecklistParser.ParsedRow>> components
+    ) {
+
+        List<ChecklistParser.ParsedRow> siblings =
+                components.get(row.parentNumber());
+
+        if (siblings == null) {
+            return false;
+        }
+
+        for (ChecklistParser.ParsedRow sibling : siblings) {
+            if (!systemSheetMatcher.sensorRow(sibling.name())) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Строка состава системы → позиция заказа.
      *
      * Состав в листе называет изделия, из которых система собирается,
@@ -1793,12 +1834,29 @@ public class DispatcherController {
      * Так лист задаёт и тип, и изделие там, где их можно узнать
      * достоверно, и оставляет выбор там, где программа обязана
      * угадывать.
+     *
+     * @param systemRoute в составе системы есть прибор: датчик
+     *                    выпускают по маршруту «на систему»
      */
     private CustomerOrderForm.CustomerOrderItemForm componentItem(
-            ChecklistParser.ParsedRow row
+            ChecklistParser.ParsedRow row,
+            boolean systemRoute
     ) {
         if (systemSheetMatcher.sensorRow(row.name())) {
-            return importedItem(row, ProductType.SENSOR);
+            CustomerOrderForm.CustomerOrderItemForm sensor =
+                    importedItem(row, ProductType.SENSOR);
+
+            /*
+             * Тип техпроцесса датчика листа берётся из состава его
+             * системы: с прибором — «на систему», без прибора —
+             * базовый. Диспетчер видит предвыбор в форме и правит его,
+             * если лист называет состав иначе.
+             */
+            sensor.setTechProcessType(systemRoute
+                    ? TechProcessType.SYSTEM
+                    : TechProcessType.BASIC);
+
+            return sensor;
         }
 
         CustomerOrderForm.CustomerOrderItemForm item =

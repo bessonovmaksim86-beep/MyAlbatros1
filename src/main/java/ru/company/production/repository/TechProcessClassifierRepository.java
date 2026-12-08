@@ -47,6 +47,42 @@ public interface TechProcessClassifierRepository
             """)
     int clearBasicForClassifier(@Param("classifierId") Long classifierId);
 
+    /**
+     * Снимает роль «на систему» со всех маршрутов изделия.
+     *
+     * Тот же приём, что у базовости: единственность держит одно
+     * обращение к базе, и два клика не оставят изделию два системных
+     * маршрута.
+     */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            update TechProcessClassifier link
+            set link.systemPurpose = false
+            where link.classifier.id = :classifierId
+              and link.systemPurpose = true
+            """)
+    int clearSystemPurposeForClassifier(
+            @Param("classifierId") Long classifierId
+    );
+
+    /**
+     * Снимает обе роли со всех маршрутов изделия.
+     *
+     * Нужна перед назначением новой роли: базовый и «на систему» не
+     * соседствуют ни в одной связке, поэтому прежнюю отметку снимают
+     * обе — иначе изделие осталось бы с двумя основными маршрутами
+     * разного назначения.
+     */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            update TechProcessClassifier link
+            set link.basic = false,
+                link.systemPurpose = false
+            where link.classifier.id = :classifierId
+              and (link.basic = true or link.systemPurpose = true)
+            """)
+    int clearRolesForClassifier(@Param("classifierId") Long classifierId);
+
     /** Базовый маршрут изделия, если он назначен. */
     @Query("""
             select link
@@ -56,6 +92,18 @@ public interface TechProcessClassifierRepository
               and link.techProcess.active = true
             """)
     Optional<TechProcessClassifier> findBasicForClassifier(
+            @Param("classifierId") Long classifierId
+    );
+
+    /** Маршрут изделия «на систему», если он назначен. */
+    @Query("""
+            select link
+            from TechProcessClassifier link
+            where link.classifier.id = :classifierId
+              and link.systemPurpose = true
+              and link.techProcess.active = true
+            """)
+    Optional<TechProcessClassifier> findSystemPurposeForClassifier(
             @Param("classifierId") Long classifierId
     );
 
@@ -91,6 +139,7 @@ public interface TechProcessClassifierRepository
                 process.id         as processId,
                 process.code       as code,
                 link.basic         as basic,
+                link.systemPurpose as systemPurpose,
                 (
                     select count(node)
                     from TechProcessOperation node
@@ -99,7 +148,8 @@ public interface TechProcessClassifierRepository
             from TechProcessClassifier link
             join link.techProcess process
             where process.active = true
-            order by link.classifier.id, link.basic desc, process.code
+            order by link.classifier.id, link.basic desc,
+                     link.systemPurpose desc, process.code
             """)
     List<ClassifierRouteLinkView> findAllActiveRoutes();
 }

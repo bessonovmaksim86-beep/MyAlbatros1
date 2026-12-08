@@ -240,6 +240,29 @@
                         </small>
                     </div>
 
+                    <div class="form-group classifier-checkbox-field">
+
+                        <label class="classifier-checkbox">
+
+                            <input type="checkbox"
+                                   id="asSystemPurpose"
+                                   name="asSystemPurpose"
+                                   value="true">
+
+                            <span>
+                                Назначить маршрутом «на систему»
+                            </span>
+                        </label>
+
+                        <small>
+                            Маршрут «на систему» — выпуск изделия в
+                            составе системы. Роль у изделия одна:
+                            выбор «на систему» снимает базовость, и
+                            наоборот. Системный маршрут подхватывают
+                            позиции заказа с типом ТП «На систему».
+                        </small>
+                    </div>
+
                     <div class="classifier-form-actions">
 
                         <a class="btn btn-secondary"
@@ -305,7 +328,9 @@
                         <h2>Уже применённые маршруты</h2>
 
                         <p>
-                            Базовый маршрут отмечен и идёт первым.
+                            Базовый и системный маршруты отмечены и идут
+                            первыми. Роль у изделия одна: назначение
+                            новой снимает прежнюю.
                         </p>
                     </div>
                 </div>
@@ -323,6 +348,7 @@
                                     <th>Техпроцесс</th>
                                     <th>Операций</th>
                                     <th>Статус</th>
+                                    <th>Роль</th>
                                 </tr>
                                 </thead>
 
@@ -345,10 +371,64 @@
                                             Базовый
                                         </span>
 
+                                        <span class="tp-code tp-code--basic"
+                                              th:if="${route.systemPurpose}">
+                                            На систему
+                                        </span>
+
                                         <span class="tp-code"
-                                              th:unless="${route.basic}">
+                                              th:unless="${
+                                                  route.basic
+                                                  or route.systemPurpose}">
                                             Применённый
                                         </span>
+                                    </td>
+
+                                    <td>
+
+                                        <form th:unless="${route.basic}"
+                                              method="post"
+                                              th:action="@{
+                                                  /technology/classifier/{id}/tp/basic(
+                                                      id=${classifier.id}
+                                                  )}">
+
+                                            <input th:if="${_csrf != null}"
+                                                   type="hidden"
+                                                   th:name="${_csrf.parameterName}"
+                                                   th:value="${_csrf.token}">
+
+                                            <input type="hidden"
+                                                   name="processId"
+                                                   th:value="${route.id}">
+
+                                            <button class="btn btn-secondary compact"
+                                                    type="submit">
+                                                Сделать базовым
+                                            </button>
+                                        </form>
+
+                                        <form th:unless="${route.systemPurpose}"
+                                              method="post"
+                                              th:action="@{
+                                                  /technology/classifier/{id}/tp/system(
+                                                      id=${classifier.id}
+                                                  )}">
+
+                                            <input th:if="${_csrf != null}"
+                                                   type="hidden"
+                                                   th:name="${_csrf.parameterName}"
+                                                   th:value="${_csrf.token}">
+
+                                            <input type="hidden"
+                                                   name="processId"
+                                                   th:value="${route.id}">
+
+                                            <button class="btn btn-secondary compact"
+                                                    type="submit">
+                                                На систему
+                                            </button>
+                                        </form>
                                     </td>
                                 </tr>
 

@@ -36,13 +36,14 @@ class CustomerOrderNumberFromSourceTest {
     void setUp() {
         /*
          * @InjectMocks с Lombok @RequiredArgsConstructor
-         * (11 параметров) иногда не срабатывает, поэтому
+         * (12 параметров) иногда не срабатывает, поэтому
          * конструируем вручную — единственный мокаемый
          * репозиторий, все остальные null.
          */
         service = new CustomerOrderService(
                 customerOrderRepository,
-                null, null, null, null, null, null, null, null, null, null
+                null, null, null, null, null, null, null, null, null,
+                null, null
         );
     }
 

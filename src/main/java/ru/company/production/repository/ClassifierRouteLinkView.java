@@ -25,6 +25,9 @@ public interface ClassifierRouteLinkView {
     /** Базовый ли это маршрут для изделия. */
     boolean isBasic();
 
+    /** Маршрут изделия в составе системы (см. V112). */
+    boolean isSystemPurpose();
+
     /** Число операций маршрута. */
     long getOperationCount();
 }
