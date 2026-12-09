@@ -131,7 +131,19 @@ public class SecurityConfig {
                         .hasAnyRole(AccessRoles.UNIT_MANAGERS)
                         /*
                          * Склад: раздел 7.
+                         *
+                         * Отбраковка позиции открыта и руководителям
+                         * складов: общее правило пускает только
+                         * исполнителей, а заявку на брак оформляет и
+                         * руководитель — поэтому у раздела своё
+                         * правило, стоящее ПЕРЕД отсылкой ко всему
+                         * модулю (Spring применяет первое совпадение).
                          */
+                        .requestMatchers(
+                                "/warehouse/scrap",
+                                "/warehouse/scrap/**"
+                        )
+                        .hasAnyRole(AccessRoles.WAREHOUSE_SCRAP_STAFF)
                         .requestMatchers("/warehouse", "/warehouse/**")
                         .hasAnyRole(AccessRoles.WAREHOUSE_EXECUTORS)
                         /*
@@ -183,6 +195,21 @@ public class SecurityConfig {
                         .requestMatchers(
                                 "/input-control/control",
                                 "/input-control/control/**")
+                        .hasAnyRole(AccessRoles.INPUT_CONTROL_DECIDERS)
+                        /*
+                         * Возврат позиции в изолятор брака.
+                         *
+                         * Правило стоит ПЕРЕД общими для
+                         * /input-control/**: ниже POST закрыт ролью
+                         * BVK_EXECUTOR, а возврат — решение по номеру,
+                         * которое вправе вынести и руководитель бюро.
+                         * Spring применяет первое совпадение, поэтому
+                         * отсылка к разделу обязана читаться раньше
+                         * отсылки ко всему модулю.
+                         */
+                        .requestMatchers(
+                                "/input-control/quarantine-return",
+                                "/input-control/quarantine-return/**")
                         .hasAnyRole(AccessRoles.INPUT_CONTROL_DECIDERS)
                         /*
                          * Чтение остальных реестров бюро: сводка, возвраты,

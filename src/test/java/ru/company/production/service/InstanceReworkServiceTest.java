@@ -8,11 +8,18 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import ru.company.production.entity.CustomerOrder;
+import ru.company.production.entity.Operation;
+import ru.company.production.entity.OperationName;
+import ru.company.production.entity.OrderScheduleRow;
+import ru.company.production.entity.ReworkReturn;
 import ru.company.production.repository.ControlReturnRepository;
 import ru.company.production.repository.ReworkReturnRepository;
 
+import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -271,5 +278,109 @@ class InstanceReworkServiceTest {
                 .findRowIdsWithOpenReturn(anyCollection());
         verify(controlReturnRepository, never())
                 .findOpenByRowIds(anyCollection());
+    }
+
+    /* ============================================================
+       ПОРЯДОК ПОСЛЕ ОТПРАВКИ В ПРЕДШЕСТВУЮЩИЙ ЦЕХ
+       ============================================================ */
+
+    /**
+     * Отправка назад снимает проведение с операций предшествующего цеха.
+     * Пока они не проведены заново, свои операции экземпляра закрывать
+     * нельзя: цех передал бы в БТК изделие, которое никто не переделал.
+     *
+     * <p>Порядок считается по маршруту (seq), а не по зависимостям
+     * техпроцесса: между операциями разных цехов зависимость может быть
+     * не задана, и тогда работу удержал бы только номер строки.
+     */
+    @Nested
+    @DisplayName("порядок переделки предшественника")
+    class PredecessorOrder {
+
+        @Test
+        @DisplayName("снятая работа предшественника держит свои операции")
+        void reworkedPredecessorBlocksFollowing() {
+
+            OrderScheduleRow reworked = row(900L, 4, null);
+            OrderScheduleRow following = row(901L, 6, null);
+
+            when(reworkReturnRepository.findOpenOfInstancesOfRows(List.of(901L)))
+                    .thenReturn(List.of(openReturn(reworked)));
+
+            Map<Long, String> labels =
+                    service.reworkPredecessorLabels(List.of(following));
+
+            assertEquals("Лакирование", labels.get(901L));
+        }
+
+        @Test
+        @DisplayName("сама снятая строка не блокируется — её и переделывают")
+        void reworkedRowItselfIsFree() {
+
+            OrderScheduleRow reworked = row(900L, 4, null);
+
+            when(reworkReturnRepository.findOpenOfInstancesOfRows(List.of(900L)))
+                    .thenReturn(List.of(openReturn(reworked)));
+
+            assertTrue(service.reworkPredecessorLabels(List.of(reworked)).isEmpty());
+        }
+
+        @Test
+        @DisplayName("проведённая заново строка больше не держит маршрут")
+        void completedReworkedRowDoesNotBlock() {
+
+            OrderScheduleRow reworked = row(900L, 4,
+                    LocalDateTime.of(2026, 12, 9, 10, 0));
+            OrderScheduleRow following = row(901L, 6, null);
+
+            when(reworkReturnRepository.findOpenOfInstancesOfRows(List.of(901L)))
+                    .thenReturn(List.of(openReturn(reworked)));
+
+            assertTrue(service
+                    .reworkPredecessorLabels(List.of(following))
+                    .isEmpty());
+        }
+
+        @Test
+        @DisplayName("пустой список — без обращений к базе")
+        void emptyInputNoQueries() {
+
+            assertTrue(service.reworkPredecessorLabels(null).isEmpty());
+            assertTrue(service.reworkPredecessorLabels(List.of()).isEmpty());
+
+            verifyNoInteractions(reworkReturnRepository);
+        }
+
+        private static OrderScheduleRow row(long id, int seq,
+                                            LocalDateTime completedAt) {
+
+            OperationName name = new OperationName();
+            name.setName("Лакирование");
+
+            Operation operation = new Operation();
+            operation.setId(70L + seq);
+            operation.setOperationName(name);
+
+            CustomerOrder order = new CustomerOrder();
+            order.setId(31L);
+
+            OrderScheduleRow row = new OrderScheduleRow();
+            row.setId(id);
+            row.setSeq(seq);
+            row.setOperation(operation);
+            row.setCustomerOrder(order);
+            row.setItemPosition(1);
+            row.setInstanceIndex(0);
+            row.setCompletedAt(completedAt);
+
+            return row;
+        }
+
+        private static ReworkReturn openReturn(OrderScheduleRow row) {
+            ReworkReturn ret = new ReworkReturn();
+            ret.setScheduleRow(row);
+            ret.setReason("Изделие не годится");
+            return ret;
+        }
     }
 }

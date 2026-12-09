@@ -120,8 +120,111 @@
             unknown: document.getElementById('bvkGroupUnknown_' + index),
             stack: document.getElementById('bvkGroupReasons_' + index),
             custom: document.getElementById('bvkGroupCustom_' + index),
-            customText: document.getElementById('bvkGroupCustomText_' + index)
+            customText: document.getElementById('bvkGroupCustomText_' + index),
+            final: document.getElementById('bvkGroupFinal_' + index),
+            finalNote: document.getElementById('bvkGroupFinalNote_' + index),
+            finalReason: document.getElementById('bvkGroupFinalReason_' + index)
         };
+    }
+
+
+    /* =========================================================
+       ОКОНЧАТЕЛЬНЫЙ БРАК
+       ========================================================= */
+
+    /*
+     * Кнопка «Окончательный брак» отмечает группу позицией, которая
+     * больше ни в какой работе не участвует.
+     *
+     * Своего решения в справочнике у неё нет: ячейка так же уходит в
+     * изолятор брака, поэтому скрипт сам отмечает «перемещение в
+     * изолятор» и не даёт выбрать возврат поставщику — снятую с дела
+     * позицию возвращать некому. Сервис при этой отметке пишет в группу
+     * пометку «ОКОНЧАТЕЛЬНЫЙ БРАК!!!» и причину; здесь она показывается
+     * тем же текстом, чтобы контролёр видел запись до сохранения.
+     */
+    function buttonOf(group) {
+        return group.querySelector('[data-bvk-final-scrap]');
+    }
+
+    function isFinal(group) {
+        const field = parts(group);
+
+        return Boolean(field.final) && field.final.value === 'true';
+    }
+
+    /** Цепочка причин группы текстом — так же, как её собирает сервис. */
+    function reasonChainText(group) {
+        const labels = chosenSelects(group)
+            .map((select) => {
+                const reason = reasons.get(select.value);
+
+                if (!reason) {
+                    return '';
+                }
+
+                if (reason.custom) {
+                    const typed = parts(group).customText.value.trim();
+
+                    return typed.length ? typed : reason.name;
+                }
+
+                return reason.name;
+            })
+            .filter((label) => label.length > 0);
+
+        return labels.length ? '· ' + labels.join(' → ') : '';
+    }
+
+    function selectQuarantineDecision(group) {
+        const radio = group.querySelector(
+            'input[name="defectGroups['
+            + group.getAttribute('data-index')
+            + '].decision"][value="QUARANTINE"]'
+        );
+
+        if (radio) {
+            radio.checked = true;
+        }
+    }
+
+    /** Состояние кнопки, плашки и решения — по скрытому полю группы. */
+    function syncFinal(group) {
+        const field = parts(group);
+        const button = buttonOf(group);
+        const on = isFinal(group);
+
+        group.classList.toggle('is-final', on);
+
+        if (button) {
+            button.setAttribute('aria-pressed', on ? 'true' : 'false');
+            button.textContent = on
+                ? 'Окончательный брак — снять'
+                : 'Окончательный брак';
+        }
+
+        if (field.finalNote) {
+            field.finalNote.hidden = !on;
+        }
+
+        if (field.finalReason) {
+            field.finalReason.textContent = on ? reasonChainText(group) : '';
+        }
+
+        if (on) {
+            selectQuarantineDecision(group);
+        }
+    }
+
+    function setFinal(group, on) {
+        const field = parts(group);
+
+        if (!field.final) {
+            return;
+        }
+
+        field.final.value = on ? 'true' : 'false';
+        syncFinal(group);
     }
 
 
@@ -458,6 +561,9 @@
         }
 
         renderGroup(group);
+
+        /* Пометка окончательного брака цитирует причину — обновляют её. */
+        syncFinal(group);
     }
 
     /**
@@ -531,11 +637,42 @@
                 renderSample();
             });
 
+        /*
+         * Кнопка «Окончательный брак» — переключатель: повторное
+         * нажатие снимает пометку, потому что ошибочная отметка стоила
+         * бы позиции, списанной без права на ремонт.
+         */
+        const finalButton = buttonOf(group);
+
+        if (finalButton) {
+            finalButton.addEventListener('click', () => {
+                setFinal(group, !isFinal(group));
+            });
+        }
+
+        /*
+         * Возврат поставщику и окончательный брак исключают друг друга:
+         * позицию нельзя и отправить за границу, и оставить на
+         * предприятии списанной. Выбор возврата поэтому снимает пометку.
+         */
+        group.querySelectorAll('input[name$=".decision"]').forEach((radio) => {
+            radio.addEventListener('change', () => {
+                if (isFinal(group)
+                        && radio.value !== 'QUARANTINE'
+                        && radio.checked) {
+                    setFinal(group, false);
+                }
+
+                renderGroup(group);
+            });
+        });
+
         field.text.addEventListener('input', () => renderGroup(group));
 
         bindAllCellsSwitch(group);
         restoreChain(group);
         syncReasons(group);
+        syncFinal(group);
     }
 
     ADD_GROUP.addEventListener('click', () => {
@@ -576,10 +713,20 @@
                 || readNumbers(field.text).length > 0
                 || chosenSelects(group).length > 0
                 || field.customText.value.trim().length > 0
+                || isFinal(group)
                 || Boolean(group.querySelector(
                     'input[name="defectGroups['
                     + field.index + '].decision"]:checked'
                 ));
+
+            /*
+             * Пустая группа не уезжает на сервер и с пометкой: иначе
+             * нажатая «на всякий случай» кнопка заблокировала бы
+             * проверку группой без номеров и без причины.
+             */
+            if (!filled) {
+                setFinal(group, false);
+            }
 
             field.stack.querySelectorAll('select').forEach((select) => {
                 select.disabled = !filled || !select.value;

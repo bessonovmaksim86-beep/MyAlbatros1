@@ -253,6 +253,19 @@
                                 <td>
                                     <div class="bvk-cell-stack">
 
+                                        <!--
+                                            Окончательный брак (V114):
+                                            позиция снята с дела, и в
+                                            перечне изолятора это обязано
+                                            читаться сразу — иначе строку
+                                            читали бы как «ждёт решения
+                                            о ремонте».
+                                        -->
+                                        <span class="bvk-final-badge"
+                                              th:if="${rec.finalScrap}">
+                                            Окончательный брак
+                                        </span>
+
                                         <span class="status"
                                               th:classappend="' ' + ${rec.group.decisionBadgeClass}"
                                               th:text="${rec.group.decisionLabel}">
@@ -606,6 +619,7 @@
                                         <th>Тип</th>
                                         <th>Изделие</th>
                                         <th>Номер ячейки</th>
+                                        <th>Место</th>
                                         <th>Причина брака</th>
                                         <th>Поставщик</th>
                                         <th>Проверка</th>
@@ -670,6 +684,21 @@
                                             121200023
                                         </td>
 
+                                        <!--
+                                            Место заполняется при
+                                            перемещении на склад (V113).
+                                            У ячейки, которая ещё лежит
+                                            в изоляторе, места нет — её
+                                            показывают прочерком.
+                                        -->
+                                        <td class="mono"
+                                            th:text="${transferPlaces != null
+                                                and transferPlaces.containsKey(cell.fullNumber)
+                                                ? transferPlaces.get(cell.fullNumber)
+                                                : '—'}">
+                                            —
+                                        </td>
+
                                         <td th:text="${cell.reasonChain}">
                                             Механическое повреждение → Скол корпуса
                                         </td>
@@ -680,6 +709,11 @@
 
                                         <td>
                                             <div class="bvk-cell-table__stack">
+
+                                                <span class="bvk-final-badge"
+                                                      th:if="${cell.finalScrap}">
+                                                    Окончательный брак
+                                                </span>
 
                                                 <span class="status"
                                                       th:classappend="' ' + ${cell.decisionBadgeClass}"
@@ -740,6 +774,18 @@
                         состав, и висящее над перечнем поле спорело бы вид
                         реестра.
                     -->
+                    <!--
+                        Места позиций (V113): окно перемещения лежит вне
+                        формы, и его поля на сервер не уезжают. Скрипт
+                        переносит их сюда двумя параллельными списками —
+                        ключом строки перечня и введённым местом, —
+                        поэтому сервер сопоставляет место с той же
+                        парой «группа | номер», что и чекбокс.
+                    -->
+                    <div class="visually-hidden"
+                         id="bvkTransferPlaceFields"
+                         aria-hidden="true"></div>
+
                     <textarea class="visually-hidden"
                               id="bvkTransferReasonField"
                               name="reason"
@@ -814,6 +860,7 @@
                                         <th>Тип</th>
                                         <th>Изделие</th>
                                         <th>Номер ячейки</th>
+                                        <th>Место</th>
                                         <th>Причина брака</th>
                                         <th>Решение оформил</th>
                                         <th>Дата перемещения</th>
@@ -864,6 +911,11 @@
                                                th:text="${item.fullNumber}">
                                                 500500007
                                             </a>
+                                        </td>
+
+                                        <td class="mono"
+                                            th:text="${item.placeLabel}">
+                                            —
                                         </td>
 
                                         <td th:text="${item.reason}">
@@ -936,6 +988,34 @@
             <span class="bvk-transfer-dialog__numbers-title">
                 Состав перемещения
             </span>
+
+            <!--
+                Панель «всем одно место» (V113): место вводят по каждой
+                позиции, но разгружают ячейки обычно на одну полку —
+                кнопка заполняет все поля разом, а дальше их можно
+                поправить поштучно.
+            -->
+            <div class="bvk-transfer-dialog__bulk">
+
+                <label for="bvkTransferPlaceAll">
+                    Место для всех позиций
+                </label>
+
+                <div class="bvk-transfer-dialog__bulk-row">
+
+                    <input type="text"
+                           id="bvkTransferPlaceAll"
+                           maxlength="50"
+                           autocomplete="off"
+                           placeholder="Например: стеллаж 3, полка 2">
+
+                    <button type="button"
+                            class="btn secondary compact"
+                            id="bvkTransferPlaceApply">
+                        Переместить все в одно место
+                    </button>
+                </div>
+            </div>
 
             <ul class="bvk-transfer-dialog__list"
                 id="bvkTransferDialogList"></ul>

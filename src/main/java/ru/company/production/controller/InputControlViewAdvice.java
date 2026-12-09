@@ -11,6 +11,7 @@ import ru.company.production.entity.Role;
 import ru.company.production.repository.UserRepository;
 import ru.company.production.service.InputControlComponentService;
 import ru.company.production.service.InputControlService;
+import ru.company.production.service.QuarantineReturnService;
 import ru.company.production.service.RepairKittingService;
 import ru.company.production.service.WorkshopStaffService;
 import ru.company.production.service.PendingDefectService;
@@ -46,6 +47,7 @@ import java.util.Locale;
  */
 @ControllerAdvice(assignableTypes = {
         InputControlController.class,
+        QuarantineReturnController.class,
         PendingDefectsController.class,
         /*
          * Журнал несерийных комплектующих рисует то же меню бюро,
@@ -73,6 +75,7 @@ public class InputControlViewAdvice {
     private final RepairKittingService repairKittingService;
     private final WorkshopStaffService staffService;
     private final PendingDefectService pendingDefectService;
+    private final QuarantineReturnService quarantineReturnService;
 
     @ModelAttribute
     public void addInputControlContext(
@@ -91,6 +94,14 @@ public class InputControlViewAdvice {
          * на анонимном запросе обернулось бы ошибкой Thymeleaf.
          */
         model.addAttribute("btkRepairKittingCount", 0L);
+
+        /*
+         * Пункт «Возврат в изолятор» есть только в меню бюро входного
+         * контроля, но атрибут проставляют и до проверки роли: th:if
+         * обращается к нему на любом экране, и отсутствие атрибута
+         * обернулось бы ошибкой Thymeleaf.
+         */
+        model.addAttribute("quarantineReturnCount", 0L);
 
         /*
          * Роль читается до счётчиков: очередь отбраковки общая для двух
@@ -151,6 +162,18 @@ public class InputControlViewAdvice {
             model.addAttribute(
                     "componentJournalCount",
                     componentJournalService.countUnprocessedImported()
+            );
+
+            /*
+             * Позиции, прошедшие контроль, но не принятые складом:
+             * цифра отвечает на вопрос «сколько номеров зависло между
+             * контролем и приёмкой». Видеть её нужно, не заходя в
+             * раздел, иначе номер висел бы между двумя разделами, и
+             * никто бы о нём не знал.
+             */
+            model.addAttribute(
+                    "quarantineReturnCount",
+                    quarantineReturnService.countCandidates()
             );
         }
 

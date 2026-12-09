@@ -40,6 +40,9 @@
     const dialog = document.getElementById('bvkTransferDialog');
     const dialogCount = document.getElementById('bvkTransferDialogCount');
     const dialogList = document.getElementById('bvkTransferDialogList');
+    const placeAllInput = document.getElementById('bvkTransferPlaceAll');
+    const placeApplyButton = document.getElementById('bvkTransferPlaceApply');
+    const placeFields = document.getElementById('bvkTransferPlaceFields');
     const reasonInput = document.getElementById('bvkTransferReasonInput');
     const reasonField = document.getElementById('bvkTransferReasonField');
     const dialogError = document.getElementById('bvkTransferDialogError');
@@ -139,14 +142,40 @@
             dialogCount.textContent = String(chosen.length);
         }
 
+        if (placeAllInput) {
+            placeAllInput.value = '';
+        }
+
         if (dialogList) {
             dialogList.textContent = '';
 
+            /*
+             * Напротив каждой позиции — поле места (V113): место
+             * задают поштучно, а ключ строки хранят на самом поле,
+             * чтобы подтверждение собрало пары без повторного поиска
+             * чекбокса.
+             */
             chosen.forEach((box) => {
                 const item = document.createElement('li');
 
-                item.className = 'bvk-transfer-dialog__item';
-                item.textContent = numberOf(box);
+                item.className = 'bvk-transfer-dialog__row';
+
+                const number = document.createElement('span');
+
+                number.className = 'bvk-transfer-dialog__row-number';
+                number.textContent = numberOf(box);
+
+                const place = document.createElement('input');
+
+                place.type = 'text';
+                place.className = 'bvk-transfer-dialog__row-place';
+                place.maxLength = 50;
+                place.autocomplete = 'off';
+                place.placeholder = 'Номер места';
+                place.dataset.cellKey = box.value || '';
+
+                item.appendChild(number);
+                item.appendChild(place);
                 dialogList.appendChild(item);
             });
         }
@@ -176,6 +205,66 @@
 
     if (openButton) {
         openButton.addEventListener('click', openDialog);
+    }
+
+    /*
+     * «Переместить все в одно место»: значение верхнего поля
+     * подставляют во все строки состава. Дальше поля правят поштучно —
+     * кнопка только избавляет от повторного ввода одного номера.
+     */
+    if (placeApplyButton) {
+        placeApplyButton.addEventListener('click', () => {
+            if (!dialogList) {
+                return;
+            }
+
+            const value = placeAllInput ? placeAllInput.value.trim() : '';
+
+            dialogList
+                .querySelectorAll('.bvk-transfer-dialog__row-place')
+                .forEach((input) => {
+                    input.value = value;
+                });
+        });
+    }
+
+    /*
+     * Перенос мест из окна в форму: окно лежит вне формы, и без
+     * скрытых полей введённые номера мест на сервер не уехали бы.
+     * Ключи и значения идут двумя параллельными списками, а сервер
+     * сопоставляет их по позиции.
+     */
+    function collectPlaces() {
+        if (!placeFields || !dialogList) {
+            return;
+        }
+
+        placeFields.textContent = '';
+
+        dialogList
+            .querySelectorAll('.bvk-transfer-dialog__row-place')
+            .forEach((input) => {
+                const key = input.dataset.cellKey || '';
+
+                if (!key) {
+                    return;
+                }
+
+                const keyField = document.createElement('input');
+
+                keyField.type = 'hidden';
+                keyField.name = 'placeKeys';
+                keyField.value = key;
+
+                const valueField = document.createElement('input');
+
+                valueField.type = 'hidden';
+                valueField.name = 'placeValues';
+                valueField.value = input.value.trim();
+
+                placeFields.appendChild(keyField);
+                placeFields.appendChild(valueField);
+            });
     }
 
     if (cancelButton) {
@@ -208,6 +297,8 @@
             if (reasonField) {
                 reasonField.value = reason;
             }
+
+            collectPlaces();
 
             closeDialog();
             FORM.submit();

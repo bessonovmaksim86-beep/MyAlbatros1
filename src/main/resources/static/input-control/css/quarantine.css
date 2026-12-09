@@ -317,9 +317,9 @@
 
 .bvk-transfer-dialog__list {
     display: flex;
-    flex-wrap: wrap;
+    flex-direction: column;
     gap: 6px;
-    max-height: 170px;
+    max-height: 210px;
     overflow-y: auto;
     margin: 0;
     padding: 10px;
@@ -329,15 +329,74 @@
     background: #f7f9fd;
 }
 
-.bvk-transfer-dialog__item {
-    padding: 4px 9px;
+/* Панель «всем одно место» над составом (V113). */
+.bvk-transfer-dialog__bulk {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.bvk-transfer-dialog__bulk label {
+    color: #2b3a55;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.bvk-transfer-dialog__bulk-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.bvk-transfer-dialog__bulk-row input {
+    flex: 1 1 200px;
+    min-width: 0;
+    padding: 8px 10px;
     border: 1px solid #cfd8e8;
-    border-radius: 7px;
-    background: #fff;
+    border-radius: 9px;
+    color: #1d2738;
+    font: inherit;
+    font-size: 14px;
+}
+
+.bvk-transfer-dialog__bulk-row input:focus {
+    outline: none;
+    border-color: #1f4f9c;
+    box-shadow: 0 0 0 3px rgba(31, 79, 156, .15);
+}
+
+/* Строка состава: номер ячейки и поле её места. */
+.bvk-transfer-dialog__row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.bvk-transfer-dialog__row-number {
+    flex: 0 0 auto;
+    min-width: 96px;
     color: #1d2738;
     font-family: "Consolas", "Menlo", monospace;
     font-size: 13px;
     font-weight: 600;
+}
+
+.bvk-transfer-dialog__row-place {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 6px 9px;
+    border: 1px solid #cfd8e8;
+    border-radius: 8px;
+    background: #fff;
+    color: #1d2738;
+    font: inherit;
+    font-size: 13px;
+}
+
+.bvk-transfer-dialog__row-place:focus {
+    outline: none;
+    border-color: #1f4f9c;
+    box-shadow: 0 0 0 3px rgba(31, 79, 156, .15);
 }
 
 .bvk-transfer-dialog__field {

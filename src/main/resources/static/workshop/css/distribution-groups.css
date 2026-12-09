@@ -380,19 +380,63 @@
     background: #fef2f2;
 }
 
+/*
+ * Датчик закреплен и уехал в конец списка без перезагрузки страницы.
+ * Короткая подсветка объясняет мастеру, куда делась карточка под
+ * курсором, и не даёт принять перестановку за сбой экрана.
+ */
+.item-card.is-just-assigned {
+    animation: item-card-moved 1.6s ease-out 1;
+}
+
+@keyframes item-card-moved {
+    from {
+        background: #e2f5ea;
+        box-shadow: 0 0 0 3px rgba(31, 122, 90, 0.25);
+    }
+    to {
+        background: #f4fbf7;
+        box-shadow: 0 0 0 0 rgba(31, 122, 90, 0);
+    }
+}
+
+/*
+ * Подпись датчика — ОДНОЙ строкой: дата плана, заказ, часы и исполнитель
+ * читаются поперёк карточки. Перенос ломал чтение — мастер сравнивал
+ * соседние карточки по колонкам, а не по строкам. При нехватке ширины
+ * строка сдвигается горизонтально.
+ */
+.item-card__meta {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: nowrap;
+    font-size: 12px;
+    color: #5b6f66;
+    white-space: nowrap;
+    overflow-x: auto;
+}
+
+/*
+ * Шапка карточки тоже держим строкой: серийник и наименование изделия
+ * стоят рядом, и перенос наименования на вторую строку отрывал бы его от
+ * номера, над которым принимается решение.
+ */
 .item-card__head {
     display: flex;
     align-items: baseline;
     justify-content: space-between;
     gap: 12px;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     margin-bottom: 10px;
+    overflow-x: auto;
 }
 
 .item-card__title {
     display: flex;
-    flex-direction: column;
-    gap: 2px;
+    flex-direction: row;
+    align-items: baseline;
+    gap: 8px;
     min-width: 0;
 }
 
@@ -401,23 +445,13 @@
     font-weight: 700;
     color: #17322a;
     font-variant-numeric: tabular-nums;
-    overflow-wrap: anywhere;
+    white-space: nowrap;
 }
 
 .item-card__name {
     font-size: 12px;
     color: #5b6f66;
     line-height: 1.35;
-    overflow-wrap: anywhere;
-}
-
-.item-card__meta {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
-    font-size: 12px;
-    color: #5b6f66;
     white-space: nowrap;
 }
 
@@ -718,4 +752,144 @@
 
 .instance-table tbody tr.is-blocked td:first-child {
     box-shadow: inset 3px 0 0 #d98324;
+}
+
+/* ------------------------------------------------------------
+   ПЕРЕЧЕНЬ ИЗДЕЛИЙ ДЛЯ ПАКЕТНОГО ДЕЙСТВИЯ
+
+   Один перечень на две половины переключателя: пакетное назначение
+   групповых ЗНП и пакетное снятие в «Распределённых работах» обычного
+   распределения. Поэтому правила лежат здесь, а не в group-znp.css —
+   тот файл на странице обычных работ не подключается, и разметка
+   осталась бы без стилей.
+
+   Перечень держится ОДНОЙ строкой. Изделие — короткая подпись
+   («Ячейка 31 · 50220028 · 7»), и сетка, в которой десятая ячейка
+   уезжала на вторую строку, заставляла мастера искать её прокруткой
+   панели: решение по операции принимается взглядом поперёк списка.
+   При нехватке ширины строка сдвигается горизонтально — переноса нет.
+
+   «Выделить все» — не изделие, а управление списком, поэтому стоит
+   отдельной строкой над перечнем: в одной строке с ним оно уезжало за
+   горизонт вместе с перечнем.
+   ------------------------------------------------------------ */
+
+.group-znp-checks {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 6px 10px;
+    margin-bottom: 12px;
+
+    overflow-x: auto;
+    padding-bottom: 2px;
+}
+
+.group-znp-check {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    padding: 6px 8px;
+    border-radius: 5px;
+    font-size: 12px;
+    color: #33463e;
+
+    /* Подпись изделия читается целиком: сжатие превратило бы перечень
+       в набор обрезанных номеров. */
+    flex: 0 0 auto;
+    white-space: nowrap;
+}
+
+.group-znp-check:hover {
+    background: #f2f6f4;
+}
+
+.group-znp-check input[type="checkbox"] {
+    flex: 0 0 auto;
+    width: 15px;
+    height: 15px;
+    accent-color: var(--workshop-accent, #ef7d00);
+    cursor: pointer;
+}
+
+.group-znp-check__serial {
+    font-weight: 600;
+    color: #1f3d33;
+}
+
+.group-znp-check__name {
+    color: #6b7c74;
+    white-space: nowrap;
+}
+
+.group-znp-check__executor {
+    font-size: 11px;
+    color: #1f8f5f;
+    white-space: nowrap;
+}
+
+/*
+ * Изделие уже закреплено за сотрудником: чекбокс недоступен, и строка
+ * читается как решённая, а не как ещё одна для отметки.
+ */
+.group-znp-check.is-assigned {
+    background: #f4fbf7;
+    color: #6b7c74;
+}
+
+.group-znp-check.is-assigned .group-znp-check__serial {
+    color: #4a5f57;
+}
+
+.group-znp-check.is-assigned:hover {
+    background: #f4fbf7;
+}
+
+.group-znp-check--all {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 8px;
+    margin-bottom: 6px;
+    padding-bottom: 6px;
+    font-weight: 600;
+    color: #1f3d33;
+    font-size: 12px;
+}
+
+.group-znp-check--all:hover {
+    background: none;
+}
+
+@media (max-width: 820px) {
+    /* Узкий экран перечень не переносит: строка остаётся строкой и
+       сдвигается горизонтально, только шрифт и отступы меньше. */
+    .group-znp-checks {
+        gap: 4px 8px;
+    }
+
+    .group-znp-check {
+        padding: 5px 6px;
+        font-size: 11px;
+    }
+}
+
+/*
+ * ============================================================
+ * Выполненная работа: факт рядом с планом
+ * ============================================================
+ *
+ * Карточка проведённой работы читается иначе, чем закреплённая: у неё
+ * есть дата факта, и сравнение с планом — главное, ради чего строка
+ * открыта. Опоздание выделяется рамкой, досрочная работа — наоборот,
+ * зелёной: она освободила день плана, и мастер вправе ставить туда
+ * новую работу.
+ */
+.item-card.is-completed {
+    border-color: rgba(18, 58, 46, 0.18);
+    background: #f7f9f8;
+}
+
+.item-card.is-completed.is-late {
+    border-color: rgba(185, 28, 28, 0.35);
+    background: #fef6f6;
 }

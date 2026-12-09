@@ -6,7 +6,9 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 import ru.company.production.entity.PendingDefect;
+import ru.company.production.entity.Role;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -103,6 +105,64 @@ public interface PendingDefectRepository
             where defect.decision is null
             """)
     Set<String> findAwaitingDecisionFullNumbers();
+
+    /*
+     * ============================================================
+     * Заявки по роли заявителя (раздел «Отбраковка» склада)
+     * ============================================================
+     *
+     * Источник заявки отдельным полем не заведён: её достаточно
+     * отличать по роли учётной записи заявителя — цеховая заявка
+     * оформляется мастером или руководителем цеха, складская кладовщиком
+     * или руководителем склада. Отдельная колонка разошлась бы с ролью
+     * при переводе сотрудника, а роль читается из той же строки.
+     */
+
+    /**
+     * Ожидающие решения заявки, оформленные сотрудниками перечисленных
+     * ролей: очередь раздела «Отбраковка» склада.
+     */
+    @Query("""
+            select defect
+            from PendingDefect defect
+            left join fetch defect.requestedBy requestedBy
+            left join fetch defect.productClassifier classifier
+            left join fetch defect.receivingBatch batch
+            where defect.decision is null
+              and requestedBy.role in :roles
+            order by defect.requestedAt asc, defect.id asc
+            """)
+    List<PendingDefect> findPendingByRequesterRoles(
+            @Param("roles") Collection<Role> roles
+    );
+
+    /** Решённые заявки тех же ролей — реестр раздела склада. */
+    @Query("""
+            select defect
+            from PendingDefect defect
+            left join fetch defect.requestedBy requestedBy
+            left join fetch defect.approvedBy approvedBy
+            left join fetch defect.productClassifier classifier
+            left join fetch defect.receivingBatch batch
+            where defect.decision is not null
+              and requestedBy.role in :roles
+            order by defect.approvedAt desc, defect.id desc
+            """)
+    List<PendingDefect> findResolvedByRequesterRoles(
+            @Param("roles") Collection<Role> roles
+    );
+
+    /**
+     * Ожидающих заявок перечисленных ролей — счётчик в боковом меню
+     * склада.
+     */
+    @Query("""
+            select count(defect.id)
+            from PendingDefect defect
+            where defect.decision is null
+              and defect.requestedBy.role in :roles
+            """)
+    long countPendingByRequesterRoles(@Param("roles") Collection<Role> roles);
 
     /*
      * ============================================================

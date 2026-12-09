@@ -59,6 +59,7 @@ class OperationControlParamServiceCellModeTest {
     @Mock private ProductSerialRepository productSerialRepo;
     @Mock private WorkshopDistributionService distributionService;
     @Mock private DeviceCellBindingService deviceBindingService;
+    @Mock private SystemBindingService systemBindingService;
 
     private OperationControlParamService service;
 
@@ -81,7 +82,8 @@ class OperationControlParamServiceCellModeTest {
                 productionItemRepo,
                 productSerialRepo,
                 distributionService,
-                deviceBindingService
+                deviceBindingService,
+                systemBindingService
         );
     }
 

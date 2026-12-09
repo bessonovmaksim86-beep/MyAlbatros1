@@ -28,11 +28,61 @@
             Группа брака <span th:text="${title}">1</span>
         </span>
 
-        <button type="button"
-                class="btn secondary compact"
-                data-bvk-remove-group>
-            Убрать группу
-        </button>
+        <!--
+            Окончательный брак (V114): позиция больше ни в какой работе
+            не участвует.
+
+            Кнопка-переключатель, а не третье решение в перечислении:
+            маршрут у такой ячейки обычный — изолятор брака, — поэтому
+            отдельного исхода в справочнике решений нет и быть не может
+            (CHECK колонки держит два значения). Отметка лишь добавляет
+            пометку, которую читают изолятор и паспорт.
+
+            Скрытое поле несёт значение: кнопка меняет его, а сервис по
+            нему сам подставляет решение «перемещение в изолятор».
+        -->
+        <span class="bvk-group__head-actions">
+
+            <input type="hidden"
+                   th:name="'defectGroups[' + ${idx} + '].finalScrap'"
+                   th:id="'bvkGroupFinal_' + ${idx}"
+                   th:value="${groupForm != null and groupForm.finalScrap}
+                       ? 'true' : 'false'">
+
+            <button type="button"
+                    class="btn danger compact"
+                    data-bvk-final-scrap
+                    aria-pressed="false">
+                Окончательный брак
+            </button>
+
+            <button type="button"
+                    class="btn secondary compact"
+                    data-bvk-remove-group>
+                Убрать группу
+            </button>
+
+        </span>
+
+    </div>
+
+    <!--
+        Пометка окончательного брака: её текст сервис пишет в группу
+        («ОКОНЧАТЕЛЬНЫЙ БРАК!!!» и причина), и здесь он показывается тем
+        же содержимым, чтобы контролёр видел запись до сохранения.
+    -->
+    <div class="bvk-group__final"
+         th:id="'bvkGroupFinalNote_' + ${idx}"
+         hidden>
+
+        <strong>ОКОНЧАТЕЛЬНЫЙ БРАК!!!</strong>
+
+        <span th:id="'bvkGroupFinalReason_' + ${idx}"></span>
+
+        <small>
+            Ячейка или комплектация больше ни в какой работе не участвует:
+            позиция ляжет в изолятор брака с этой пометкой
+        </small>
 
     </div>
 
@@ -95,13 +145,15 @@
             <input type="text"
                    th:id="'bvkGroupCustomText_' + ${idx}"
                    th:name="'defectGroups[' + ${idx} + '].customReasonText'"
-                   maxlength="500"
+                   maxlength="1000"
                    th:value="${groupForm != null ? groupForm.customReasonText : ''}"
                    placeholder="Например: отсутствие маркировки на корпусе">
 
             <span class="bvk-field__hint">
-                Введённое написание попадёт в справочник причин и будет
-                предлагаться при следующих проверках
+                Не более 1000 символов. Введённое написание попадёт в
+                справочник причин и будет предлагаться при следующих
+                проверках; в справочник уходит начало записи, а полная
+                формулировка сохраняется в карточке проверки
             </span>
 
         </div>

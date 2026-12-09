@@ -106,6 +106,17 @@ public class QuarantineTransfer {
     @Column(name = "reason", nullable = false, length = 500)
     private String reason;
 
+    /*
+     * Номер места, куда ячейку кладут после выноса из изолятора
+     * (стеллаж, полка), — V113.
+     *
+     * NULL допустим: строки, проведённые до появления поля, места не
+     * имеют, да и новое перемещение место не обязано иметь — его
+     * задают по каждой позиции или всей пачке сразу.
+     */
+    @Column(name = "place", length = 50)
+    private String place;
+
     /* Кто и когда переместил ячейку из изолятора. */
     @ManyToOne(
             fetch = FetchType.LAZY,
@@ -188,6 +199,12 @@ public class QuarantineTransfer {
     @Transient
     public String getTransferredByLabel() {
         return userNameOf(transferredBy);
+    }
+
+    /** Номер места для перечня: пустое значение читается прочерком. */
+    @Transient
+    public String getPlaceLabel() {
+        return place == null || place.isBlank() ? "—" : place;
     }
 
     @Transient

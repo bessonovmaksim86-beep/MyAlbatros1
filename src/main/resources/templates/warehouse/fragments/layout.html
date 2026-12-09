@@ -124,6 +124,38 @@
             </a>
 
             <!--
+                Отбраковка позиции: заявка в изолятор брака.
+
+                Пункт стоит сразу после реестра наличия: бракуют то,
+                что кладовщик только что увидел на полке. Заявку
+                решает бюро контроля, поэтому до вердикта позиция
+                остаётся в наличии, а счётчик показывает, сколько
+                заявок склада ещё ждёт решения.
+            -->
+            <a class="warehouse-navigation__item"
+               th:classappend="${activePage == 'scrap'} ? ' is-active' : ''"
+               th:href="@{/warehouse/scrap}"
+               title="Отбраковка позиции склада: заявка на перемещение в изолятор брака"
+                  data-help="Отбраковка: кладовщик или руководитель склада берёт свободную позицию из наличия и оформляет заявку на перемещение в изолятор брака.&#10;Как провести:&#10;1) Отметьте позиции в перечне свободного состава (или впишите номер).&#10;2) Укажите причину и этап, затем «Оформить заявку».&#10;3) Заявку решает бюро входного или технического контроля: подтверждённый брак уходит в изолятор, отклонённый остаётся на складе.&#10;Счётчик у пункта — заявки склада, ожидающие вердикта бюро.">
+
+                <span class="warehouse-navigation__icon">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M12 2 2 21h20L12 2Zm0 4.6 6.4 12.4H5.6L12 6.6ZM11 10v4h2v-4h-2Zm0 5v2h2v-2h-2Z"/>
+                    </svg>
+                </span>
+
+                <span class="warehouse-navigation__text">
+                    Отбраковка
+                </span>
+
+                <span class="warehouse-navigation__badge"
+                      th:if="${scrapPendingCount != null and scrapPendingCount > 0}"
+                      th:text="${scrapPendingCount > 99 ? '99+' : scrapPendingCount}">
+                    1
+                </span>
+            </a>
+
+            <!--
                 Поиск номера: повреждённая QR-этикетка.
 
                 Счётчика у пункта нет намеренно: раздел ничего не
@@ -148,6 +180,13 @@
             </a>
 
             <a class="warehouse-navigation__item warehouse-dropdown-trigger"
+               th:with="subassemblyBadge=${
+                   (pendingReceivingCount ?: 0)
+                   + (awaitingAcceptanceCount ?: 0)
+                   + (quarantineSubassemblyCount ?: 0)
+                   + (znpCellAcceptanceCount ?: 0)
+                   + (subassemblyKittingCount ?: 0)
+               }"
                th:classappend="${subassemblyActive} ? ' is-active' : ''"
                href="#"
                aria-expanded="false"
@@ -163,6 +202,12 @@
 
                 <span class="warehouse-navigation__text">
                     Подсборки
+                </span>
+
+                <span class="warehouse-navigation__badge"
+                      th:if="${subassemblyBadge > 0}"
+                      th:text="${subassemblyBadge > 99 ? '99+' : subassemblyBadge}">
+                    3
                 </span>
 
                 <span class="warehouse-navigation__chevron" aria-hidden="true">
@@ -279,6 +324,12 @@
                 самого раздела.
             -->
             <a class="warehouse-navigation__item warehouse-dropdown-trigger"
+               th:with="kittingBadge=${
+                   (kittingZnpCount ?: 0)
+                   + (kittingPlainCount ?: 0)
+                   + (kittingSemiCount ?: 0)
+                   + (instrumentKittingCount ?: 0)
+               }"
                th:classappend="${kittingActive} ? ' is-active' : ''"
                href="#"
                aria-expanded="false"
@@ -294,6 +345,12 @@
 
                 <span class="warehouse-navigation__text">
                     Комплектование
+                </span>
+
+                <span class="warehouse-navigation__badge"
+                      th:if="${kittingBadge > 0}"
+                      th:text="${kittingBadge > 99 ? '99+' : kittingBadge}">
+                    4
                 </span>
 
                 <span class="warehouse-navigation__chevron" aria-hidden="true">
@@ -409,6 +466,12 @@
                     Приборы
                 </span>
 
+                <span class="warehouse-navigation__badge"
+                      th:if="${deviceAcceptanceCount != null and deviceAcceptanceCount > 0}"
+                      th:text="${deviceAcceptanceCount > 99 ? '99+' : deviceAcceptanceCount}">
+                    1
+                </span>
+
                 <span class="warehouse-navigation__chevron" aria-hidden="true">
                     <svg viewBox="0 0 24 24">
                         <path d="M7 10l5 5 5-5Z"/>
@@ -463,6 +526,12 @@
 
                 <span class="warehouse-navigation__text">
                     Ячейки
+                </span>
+
+                <span class="warehouse-navigation__badge"
+                      th:if="${quarantineCellCount != null and quarantineCellCount > 0}"
+                      th:text="${quarantineCellCount > 99 ? '99+' : quarantineCellCount}">
+                    1
                 </span>
 
                 <span class="warehouse-navigation__chevron" aria-hidden="true">
@@ -728,6 +797,8 @@
     <link rel="stylesheet" th:href="@{/css/notifications.css}">
     <link rel="stylesheet" th:href="@{/css/app-help.css}">
     <script th:src="@{/warehouse/js/common.js}"></script>
+    <!-- Меню прокручивается внутри себя: активный пункт не уходит за край -->
+    <script th:src="@{/js/sidebar-scroll.js}"></script>
     <!-- Прокрутка страницы в виде датчика ДУУ2М: один большой поплавок -->
     <script th:src="@{/js/float-scroll.js}"></script>
     <!-- Фоновая проверка счётчиков: звук + тосты при приросте -->

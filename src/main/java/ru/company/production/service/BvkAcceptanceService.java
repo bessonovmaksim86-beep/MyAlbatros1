@@ -66,6 +66,15 @@ public class BvkAcceptanceService {
     private final InputControlDefectGroupRepository groupRepository;
     private final ProductSerialRepository serialRepository;
     private final SerialMovementJournalService journal;
+
+    /*
+     * Изолятор брака (V114): позицию, возвращённую в изолятор решением
+     * бюро, склад принять не вправе — она уже не лежит под контролем в
+     * ожидании приёмки. Заявка на приёмку обязана пересчитываться по
+     * факту: и состав, и количество, иначе кладовщик принимал бы то,
+     * что бюро уже убрало с полки.
+     */
+    private final QuarantineTransferService quarantineTransferService;
     /**
      * Партии, вернувшиеся от БВК, с числом забракованных ячеек.
      *
@@ -90,12 +99,30 @@ public class BvkAcceptanceService {
                         ))
         );
 
-        return batches.stream()
-                .map(batch -> new AcceptanceBatchView(
-                        batch,
-                        defects.getOrDefault(batch.getId(), Set.of()).size()
-                ))
-                .toList();
+        /*
+         * Позиции изолятора брака (V114): возвращённую бюро позицию
+         * склад принять не вправе, и партия, у которой так ушёл весь
+         * состав, работы кладовщику уже не даёт.
+         */
+        Set<String> quarantined = quarantineTransferService
+                .findActiveQuarantineNumbers();
+
+        List<AcceptanceBatchView> views = new ArrayList<>(batches.size());
+
+        for (CellReceivingBatch batch : batches) {
+
+            Set<String> defective =
+                    defects.getOrDefault(batch.getId(), Set.of());
+
+            long isolated = batch.fullNumbers().stream()
+                    .filter(quarantined::contains)
+                    .filter(number -> !defective.contains(number))
+                    .count();
+
+            views.add(new AcceptanceBatchView(batch, defective.size(), isolated));
+        }
+
+        return views;
     }
 
     /**
@@ -138,8 +165,17 @@ public class BvkAcceptanceService {
                 Map.of(batchId, batch.fullNumbers())
         ).getOrDefault(batchId, Set.of());
 
+        /*
+         * Состав заявки на приёмку пересчитывается по факту: номера,
+         * которые бюро уже убрало в изолятор брака, складу не
+         * предлагаются.
+         */
+        Set<String> quarantined = quarantineTransferService
+                .findActiveQuarantineNumbers();
+
         List<String> availableNumbers = batch.fullNumbers().stream()
                 .filter(number -> !defectNumbers.contains(number))
+                .filter(number -> !quarantined.contains(number))
                 .toList();
 
         return new AcceptanceView(
@@ -212,8 +248,17 @@ public class BvkAcceptanceService {
 
         Set<String> batchNumbers = new LinkedHashSet<>(batch.fullNumbers());
 
+        /*
+         * Позиции, которые бюро уже вернуло в изолятор брака, из
+         * состава приёмки выпадают: проводить их нельзя, и склад не
+         * должен видеть их в заявке.
+         */
+        Set<String> quarantined = quarantineTransferService
+                .findActiveQuarantineNumbers();
+
         List<String> availableNumbers = batchNumbers.stream()
                 .filter(number -> !defectNumbers.contains(number))
+                .filter(number -> !quarantined.contains(number))
                 .toList();
 
         if (availableNumbers.isEmpty()) {
@@ -234,7 +279,8 @@ public class BvkAcceptanceService {
             );
         }
 
-        String problem = validate(batch, batchNumbers, availableNumbers, chosen);
+        String problem = validate(
+                batch, batchNumbers, availableNumbers, quarantined, chosen);
 
         if (problem != null) {
             return InputControlResult.rejected(problem);
@@ -319,7 +365,22 @@ public class BvkAcceptanceService {
     private static String validate(CellReceivingBatch batch,
                                    Set<String> batchNumbers,
                                    List<String> availableNumbers,
+                                   Set<String> quarantined,
                                    List<String> chosen) {
+
+        /*
+         * Изолятор проверяют первым: номер из партии, но убранный
+         * бюро в брак, — не опечатка, а позиция, которую склад уже не
+         * принимает, и оператор обязан увидеть именно это.
+         */
+        List<String> isolated = chosen.stream()
+                .filter(quarantined::contains)
+                .toList();
+
+        if (!isolated.isEmpty()) {
+            return "Эти позиции возвращены в изолятор брака и на склад "
+                    + "не принимаются: " + join(isolated);
+        }
 
         List<String> defective = chosen.stream()
                 .filter(number -> !availableNumbers.contains(number))
@@ -473,12 +534,21 @@ public class BvkAcceptanceService {
      */
     public record AcceptanceBatchView(
             CellReceivingBatch batch,
-            int defectCount
+            int defectCount,
+            long isolatedCount
     ) {
 
-        /** Ячеек вернётся на склад: партия за вычетом брака. */
+        /**
+         * Ячеек вернётся на склад: партия за вычетом брака и позиций,
+         * убранных в изолятор.
+         *
+         * Изолятор вычитается наравне с браком: возвращённую бюро
+         * позицию склад принять не вправе, и считать её в заявке
+         * значило бы звать кладовщика за работой, которой нет.
+         */
         public int getAvailableCount() {
-            return Math.max(batch.getQuantity() - defectCount, 0);
+            return (int) Math.max(
+                    batch.getQuantity() - defectCount - isolatedCount, 0);
         }
 
         /**
@@ -514,6 +584,11 @@ public class BvkAcceptanceService {
             return fullyRejected()
                     ? "Оприходовано (все ячейки переведены в брак)"
                     : batch.getStatusLabel();
+        }
+
+        /** Позиций, убранных в изолятор брака, — подпись строки. */
+        public long getIsolatedCount() {
+            return isolatedCount;
         }
     }
 

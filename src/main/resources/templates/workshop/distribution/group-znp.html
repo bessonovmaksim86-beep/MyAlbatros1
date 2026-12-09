@@ -495,7 +495,8 @@
                                                                         <form th:unless="${op.hasNoExecutor() or op.completed()}"
                                                                               th:action="@{/workshop/distribution/group-znp/assign}"
                                                                               method="post"
-                                                                              class="group-assign-form">
+                                                                              class="group-assign-form"
+                                                                              th:data-planned-date="${op.plannedDate()}">
 
                                                                             <input th:if="${_csrf != null}"
                                                                                    type="hidden"
@@ -527,6 +528,7 @@
 
                                                                                 <label class="executor-option"
                                                                                        th:each="e : ${op.executors()}"
+                                                                                       th:data-executor-id="${e.id()}"
                                                                                        th:classappend="${e.absent()}
                                                                                            ? ' is-absent'
                                                                                            : (${e.overloaded()}
@@ -597,10 +599,20 @@
 
                                                                         </form>
 
-                                                                        <form th:if="${op.assigned() and !op.completed()}"
+                                                                        <!--
+                                                                            Форма снятия рисуется и для
+                                                                            неназначенной работы, но
+                                                                            скрытой: закрепляя работу
+                                                                            запросом, мастер обязан
+                                                                            получить возможность тут же
+                                                                            её снять, не дожидаясь
+                                                                            обновления экрана.
+                                                                        -->
+                                                                        <form th:unless="${op.completed()}"
                                                                               th:action="@{/workshop/distribution/group-znp/unassign}"
                                                                               method="post"
-                                                                              class="inline-form">
+                                                                              class="inline-form"
+                                                                              th:hidden="${!op.assigned()}">
 
                                                                             <input th:if="${_csrf != null}"
                                                                                    type="hidden"
@@ -773,7 +785,8 @@
                                         <form th:unless="${batch.hasNoExecutor()}"
                                               th:action="@{/workshop/distribution/group-znp/assign}"
                                               method="post"
-                                              class="group-assign-form">
+                                              class="group-assign-form"
+                                              th:data-planned-date="${batch.plannedDate()}">
 
                                             <input th:if="${_csrf != null}"
                                                    type="hidden"
@@ -784,21 +797,23 @@
                                                    name="weeks"
                                                    th:value="${weeks}">
 
+                                            <label class="group-znp-check group-znp-check--all">
+
+                                                <input type="checkbox"
+                                                       th:attr="data-target=${orderStat.index} + '-' + ${batchStat.index}"
+                                                       onchange="toggleAllForBatch(this)">
+
+                                                <span>Выделить все</span>
+
+                                            </label>
+
                                             <div class="group-znp-checks"
                                                  th:id="'znp-checks-' + ${orderStat.index} + '-' + ${batchStat.index}">
 
-                                                <label class="group-znp-check group-znp-check--all">
-
-                                                    <input type="checkbox"
-                                                           th:attr="data-target=${orderStat.index} + '-' + ${batchStat.index}"
-                                                           onchange="toggleAllForBatch(this)">
-
-                                                    <span>Выделить все</span>
-
-                                                </label>
-
                                                 <label class="group-znp-check"
-                                                       th:each="assign : ${batch.assignRows()}">
+                                                       th:each="assign : ${batch.assignRows()}"
+                                                       th:classappend="${assign.assigned()}
+                                                           ? ' is-assigned'">
 
                                                     <input type="checkbox"
                                                            name="rowId"
@@ -848,6 +863,7 @@
 
                                                 <label class="executor-option"
                                                        th:each="e : ${batch.executors()}"
+                                                       th:data-executor-id="${e.id()}"
                                                        th:classappend="${e.absent()}
                                                            ? ' is-absent'
                                                            : (${e.overloaded()}
@@ -959,6 +975,8 @@
         : ~{workshop/fragments/layout :: commonScripts}">
 </th:block>
 
+<script th:src="@{/workshop/js/distribution-quiet.js}"></script>
+
 <script>
 /*
  * Раскрытие списка ячеек заказа.
@@ -1052,6 +1070,223 @@ function validateAssign(form) {
     }
 
     return true;
+}
+
+/*
+ * Закрепление работы группового заказа без перезагрузки экрана.
+ *
+ * Мастер ведёт операцию ячейку за ячейкой, и переход после каждого
+ * «Назначить» сворачивал раскрытия заказа и ячейки, отбрасывая его к
+ * началу списка. Здесь решение уходит запросом: раскрытия остаются
+ * открытыми, работа получает подпись исполнителя, а часы загрузки под
+ * следующими выборами пересчитывает ответ сервера. Общая часть — запрос,
+ * ответы и пересчёт — в distribution-quiet.js. Без JavaScript форма
+ * отправляется по-старому, через редирект.
+ */
+document.addEventListener('submit', function (event) {
+    var form = event.target;
+
+    if (!form.classList || !form.classList.contains('group-assign-form')) {
+        return;
+    }
+
+    var operation = form.closest('.group-znp-op');
+    var batch = form.closest('.group-znp-batch__op');
+
+    if (!operation && !batch) {
+        return;
+    }
+
+    event.preventDefault();
+
+    /*
+     * Отметки собираются до отправки: после ответа сервера чекбоксы уже
+     * не скажут, какие ячейки закреплялись этим нажатием.
+     */
+    var boxes = [];
+
+    if (batch) {
+        var marked = form.querySelectorAll(
+            'input[type="checkbox"][name="rowId"]:checked');
+
+        for (var i = 0; i < marked.length; i++) {
+            boxes.push(marked[i]);
+        }
+    }
+
+    DistributionQuiet.send(form)
+        .then(function (data) {
+            if (operation) {
+                markOperationAssigned(operation, data.executorLabel);
+            }
+
+            if (batch) {
+                markBatchAssigned(batch, form, boxes, data.executorLabel);
+            }
+        })
+        .catch(function () {
+            /* Причину отказа уже показывает экран: второй раз не нужно. */
+        });
+});
+
+/*
+ * Операция ячейки переходит в закреплённые тем же разрезом, что и
+ * серверная разметка: выбор сотрудников убран, бейдж называет человека,
+ * форма снятия становится доступной — иначе мастер остался бы с
+ * закреплённой работой, которую можно снять только обновив экран.
+ */
+function markOperationAssigned(block, executorLabel) {
+    var form = block.querySelector('form.group-assign-form');
+
+    if (form) {
+        form.remove();
+    }
+
+    var unassign = block.querySelector('form.inline-form');
+
+    if (unassign) {
+        unassign.hidden = false;
+    }
+
+    var badge = block.querySelector('.group-znp-op__badge');
+
+    if (badge) {
+        badge.textContent = '';
+
+        var status = document.createElement('span');
+        status.className = 'group-znp-status group-znp-status--part';
+        status.textContent = executorLabel || 'назначена';
+        badge.appendChild(status);
+    }
+
+    /* Строка ячейки называет исполнителя текущей работы — она рядом. */
+    var panelRow = block.closest('tr.group-znp-cell-panel-row');
+    var cellRow = panelRow ? panelRow.previousElementSibling : null;
+
+    if (cellRow && cellRow.classList.contains('group-znp-cell-row')) {
+        var executor = cellRow.querySelector('.cell-znp-executor');
+
+        if (executor && !executor.querySelector('.group-znp-status--done')) {
+            executor.textContent = executorLabel || 'назначено';
+        }
+    }
+
+    flash(block);
+}
+
+/*
+ * Пакетное назначение оставляет форму живой: следующей группой ячеек
+ * мастер распорядится сразу. Закреплённые ячейки снимаются с отметки и
+ * блокируются — их перекладывают только через «Снять назначение», — и
+ * бейдж операции пересчитывается по оставшимся отметкам.
+ */
+function markBatchAssigned(batch, form, boxes, executorLabel) {
+    var checks = form.querySelector('.group-znp-checks');
+
+    for (var i = 0; i < boxes.length; i++) {
+        var box = boxes[i];
+
+        box.checked = false;
+        box.disabled = true;
+
+        var label = box.closest('label');
+
+        if (!label) {
+            continue;
+        }
+
+        label.classList.add('is-assigned');
+
+        if (!label.querySelector('.group-znp-check__executor')) {
+            var name = document.createElement('span');
+            name.className = 'group-znp-check__executor';
+            name.textContent = executorLabel || 'назначено';
+            label.appendChild(name);
+        }
+
+        /*
+         * Закреплённая ячейка уезжает в конец списка — она уже не
+         * отмечается, и держать её среди нерешённых означало бы искать
+         * нужную среди готовых. Отметка «выделить все» остаётся первой:
+         * она не ячейка, а управление.
+         */
+        if (checks) {
+            checks.appendChild(label);
+        }
+    }
+
+    var master = form.querySelector('.group-znp-check--all input');
+
+    if (master) {
+        master.checked = false;
+    }
+
+    refreshBatchBadge(batch);
+    flash(batch);
+}
+
+/*
+ * Подпись распределения операции считается по тем же признакам, что и на
+ * сервере: ни одной закреплённой — «распределить», все — «распределено»,
+ * иначе «частично». Расхождение мастер прочитал бы как два разных смысла
+ * одного слова в одном бейдже.
+ */
+function refreshBatchBadge(batch) {
+    var badge = batch.querySelector('.group-znp-batch__head .group-znp-status');
+
+    if (!badge) {
+        return;
+    }
+
+    var boxes = batch.querySelectorAll(
+        'input[type="checkbox"][name="rowId"]');
+
+    var total = boxes.length;
+    var assigned = 0;
+
+    for (var i = 0; i < boxes.length; i++) {
+        if (boxes[i].disabled) {
+            assigned++;
+        }
+    }
+
+    var label = 'нет ячеек';
+
+    if (total > 0) {
+        label = assigned === 0
+            ? 'распределить'
+            : (assigned === total ? 'распределено' : 'частично');
+    }
+
+    badge.textContent = label;
+    badge.className = 'group-znp-status ' + badgeModifier(label);
+}
+
+/** Тот же ряд модификаторов, что даёт бейджу сервер. */
+function badgeModifier(label) {
+    if (label === 'распределить') {
+        return 'group-znp-status--todo';
+    }
+
+    if (label === 'частично') {
+        return 'group-znp-status--part';
+    }
+
+    if (label === 'распределено') {
+        return 'group-znp-status--done';
+    }
+
+    return 'group-znp-status--empty';
+}
+
+/*
+ * Короткая подсветка изменённого блока: экран не перезагружался, и без
+ * неё перестановка выглядела бы сбоем, а не принятым решением.
+ */
+function flash(block) {
+    block.classList.remove('is-just-assigned');
+    void block.offsetWidth;
+    block.classList.add('is-just-assigned');
 }
 
 /*

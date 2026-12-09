@@ -22,6 +22,7 @@ import ru.company.production.entity.RepairOrder;
 import ru.company.production.entity.RepairOrderType;
 import ru.company.production.repository.UserRepository;
 import ru.company.production.service.QualityService;
+import ru.company.production.service.QuarantineTransferService;
 
 import java.util.List;
 
@@ -50,6 +51,7 @@ import java.util.List;
 public class QualityController {
 
     private final QualityService qualityService;
+    private final QuarantineTransferService quarantineTransferService;
     private final UserRepository userRepository;
 
     /** Главная страница модуля: сводка службы и переход к разбору. */
@@ -94,6 +96,17 @@ public class QualityController {
 
         model.addAttribute("activePage", "quarantine");
         model.addAttribute("cells", qualityService.findCells(filter));
+
+        /*
+         * Места переданных на склад ячеек (V113): строка изолятора
+         * остаётся видимой до приёмки складом, и место, указанное бюро
+         * при перемещении, обязано читаться и здесь — по нему ищут,
+         * где ячейка лежит.
+         */
+        model.addAttribute(
+                "transferPlaces",
+                quarantineTransferService.findPendingPlaces()
+        );
         model.addAttribute("filterKind", filter.kind());
         model.addAttribute("filterClassifierId", filter.classifierId());
         model.addAttribute("filterReasonId", filter.reasonId());

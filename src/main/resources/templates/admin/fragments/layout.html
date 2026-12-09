@@ -399,6 +399,8 @@
 <th:block th:fragment="commonScripts">
     <link rel="stylesheet" th:href="@{/css/notifications.css}">
     <script th:src="@{/admin/js/common.js}"></script>
+    <!-- Меню прокручивается внутри себя: активный пункт не уходит за край -->
+    <script th:src="@{/js/sidebar-scroll.js}"></script>
     <!-- Прокрутка страницы в виде датчика ДУУ2М: один большой поплавок -->
     <script th:src="@{/js/float-scroll.js}"></script>
     <!-- Фоновая проверка счётчиков: звук + тосты при приросте -->

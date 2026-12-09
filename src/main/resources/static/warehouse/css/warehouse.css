@@ -212,8 +212,32 @@ body {
     gap: 6px;
 
     min-height: 0;
+    padding-right: 2px;
     overflow-x: hidden;
     overflow-y: auto;
+
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.32) transparent;
+    overscroll-behavior: contain;
+}
+
+/*
+ * Пункты меню не сжимаются при нехватке высоты. Раньше flex
+ * ужимал открытое подменю, а его overflow: hidden срезал нижние
+ * строки — на невысоких экранах пункт оставался без текста.
+ * Теперь меню прокручивается целиком, а не «съедает» пункты.
+ */
+.warehouse-navigation > * {
+    flex: 0 0 auto;
+}
+
+.warehouse-navigation::-webkit-scrollbar {
+    width: 6px;
+}
+
+.warehouse-navigation::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.3);
+    border-radius: 3px;
 }
 
 .warehouse-navigation__item {
@@ -223,7 +247,7 @@ body {
     align-items: center;
 
     box-sizing: border-box;
-    width: 266px;
+    width: 100%;
     min-height: 48px;
     padding: 10px 13px;
 
@@ -276,6 +300,39 @@ body {
     width: 21px;
     height: 21px;
     fill: currentColor;
+}
+
+/*
+ * Круглый бейдж на иконке: сколько задач ждёт в разделе. Живёт
+ * поверх иконки и остаётся видимым в свёрнутом меню, где текст
+ * пункта скрыт, — по нему видно, что работа есть, без раскрытия.
+ */
+.warehouse-navigation__badge {
+    position: absolute;
+    top: 4px;
+    left: 26px;
+    z-index: 1;
+
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+
+    box-sizing: border-box;
+    min-width: 17px;
+    height: 17px;
+    padding: 0 4px;
+
+    color: #ffffff;
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 1;
+    letter-spacing: 0;
+
+    background: #e44c4c;
+    border-radius: 9px;
+    box-shadow: 0 0 0 2px var(--warehouse-sidebar-background-dark);
+
+    pointer-events: none;
 }
 
 .warehouse-navigation__text {
@@ -389,8 +446,20 @@ body {
 }
 
 .warehouse-submenu.is-open {
-    max-height: 420px;
+    /* Запас на крупный системный шрифт и масштаб 150 %: пять
+       подпунктов не должны упираться в предел и обрезаться. */
+    max-height: 640px;
     opacity: 1;
+}
+
+/*
+ * Свёрнутое меню показывает только иконки: открытое подменю не
+ * занимает высоту, иначе оно растягивало навигацию и вытесняло
+ * нижние пункты. Счётчик задачи при этом остаётся на иконке.
+ */
+.warehouse-sidebar:not(:hover):not(:focus-within) .warehouse-submenu.is-open {
+    max-height: 0;
+    opacity: 0;
 }
 
 .warehouse-submenu__item {
@@ -400,7 +469,7 @@ body {
     align-items: center;
 
     box-sizing: border-box;
-    width: 266px;
+    width: 100%;
     min-height: 38px;
     padding: 6px 13px 6px 36px;
 
@@ -479,7 +548,7 @@ body {
     gap: 10px;
 
     box-sizing: border-box;
-    width: 266px;
+    width: 100%;
     min-height: 42px;
     padding: 10px 13px;
 
@@ -1602,6 +1671,41 @@ body {
     .warehouse-scan-input .btn {
         width: 100%;
         height: 44px;
+    }
+}
+
+/*
+ * Низкий экран (ноутбук 768 px, системный масштаб 125–150 %):
+ * бренд уступает высоту навигации, чтобы пункты помещались без
+ * прокрутки. Если и тогда не хватает — меню прокручивается.
+ */
+@media (max-height: 820px) {
+    .warehouse-sidebar .department-brand {
+        flex-basis: 116px;
+        height: 116px;
+    }
+
+    .warehouse-sidebar .department-brand__logo {
+        height: 44px;
+        margin-bottom: 8px;
+    }
+
+    .warehouse-sidebar:hover .department-brand__logo,
+    .warehouse-sidebar:focus-within .department-brand__logo {
+        height: 44px;
+        padding: 5px 10px;
+    }
+
+    .warehouse-sidebar__note {
+        display: none;
+    }
+
+    .warehouse-sidebar__divider {
+        margin-bottom: 10px;
+    }
+
+    .warehouse-sidebar__footer {
+        padding-top: 8px;
     }
 }
 

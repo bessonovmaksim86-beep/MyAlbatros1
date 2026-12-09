@@ -528,10 +528,29 @@ public class ReworkReturnService {
     /**
      * Отправить изделие на доработку в предшествующий цех.
      *
-     * Снятие касается только работ своего цеха: раз изделие уходит
-     * назад по маршруту, свой этап цех перестаёт считать пройденным,
-     * а чужие закрытые работы он снимать не вправе — за них отвечает
-     * тот, кто их делал.
+     * <p>Отправка назад отзывает не только работы своего цеха: изделие
+     * возвращается на участок предшественника, и его проведённые
+     * операции обязаны снова стать непроведёнными. Иначе предшествующий
+     * цех не получил бы работу в распределение, а свой цех провёл бы
+     * свои операции над изделием, которое никто не переделывал, — и
+     * передал бы его в БТК по прежнему факту.
+     *
+     * <p>Поэтому снимается весь участок маршрута начиная с операций
+     * предшествующего цеха: его строки и всё, что идёт после них,
+     * включая работы своего цеха и контроль. Раньше предшественника
+     * маршрут не трогается — те операции изделие прошло и переделывать
+     * их незачем.
+     *
+     * <p>Снятая строка возвращается в распределение новой датой и без
+     * закрепления: исполнитель и рабочее место снимаются, иначе работа
+     * осталась бы за прежним человеком с прошедшей датой и выпала бы
+     * из горизонта распределения.
+     *
+     * <p>Проведение своих операций до переделки предшественника
+     * блокируется двумя правилами: зависимостями маршрута (открытая
+     * строка предшественника держит преемника) и открытым возвратом
+     * на строках предшественника, который блокирует весь экземпляр,
+     * кроме самих возвращённых строк.
      */
     @Transactional
     public String sendToPredecessor(List<Long> rowIds,
@@ -547,10 +566,20 @@ public class ReworkReturnService {
         List<Long> scope = staffService.unitScope(supervisor);
 
         /*
-         * Владелец участка: только владелец может отправить изделие
-         * в предшествующий цех.
+         * Владелец участка: отправить изделие назад вправе только тот
+         * цех, чей участок идёт последним перед точкой возврата.
+         * Предшественник обязан быть цехом — склад переделку не
+         * выполняет, и отправлять ему нечего.
          */
-        assertOwner(chosen.get(0), scope);
+        ReworkReturnOwnerService.Ownership ownership =
+                assertOwner(chosen.get(0), scope);
+
+        if (!ownership.canSendToPredecessor()) {
+            throw new IllegalStateException(
+                    "Предшествующий участок не является цехом — "
+                            + "отправлять изделие назад некому"
+            );
+        }
 
         /*
          * Экземпляры собираются до снятий: ключ экземпляра читается из
@@ -572,12 +601,54 @@ public class ReworkReturnService {
          */
         List<OrderScheduleRow> unwrittenRows = new ArrayList<>();
 
+        /*
+         * Сколько строк экземпляра уже получили дату переделки. Даты
+         * расставляются по маршруту, чтобы следующий этап не оказался
+         * запланирован раньше предыдущего.
+         */
+        Map<String, Integer> reworkedPerInstance = new LinkedHashMap<>();
+
         for (OrderScheduleRow sample : instances.values()) {
 
-            for (OrderScheduleRow row : completedRowsOfInstance(sample, scope)) {
+            List<OrderScheduleRow> route = fullRouteOf(sample);
+
+            int boundary = predecessorStartSeq(route, ownership);
+
+            if (boundary == Integer.MAX_VALUE) {
+                throw new IllegalStateException(
+                        "В маршруте изделия не найдены операции "
+                                + "предшествующего цеха — отправка невозможна"
+                );
+            }
+
+            for (OrderScheduleRow row : route) {
+
+                if (row.getCompletedAt() == null
+                        || seqOf(row) < boundary) {
+                    continue;
+                }
+
+                LocalDate previousDate = row.getPlannedDate();
 
                 row.setCompletedAt(null);
                 row.setCompletedBy(null);
+
+                /*
+                 * Закрепление снимается: работу переделывает тот цех,
+                 * в чьё распределение она возвращается, а не прежний
+                 * исполнитель.
+                 */
+                row.setWorkPlace(null);
+                row.setExecutor(null);
+                row.setAssignedBy(null);
+                row.setAssignedAt(null);
+
+                int indexInInstance = reworkedPerInstance.merge(
+                        instanceKey(row), 1, Integer::sum
+                ) - 1;
+
+                row.setPlannedDate(reworkDate(indexInInstance));
+
                 scheduleRowRepository.save(row);
                 unwrittenRows.add(row);
 
@@ -586,6 +657,8 @@ public class ReworkReturnService {
                 ret.setReason(defect);
                 ret.setReturnType(ReturnType.PREDECESSOR);
                 ret.setStatus(ReworkStatus.IN_REWORK);
+                ret.setCascadeToFollowing(true);
+                ret.setPreviousPlannedDate(previousDate);
                 ret.setReturnedBy(supervisor);
                 ret.setReturnedAt(now);
 
@@ -621,6 +694,85 @@ public class ReworkReturnService {
 
         return "Отправлено в предшествующий цех: " + instances.size()
                 + ", снято проведений: " + returns.size();
+    }
+
+    /**
+     * Полный маршрут экземпляра без фильтра по подразделениям.
+     *
+     * Отправка назад двигает границу через чужой цех, и увидеть эту
+     * границу можно только по маршруту целиком: выборка по своим
+     * подразделениям скрыла бы строки предшественника, которые и надо
+     * снять.
+     */
+    private List<OrderScheduleRow> fullRouteOf(OrderScheduleRow sample) {
+
+        if (sample.getCustomerOrder() != null
+                && sample.getCustomerOrder().getId() != null) {
+            return scheduleRowRepository.findFullRouteOfInstance(
+                    sample.getCustomerOrder().getId(),
+                    sample.getItemPosition(),
+                    sample.getInstanceIndex()
+            );
+        }
+
+        if (sample.getProductionOrder() != null
+                && sample.getProductionOrder().getId() != null) {
+            return scheduleRowRepository.findFullRouteOfProductionOrderInstance(
+                    sample.getProductionOrder().getId(),
+                    sample.getItemPosition(),
+                    sample.getInstanceIndex()
+            );
+        }
+
+        return List.of(sample);
+    }
+
+    /**
+     * Номер строки, с которой начинается участок предшествующего цеха.
+     *
+     * Граница — самая ранняя строка подразделения предшественника,
+     * идущая до участка владельца. Всё от неё и до конца маршрута
+     * подлежит повторному проведению: и работы предшественника, и
+     * работы своего цеха, и контроль между ними.
+     *
+     * @return {@link Integer#MAX_VALUE}, если строк предшественника
+     *         в маршруте нет
+     */
+    private static int predecessorStartSeq(
+            List<OrderScheduleRow> route,
+            ReworkReturnOwnerService.Ownership ownership
+    ) {
+        Long predecessorUnitId = ownership.getPredecessorUnitId();
+
+        if (predecessorUnitId == null) {
+            return Integer.MAX_VALUE;
+        }
+
+        int ownerFirstSeq = Integer.MAX_VALUE;
+
+        for (OrderScheduleRow row : ownership.getOwnerRows()) {
+            ownerFirstSeq = Math.min(ownerFirstSeq, seqOf(row));
+        }
+
+        int start = Integer.MAX_VALUE;
+
+        for (OrderScheduleRow row : route) {
+
+            if (row.getOrganizationUnit() == null
+                    || row.getOrganizationUnit().getId() == null
+                    || !predecessorUnitId.equals(
+                            row.getOrganizationUnit().getId())) {
+                continue;
+            }
+
+            if (seqOf(row) >= ownerFirstSeq) {
+                continue;
+            }
+
+            start = Math.min(start, seqOf(row));
+        }
+
+        return start;
     }
 
     /**
@@ -796,30 +948,6 @@ public class ReworkReturnService {
     }
 
     /**
-     * Проведённые строки экземпляра, закреплённые за подразделениями
-     * цеха, — то, с чего снимается факт при отправке в предшествующий
-     * цех.
-     *
-     * Берутся из той же выборки, что и карточка: чужие закрытые работы
-     * цех не видит и снять их не может, поэтому отдельный запрос по
-     * всем подразделениям здесь был бы не только лишним, но и неверным.
-     */
-    private List<OrderScheduleRow> completedRowsOfInstance(
-            OrderScheduleRow sample,
-            List<Long> scope
-    ) {
-        List<OrderScheduleRow> completed = new ArrayList<>();
-
-        for (OrderScheduleRow row : rowsOfInstance(sample, scope)) {
-            if (row.getCompletedAt() != null) {
-                completed.add(row);
-            }
-        }
-
-        return completed;
-    }
-
-    /**
      * Проведённые строки того же экземпляра и цеха, идущие в маршруте
      * после отмеченной.
      *
@@ -975,7 +1103,10 @@ public class ReworkReturnService {
      * участка — последним производственным участком перед точкой
      * возврата. Если нет — выбрасывает исключение.
      */
-    private void assertOwner(OrderScheduleRow sample, List<Long> scope) {
+    private ReworkReturnOwnerService.Ownership assertOwner(
+            OrderScheduleRow sample,
+            List<Long> scope
+    ) {
         ReworkReturnOwnerService.Ownership ownership =
                 ownerService.resolve(sample);
         if (!ownership.isOwnedBy(scope)) {
@@ -983,6 +1114,7 @@ public class ReworkReturnService {
                     "У вас нет прав на это изделие: решение может принять только начальник цеха последнего участка перед контролем"
             );
         }
+        return ownership;
     }
 
     /*

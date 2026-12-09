@@ -196,8 +196,31 @@ body {
     gap: 6px;
 
     min-height: 0;
+    padding-right: 2px;
     overflow-x: hidden;
     overflow-y: auto;
+
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.32) transparent;
+    overscroll-behavior: contain;
+}
+
+/*
+ * Пункты не сжимаются при нехватке высоты: на невысоких экранах и
+ * при системном масштабе нижние пункты меню урезались и оставались
+ * без текста. Меню прокручивается целиком.
+ */
+.bvk-navigation > * {
+    flex: 0 0 auto;
+}
+
+.bvk-navigation::-webkit-scrollbar {
+    width: 6px;
+}
+
+.bvk-navigation::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.3);
+    border-radius: 3px;
 }
 
 .bvk-navigation__item {
@@ -207,7 +230,7 @@ body {
     align-items: center;
 
     box-sizing: border-box;
-    width: 266px;
+    width: 100%;
     min-height: 48px;
     padding: 10px 13px;
 
@@ -288,25 +311,45 @@ body {
  * в списке партий.
  */
 .bvk-navigation__counter {
+    position: absolute;
+    top: 4px;
+    left: 26px;
+    z-index: 1;
+
     display: inline-flex;
     align-items: center;
     justify-content: center;
 
-    min-width: 21px;
-    height: 21px;
-    margin-left: auto;
-    padding: 0 6px;
+    box-sizing: border-box;
+    min-width: 17px;
+    height: 17px;
+    margin-left: 0;
+    padding: 0 4px;
 
     color: #ffffff;
-    font-size: 11px;
+    font-size: 10px;
     font-weight: 700;
+    line-height: 1;
+    letter-spacing: 0;
 
-    background: var(--bvk-accent);
-    border-radius: 20px;
+    background: #e44c4c;
+    border-radius: 9px;
+    box-shadow: 0 0 0 2px var(--bvk-sidebar-background-dark);
 
-    opacity: 0;
+    pointer-events: none;
+}
 
-    transition: opacity 130ms ease;
+/*
+ * Второй счётчик того же пункта — новые заявки. Два бейджа подряд
+ * на одной иконке не помещаются, поэтому «новые» стоят правее
+ * основного, у края свёрнутого пункта (72px).
+ */
+.bvk-navigation__counter--new {
+    left: 44px;
+    margin-left: 0;
+    margin-right: 0;
+    background: #dc3545;
+    box-shadow: 0 0 0 2px var(--bvk-sidebar-background-dark);
 }
 
 .bvk-sidebar:hover .bvk-navigation__counter,
@@ -316,17 +359,8 @@ body {
 
 /*
  * Новые заявки на входе: второй счётчик того же пункта, отделённый от
- * счётчика взятых в работу цветом и отступом. Отступ задан здесь, а не
- * через gap у пункта: margin-left: auto у первого счётчика уже
- * прижимает группу к правому краю, и второму остаётся только не
- * налипнуть на соседа.
+ * счётчика взятых в работу цветом и положением на иконке.
  */
-.bvk-navigation__counter--new {
-    margin-left: 0;
-    margin-right: 5px;
-    background: #dc3545;
-}
-
 .bvk-sidebar__footer {
     margin-top: auto;
     padding: 14px 0 0;
@@ -345,7 +379,7 @@ body {
     gap: 10px;
 
     box-sizing: border-box;
-    width: 266px;
+    width: 100%;
     min-height: 42px;
     padding: 10px 13px;
 
@@ -1083,6 +1117,80 @@ body {
     text-transform: uppercase;
 }
 
+/* Кнопки шапки группы: окончательный брак и удаление стоят рядом. */
+.bvk-group__head-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+/*
+ * Окончательный брак (V114): группа, снятая с дела.
+ *
+ * Плашка стоит прямо в форме — контролёр обязан видеть, что позиция
+ * больше ни в какой работе не участвует, до сохранения, а не узнавать
+ * об этом из перечня изолятора.
+ */
+.bvk-group.is-final {
+    border-left-color: #7a1020;
+    background: #fff4f5;
+}
+
+.bvk-group.is-final .bvk-group__title::after {
+    content: " · окончательный";
+    color: #7a1020;
+}
+
+.bvk-group__final {
+    display: grid;
+    gap: 4px;
+    padding: 10px 12px;
+    border: 1px dashed #7a1020;
+    border-radius: 10px;
+    background: #fdecee;
+}
+
+.bvk-group__final strong {
+    color: #7a1020;
+    font-size: 12px;
+    font-weight: 800;
+    letter-spacing: 0.6px;
+}
+
+.bvk-group__final span {
+    color: var(--bvk-navy);
+    font-size: 12px;
+    line-height: 1.5;
+}
+
+.bvk-group__final small {
+    color: var(--bvk-muted);
+    font-size: 11px;
+    line-height: 1.5;
+}
+
+/* Пометка окончательного брака в закрытой карточке и перечнях. */
+.bvk-final-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: #7a1020;
+    color: #fff;
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+}
+
+.bvk-final-note {
+    color: #7a1020;
+    font-size: 11px;
+    line-height: 1.5;
+}
+
 .bvk-group textarea {
     border-color: var(--bvk-danger-line);
 }
@@ -1298,6 +1406,41 @@ body {
     .bvk-navigation__item {
         padding-right: 12px;
         padding-left: 12px;
+    }
+}
+
+/*
+ * Низкий экран (ноутбук 768 px, системный масштаб 125–150 %): бренд
+ * и подпись уступают высоту навигации, чтобы пункты помещались без
+ * прокрутки. Если и тогда не хватает — меню прокручивается.
+ */
+@media (max-height: 820px) {
+    .bvk-sidebar .department-brand {
+        flex-basis: 116px;
+        height: 116px;
+    }
+
+    .bvk-sidebar .department-brand__logo {
+        height: 44px;
+        margin-bottom: 8px;
+    }
+
+    .bvk-sidebar:hover .department-brand__logo,
+    .bvk-sidebar:focus-within .department-brand__logo {
+        height: 44px;
+        padding: 5px 10px;
+    }
+
+    .bvk-sidebar__note {
+        display: none;
+    }
+
+    .bvk-sidebar__divider {
+        margin-bottom: 10px;
+    }
+
+    .bvk-sidebar__footer {
+        padding-top: 8px;
     }
 }
 

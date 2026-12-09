@@ -1061,6 +1061,7 @@ public interface OrderScheduleRowRepository
                                      = ru.company.production.entity.ZnpKind.KITTING))
               and row.organizationUnit.id = :unitId
               and row.executor is null
+              and row.completedAt is null
               and row.operation.operationType.code
                       not in :excludedTypeCodes
               and row.operation.executorRole.code
@@ -1110,6 +1111,7 @@ public interface OrderScheduleRowRepository
                                      = ru.company.production.entity.ZnpKind.KITTING))
               and row.organizationUnit.id in :unitIds
               and row.executor is null
+              and row.completedAt is null
               and row.operation.operationType.code
                       not in :excludedTypeCodes
               and row.operation.executorRole.code
@@ -1621,6 +1623,13 @@ public interface OrderScheduleRowRepository
      * обещает, и показывать его занятым нельзя. Группировка по паре
      * «сотрудник + день» ровно та же, по какой планировщик считает
      * мощность этапа, — иначе мастер и расчёт видели бы разные цифры.
+     *
+     * Проведённая работа день ОСВОБОЖДАЕТ. План и факт — разные вещи:
+     * сотрудник, сделавший работу раньше плановой даты, уже потратил на
+     * неё время, и второй раз то же время занимать нельзя — иначе
+     * мастер видел бы человека занятым в день, в котором тот свободен,
+     * и не клад бы ему новую работу. Факт при этом живёт своей датой
+     * (completed_at) и считается в разделе «Выполненные работы».
      */
     @Query("""
             select row.executor.id as executorId,
@@ -1635,6 +1644,7 @@ public interface OrderScheduleRowRepository
                            where po.id = row.productionOrder.id
                              and po.active = true))
               and row.executor.id in :executorIds
+              and row.completedAt is null
               and row.plannedDate between :from and :to
             group by row.executor.id, row.plannedDate
             """)
@@ -1729,8 +1739,13 @@ public interface OrderScheduleRowRepository
      * Обычное основание — заказ покупателя или выпуск (KITTING): именно
      * эти строки подписываются серийным номером выпуска и группируются
      * по изделию. У группового ЗНП подписью служит номер ячейки, и
-     * показывать их в той же таблице, что и обычные изделия, нельзя —
-     * колонка серийного номера врёт либо там, либо там.
+     * обычные изделия, нельзя — колонка серийного номера врёт либо там,
+     * либо там.
+     *
+     * Проведённые строки сюда не входят: работа с фактом выполнения уже
+     * не «распределена», а выполнена, и у неё своя половина переключателя.
+     * Иначе одна и та же работа стояла бы в двух вкладках сразу, и мастер
+     * не понял бы, закрыта она или ещё ждёт исполнителя.
      */
     @EntityGraph(attributePaths = {
             "operation",
@@ -1754,6 +1769,7 @@ public interface OrderScheduleRowRepository
                                      = ru.company.production.entity.ZnpKind.KITTING))
               and row.organizationUnit.id in :unitIds
               and row.executor is not null
+              and row.completedAt is null
               and row.plannedDate between :from and :to
             order by row.plannedDate asc,
                      row.operation.operationName.name asc,
@@ -1774,6 +1790,9 @@ public interface OrderScheduleRowRepository
      * него нет заказа покупателя, и изделие подписывается номером
      * ячейки, внесённой складом. Показывать их в одной таблице с
      * обычными изделиями нельзя — разная структура подписи датчика.
+     *
+     * Проведённые строки исключены тем же признаком, что и в обычной
+     * половине: у выполненной работы своя вкладка.
      */
     @EntityGraph(attributePaths = {
             "operation",
@@ -1792,6 +1811,7 @@ public interface OrderScheduleRowRepository
                             and po.znpKind in :groupKinds)
               and row.organizationUnit.id in :unitIds
               and row.executor is not null
+              and row.completedAt is null
               and row.plannedDate between :from and :to
             order by row.plannedDate asc,
                      row.operation.operationName.name asc,
@@ -1811,7 +1831,8 @@ public interface OrderScheduleRowRepository
      * Считаются запросом, а не размером списка: кнопка видна и в том
      * режиме, чей список сейчас не открыт, — мастер обязан видеть
      * объём второй половины, чтобы понимать, есть ли смысл в неё
-     * переходить.
+     * переходить. Проведённые строки отсекаются тем же условием, что и
+     * в выборках, — иначе цифра не сошлась бы со списком под ней.
      */
     @Query("""
             select count(row.id)
@@ -1827,6 +1848,7 @@ public interface OrderScheduleRowRepository
                                      = ru.company.production.entity.ZnpKind.KITTING))
               and row.organizationUnit.id in :unitIds
               and row.executor is not null
+              and row.completedAt is null
               and row.plannedDate between :from and :to
             """)
     long countAssignedRegularForUnitIds(
@@ -1846,6 +1868,7 @@ public interface OrderScheduleRowRepository
                             and po.znpKind in :groupKinds)
               and row.organizationUnit.id in :unitIds
               and row.executor is not null
+              and row.completedAt is null
               and row.plannedDate between :from and :to
             """)
     long countAssignedGroupForUnitIds(
@@ -1854,6 +1877,169 @@ public interface OrderScheduleRowRepository
             @Param("groupKinds") java.util.Collection<ru.company.production.entity.ZnpKind> groupKinds,
             @Param("from") LocalDate from,
             @Param("to") LocalDate to
+    );
+
+    /*
+     * ============================================================
+     * Выполненные работы — факт, отделённый от плана
+     * ============================================================
+     *
+     * План и факт отвечают на разные вопросы. План («Распределённые
+     * работы») — что должно быть сделано к дате, назначенной
+     * планировщиком. Факт (эти выборки) — что сотрудник реально провёл
+     * и когда. Раздельно они дают то, что мастер обязан видеть:
+     * работу, закрытую раньше срока (день освободился), и работу,
+     * проведённую позже срока (срыв плана). Смешанные в одну цифру,
+     * они скрывали и то и другое.
+     *
+     * Граница — дата ПРОВЕДЕНИЯ (completed_at), а не дата плана:
+     * отчёт за месяц обязан показывать то, что сделали в этом месяце,
+     * даже если план приходился на прошлый. Сравнение идёт по
+     * [от) меткам времени, а не по функции усечения даты: запрос
+     * обязан работать и на MySQL, и на движке тестов, а date_trunc есть
+     * не везде.
+     */
+
+    @EntityGraph(attributePaths = {
+            "operation",
+            "operation.operationName",
+            "operation.operationType",
+            "customerOrder",
+            "productionOrder",
+            "executor",
+            "completedBy"
+    })
+    @Query("""
+            select row
+            from OrderScheduleRow row
+            where row.status = :status
+              and (exists (select 1 from CustomerOrder co
+                           where co.id = row.customerOrder.id
+                             and co.active = true)
+                or exists (select 1 from ProductionOrder po
+                           where po.id = row.productionOrder.id
+                             and po.active = true
+                             and po.znpKind
+                                     = ru.company.production.entity.ZnpKind.KITTING))
+              and row.organizationUnit.id in :unitIds
+              and row.completedAt >= :fromTime
+              and row.completedAt < :toTime
+            order by row.completedAt desc,
+                     row.operation.operationName.name asc,
+                     row.itemPosition asc, row.instanceIndex asc
+            """)
+    List<OrderScheduleRow> findCompletedRegularForUnitIds(
+            @Param("status") ScheduleRowStatus status,
+            @Param("unitIds") java.util.Collection<Long> unitIds,
+            @Param("fromTime") java.time.LocalDateTime fromTime,
+            @Param("toTime") java.time.LocalDateTime toTime
+    );
+
+    @EntityGraph(attributePaths = {
+            "operation",
+            "operation.operationName",
+            "operation.operationType",
+            "productionOrder",
+            "executor",
+            "completedBy"
+    })
+    @Query("""
+            select row
+            from OrderScheduleRow row
+            where row.status = :status
+              and exists (select 1 from ProductionOrder po
+                          where po.id = row.productionOrder.id
+                            and po.active = true
+                            and po.znpKind in :groupKinds)
+              and row.organizationUnit.id in :unitIds
+              and row.completedAt >= :fromTime
+              and row.completedAt < :toTime
+            order by row.completedAt desc,
+                     row.operation.operationName.name asc,
+                     row.itemPosition asc, row.instanceIndex asc
+            """)
+    List<OrderScheduleRow> findCompletedGroupForUnitIds(
+            @Param("status") ScheduleRowStatus status,
+            @Param("unitIds") java.util.Collection<Long> unitIds,
+            @Param("groupKinds") java.util.Collection<ru.company.production.entity.ZnpKind> groupKinds,
+            @Param("fromTime") java.time.LocalDateTime fromTime,
+            @Param("toTime") java.time.LocalDateTime toTime
+    );
+
+    @Query("""
+            select count(row.id)
+            from OrderScheduleRow row
+            where row.status = :status
+              and (exists (select 1 from CustomerOrder co
+                           where co.id = row.customerOrder.id
+                             and co.active = true)
+                or exists (select 1 from ProductionOrder po
+                           where po.id = row.productionOrder.id
+                             and po.active = true
+                             and po.znpKind
+                                     = ru.company.production.entity.ZnpKind.KITTING))
+              and row.organizationUnit.id in :unitIds
+              and row.completedAt >= :fromTime
+              and row.completedAt < :toTime
+            """)
+    long countCompletedRegularForUnitIds(
+            @Param("status") ScheduleRowStatus status,
+            @Param("unitIds") java.util.Collection<Long> unitIds,
+            @Param("fromTime") java.time.LocalDateTime fromTime,
+            @Param("toTime") java.time.LocalDateTime toTime
+    );
+
+    @Query("""
+            select count(row.id)
+            from OrderScheduleRow row
+            where row.status = :status
+              and exists (select 1 from ProductionOrder po
+                          where po.id = row.productionOrder.id
+                            and po.active = true
+                            and po.znpKind in :groupKinds)
+              and row.organizationUnit.id in :unitIds
+              and row.completedAt >= :fromTime
+              and row.completedAt < :toTime
+            """)
+    long countCompletedGroupForUnitIds(
+            @Param("status") ScheduleRowStatus status,
+            @Param("unitIds") java.util.Collection<Long> unitIds,
+            @Param("groupKinds") java.util.Collection<ru.company.production.entity.ZnpKind> groupKinds,
+            @Param("fromTime") java.time.LocalDateTime fromTime,
+            @Param("toTime") java.time.LocalDateTime toTime
+    );
+
+    /*
+     * Самая поздняя плановая дата работ подразделения — горизонт
+     * страницы по умолчанию.
+     *
+     * Срок «сегодня + две недели» обрезал очередь: работа, запланированная
+     * на третью неделю, просто не существовала для мастера, и он
+     * считал, что работы нет. При первом открытии страница обязана
+     * показать ВСЕ работы, поэтому конец периода берётся от последней
+     * плановой даты. Дальше мастер волен сузить срок руками — авто-
+     * расширение работает только пока период не задан явно.
+     *
+     * Считается по всем основаниям сразу (обычные и групповые заказы):
+     * переключатель один, и горизонт у его половин обязан совпадать.
+     */
+    @Query("""
+            select max(row.plannedDate)
+            from OrderScheduleRow row
+            where row.status = :status
+              and (exists (select 1 from CustomerOrder co
+                           where co.id = row.customerOrder.id
+                             and co.active = true)
+                or exists (select 1 from ProductionOrder po
+                           where po.id = row.productionOrder.id
+                             and po.active = true))
+              and row.organizationUnit.id in :unitIds
+              and row.plannedDate >= :from
+            """)
+    LocalDate findMaxPlannedDateForUnitIds(
+            @Param("status") ScheduleRowStatus status,
+            @Param("unitIds") java.util.Collection<Long> unitIds,
+            @Param("from") LocalDate from
     );
 
     /** Уже распределённые строки подразделения — счётчик в меню. */
@@ -1919,6 +2105,7 @@ public interface OrderScheduleRowRepository
                                      = ru.company.production.entity.ZnpKind.KITTING))
               and row.organizationUnit.id = :unitId
               and row.executor is null
+              and row.completedAt is null
               and row.operation.operationType.code
                       not in :excludedTypeCodes
               and row.operation.executorRole.code
@@ -1949,6 +2136,7 @@ public interface OrderScheduleRowRepository
                                      = ru.company.production.entity.ZnpKind.KITTING))
               and row.organizationUnit.id in :unitIds
               and row.executor is null
+              and row.completedAt is null
               and row.operation.operationType.code
                       not in :excludedTypeCodes
               and row.operation.executorRole.code

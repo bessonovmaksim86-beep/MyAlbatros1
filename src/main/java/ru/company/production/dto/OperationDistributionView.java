@@ -24,6 +24,8 @@ import java.util.List;
  * @param executors     сотрудники, способные выполнить операцию
  * @param items         датчики операции — по блоку на каждый экземпляр
  * @param assignedCount сколько датчиков уже закреплено за исполнителями
+ * @param unit          единица показа группы: «датчик», «ячейка» или
+ *                      «прибор» — по виду основания строки
  */
 public record OperationDistributionView(
         Long operationId,
@@ -33,8 +35,24 @@ public record OperationDistributionView(
         BigDecimal totalHours,
         List<AssignableExecutor> executors,
         List<DistributionItemCard> items,
-        long assignedCount
+        long assignedCount,
+        DistributionUnit unit
 ) {
+
+    /** Строка таблицы писалась до появления единиц — датчик по умолчанию. */
+    public OperationDistributionView(
+            Long operationId,
+            String operationName,
+            LocalDate plannedDate,
+            long rowCount,
+            BigDecimal totalHours,
+            List<AssignableExecutor> executors,
+            List<DistributionItemCard> items,
+            long assignedCount
+    ) {
+        this(operationId, operationName, plannedDate, rowCount, totalHours,
+                executors, items, assignedCount, DistributionUnit.SENSOR);
+    }
 
     /** Подпись строки: «Изготовление штанг». */
     public String title() {
@@ -49,10 +67,15 @@ public record OperationDistributionView(
     }
 
     /**
-     * Объём работы одной подписью: «5 датч. · 28 ч.».
+     * Объём работы одной подписью: «5 яч. · 28 ч.».
      *
      * Строка обязана отвечать на вопрос «сколько работы», а не
      * «над чем именно»: датчики перечислены в раскрытии.
+     *
+     * Единица берётся из вида основания, а не пишется словом «датч.»:
+     * в распределённых работах группового заказа лежат ячейки, и подпись
+     * «7 датч.» над семью ячейками противоречила бы тому, что мастер
+     * видит в раскрытии под строкой.
      */
     public String volumeLabel() {
         String hours = totalHours == null
@@ -61,7 +84,7 @@ public record OperationDistributionView(
                         .stripTrailingZeros()
                         .toPlainString();
 
-        return rowCount + " датч. · " + hours + " ч.";
+        return rowCount + " " + unit().shortLabel() + " · " + hours + " ч.";
     }
 
     /** Есть ли хотя бы один незакреплённый датчик. */
@@ -78,7 +101,7 @@ public record OperationDistributionView(
      */
     public String statusBadge() {
         if (items == null || items.isEmpty()) {
-            return "нет датчиков";
+            return "нет " + unit().genitivePlural();
         }
 
         if (assignedCount == 0) {
@@ -90,8 +113,52 @@ public record OperationDistributionView(
                 : "частично";
     }
 
+    /*
+     * Цифры факта для половины «Выполненные работы».
+     *
+     * Сводка обязана отвечать на оба вопроса сразу: сколько работ
+     * закрыто и сколько из них закрыто срывом срока. Одна только сумма
+     * скрывала опоздания — мастер видел «10 проведено» и считал день
+     * закрытым, хотя половина работ сдана позже плана.
+     */
+
+    /** Сколько изделий группы проведено. */
+    public long completedCount() {
+        return items == null
+                ? 0L
+                : items.stream().filter(DistributionItemCard::completed).count();
+    }
+
+    /** Сколько изделий группы сдано позже плана. */
+    public long lateCount() {
+        return items == null
+                ? 0L
+                : items.stream().filter(DistributionItemCard::planBroken).count();
+    }
+
+    /**
+     * Подпись строки выполненной работы: «7 яч. · 1.4 ч. · срыв 2».
+     *
+     * Слово «срыв» появляется только там, где он есть: ряд строк без
+     * опозданий не обязан кричать красным там, где всё в срок.
+     */
+    public String completedVolumeLabel() {
+        String label = volumeLabel();
+        long late = lateCount();
+
+        return late > 0
+                ? label + " · срыв " + late
+                : label;
+    }
+
+    /** Есть в группе срыв срока — строка рисуется предупреждением. */
+    public boolean hasLate() {
+        return lateCount() > 0;
+    }
+
     /** Исполнители группы одной строкой — колонка распределённых работ. */
     public String executorsLabel() {
+
         if (items == null) {
             return null;
         }

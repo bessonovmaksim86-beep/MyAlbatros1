@@ -13,6 +13,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.regex.Matcher;
@@ -180,17 +181,26 @@ class FlywayMigrationNamingTest {
          * проверка по тексту работает всегда.
          */
         List<String> added = new ArrayList<>();
+        Set<String> dropped = new HashSet<>();
         for (Migration migration : migrations()) {
             String sql = Files.readString(migration.file(),
                     StandardCharsets.UTF_8);
-            added.addAll(addedColumnsOf(withoutComments(sql), migration.name()));
+            String clean = withoutComments(sql);
+            added.addAll(addedColumnsOf(clean, migration.name()));
+            dropped.addAll(droppedColumnsOf(clean));
         }
 
+        /*
+         * Колонка, удалённая миграцией, может быть добавлена повторно:
+         * пересоздание generated-колонки (V107) — не дубль, а переделка.
+         * Непересозданные повторы — по-прежнему ошибка.
+         */
         List<String> duplicated = added.stream()
                 .map(entry -> entry.substring(0, entry.indexOf(" (")))
                 .filter(column -> added.stream()
                         .filter(e -> e.startsWith(column + " ("))
                         .count() > 1)
+                .filter(column -> !dropped.contains(column))
                 .distinct()
                 .toList();
 
@@ -240,6 +250,38 @@ class FlywayMigrationNamingTest {
                 if (!nonColumns.contains(column)) {
                     result.add(tableName + "." + column + " (" + source + ")");
                 }
+            }
+        }
+        return result;
+    }
+
+    /**
+     * Пары «таблица.колонка», которые миграция снимает через
+     * {@code ALTER TABLE ... DROP [COLUMN]}.
+     *
+     * <p>Нужны, чтобы отличать самовосстановление от дубля: пересоздание
+     * generated-колонки (drop + add в одной миграции) законно и не
+     * нарушает «duplicate column» на чистой базе.
+     */
+    private static List<String> droppedColumnsOf(String sql) {
+        Pattern table = Pattern.compile(
+                "^\\s*ALTER\\s+TABLE\\s+`?([A-Za-z_][A-Za-z0-9_]*)`?",
+                Pattern.CASE_INSENSITIVE);
+        Pattern drop = Pattern.compile(
+                "\\bDROP\\s+COLUMN\\s+`?([A-Za-z_][A-Za-z0-9_]*)`?",
+                Pattern.CASE_INSENSITIVE);
+
+        List<String> result = new ArrayList<>();
+        for (String statement : sql.split(";")) {
+            Matcher tableMatcher = table.matcher(statement);
+            if (!tableMatcher.find()) {
+                continue;
+            }
+            String tableName = tableMatcher.group(1);
+
+            Matcher dropMatcher = drop.matcher(statement);
+            while (dropMatcher.find()) {
+                result.add(tableName + "." + dropMatcher.group(1).toUpperCase());
             }
         }
         return result;

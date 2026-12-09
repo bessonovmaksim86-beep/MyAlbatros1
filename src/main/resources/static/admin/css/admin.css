@@ -133,6 +133,8 @@ body {
 }
 
 .admin-navigation__item {
+    position: relative;
+
     display: flex;
     align-items: center;
     gap: 12px;
@@ -182,16 +184,36 @@ body {
     opacity: 1;
 }
 
+/*
+ * Счётчик — круглый бейдж на иконке: виден и в свёрнутом меню (72px).
+ * Здесь он считает не задачи, а число учётных записей роли, поэтому
+ * цвет нейтральный (белый), а не красный, как в рабочих очередях.
+ */
 .admin-navigation__counter {
-    min-width: 22px;
-    padding: 2px 7px;
-    border-radius: 99px;
-    background: rgba(255, 255, 255, 0.16);
-    font-size: 11px;
+    position: absolute;
+    top: 5px;
+    left: 22px;
+    z-index: 1;
+
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+
+    box-sizing: border-box;
+    min-width: 17px;
+    height: 17px;
+    padding: 0 4px;
+
+    color: #0b3a63;
+    font-size: 10px;
     font-weight: 800;
-    text-align: center;
-    opacity: 0;
-    transition: opacity var(--admin-sidebar-duration) ease;
+    line-height: 1;
+
+    background: #ffffff;
+    border-radius: 9px;
+    box-shadow: 0 0 0 2px var(--admin-sidebar-background-dark);
+
+    pointer-events: none;
 }
 
 .admin-sidebar:hover .admin-navigation__counter,
@@ -1053,8 +1075,21 @@ body {
 }
 
 .admin-submenu.is-open {
-    max-height: 300px;
+    /* Запас на длинный перечень ролей и крупный системный шрифт;
+       если и этого не хватает — подменю прокручивается само. */
+    max-height: 640px;
+    overflow-y: auto;
     opacity: 1;
+}
+
+/*
+ * Свёрнутое меню показывает только иконки: открытое подменю не
+ * занимает высоту, иначе оно растягивало навигацию и вытесняло
+ * нижние пункты. Счётчик задачи при этом остаётся на иконке.
+ */
+.admin-sidebar:not(:hover):not(:focus-within) .admin-submenu.is-open {
+    max-height: 0;
+    opacity: 0;
 }
 
 .admin-submenu__item {
@@ -1064,7 +1099,7 @@ body {
     align-items: center;
 
     box-sizing: border-box;
-    width: 266px;
+    width: 100%;
     min-height: 38px;
     padding: 6px 13px 6px 36px;
 

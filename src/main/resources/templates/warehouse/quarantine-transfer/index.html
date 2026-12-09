@@ -410,6 +410,7 @@
                                         <th>Тип</th>
                                         <th>Изделие</th>
                                         <th>Номер ячейки</th>
+                                        <th>Место</th>
                                         <th>Причина перемещения</th>
                                         <th>Поставщик</th>
                                         <th>Ордер</th>
@@ -449,6 +450,17 @@
                                         <td class="warehouse-number-cell"
                                             th:text="${row.fullNumber}">
                                             777700022
+                                        </td>
+
+                                        <!--
+                                            Номер места, указанный бюро
+                                            при перемещении (V113): по
+                                            нему склад находит, где
+                                            лежит ячейка до приёмки.
+                                        -->
+                                        <td class="mono"
+                                            th:text="${row.placeLabel}">
+                                            —
                                         </td>
 
                                         <td th:text="${row.reason}">

@@ -17,7 +17,7 @@
     gap: 10px;
 
     box-sizing: border-box;
-    width: 266px;
+    width: 100%;
     min-height: 42px;
     padding: 10px 13px;
 
@@ -104,6 +104,13 @@
 
     display: grid;
     grid-template-columns: 268px minmax(0, 1fr);
+    /*
+     * Строки заданы явно. Без этого строка списка/описания оставалась
+     * auto и растягивалась по контенту выше max-height: диалог с
+     * overflow: hidden обрезал текст, а внутренние overflow-y: auto
+     * не срабатывали — колесо крутило страницу под окном справки.
+     */
+    grid-template-rows: auto minmax(0, 1fr);
 
     box-sizing: border-box;
     width: min(940px, calc(100vw - 40px));
@@ -173,8 +180,10 @@
 
 .app-help__list {
     box-sizing: border-box;
+    min-height: 0;
     padding: 10px;
     overflow-y: auto;
+    overscroll-behavior: contain;
 
     background: #f5f8fb;
     border-right: 1px solid rgba(23, 43, 68, 0.1);
@@ -235,8 +244,10 @@
 
 .app-help__body {
     box-sizing: border-box;
+    min-height: 0;
     padding: 20px 22px;
     overflow-y: auto;
+    overscroll-behavior: contain;
 }
 
 .app-help__field-label {
@@ -316,11 +327,11 @@
 @media (max-width: 760px) {
     .app-help__dialog {
         grid-template-columns: minmax(0, 1fr);
-        grid-template-rows: auto auto;
+        grid-template-rows: auto minmax(0, 168px) minmax(0, 1fr);
     }
 
     .app-help__list {
-        max-height: 168px;
+        max-height: none;
         border-right: 0;
         border-bottom: 1px solid rgba(23, 43, 68, 0.1);
     }

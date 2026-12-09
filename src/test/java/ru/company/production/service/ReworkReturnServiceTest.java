@@ -73,6 +73,7 @@ class ReworkReturnServiceTest {
     @Mock private WorkshopStaffService staffService;
     @Mock private WorkshopDistributionSerialService serialService;
     @Mock private ReworkReturnOwnerService ownerService;
+    @Mock private SystemBirthService systemBirthService;
 
     private ReworkReturnService service;
 
@@ -85,7 +86,8 @@ class ReworkReturnServiceTest {
                 staffService,
                 serialService,
                 new WorkingDaysCalculator(),
-                ownerService
+                ownerService,
+                systemBirthService
         );
 
         /*
@@ -96,6 +98,7 @@ class ReworkReturnServiceTest {
         Ownership defaultOwnership = new Ownership();
         defaultOwnership.ownerUnitId = UNIT_ID;
         defaultOwnership.predecessor = Predecessor.WORKSHOP;
+        defaultOwnership.predecessorUnitId = PREDECESSOR_UNIT_ID;
 
         /*
          * lenient: часть тестов проверяет отказы и до проверки
@@ -110,6 +113,7 @@ class ReworkReturnServiceTest {
        ============================================================ */
 
     private static final long UNIT_ID = 7L;
+    private static final long PREDECESSOR_UNIT_ID = 8L;
     private static final long ORDER_ID = 31L;
 
     /** Дата плана принятой работы — та, что возврат обязан сохранить. */
@@ -182,8 +186,17 @@ class ReworkReturnServiceTest {
     }
 
     private static OrganizationUnit unit() {
+        return unit(UNIT_ID);
+    }
+
+    /**
+     * Подразделение по идентификатору: строки предшествующего цеха
+     * отличаются от своих именно подразделением — по нему находится
+     * граница отправки назад.
+     */
+    private static OrganizationUnit unit(long id) {
         OrganizationUnit unit = new OrganizationUnit();
-        unit.setId(UNIT_ID);
+        unit.setId(id);
         return unit;
     }
 
@@ -595,10 +608,28 @@ class ReworkReturnServiceTest {
     @DisplayName("Отправить в предшествующий цех")
     class SendToPredecessor {
 
-        @Test
-        @DisplayName("Снимает проведённые строки своего цеха")
-        void clearsCompletedRowsOfOwnUnits() {
+        /**
+         * Владение участком с явным предшественником: отправка назад
+         * ищет границу по строкам цеха-предшественника, и без его
+         * подразделения в Ownership граница не находится.
+         */
+        private Ownership ownershipWithPredecessor(
+                List<OrderScheduleRow> ownerRows
+        ) {
+            Ownership ownership = new Ownership();
+            ownership.ownerUnitId = UNIT_ID;
+            ownership.predecessor = Predecessor.WORKSHOP;
+            ownership.predecessorUnitId = PREDECESSOR_UNIT_ID;
+            ownership.ownerRows = ownerRows;
+            return ownership;
+        }
 
+        @Test
+        @DisplayName("Снимает операции предшественника и всё, что идёт после них")
+        void clearsPredecessorRowsAndEverythingAfter() {
+
+            OrderScheduleRow predecessor =
+                    row(90L, 4, order(), unit(PREDECESSOR_UNIT_ID), true);
             OrderScheduleRow chosen = row(100L, 5, order(), unit(), true);
             OrderScheduleRow sibling = row(101L, 6, order(), unit(), true);
             OrderScheduleRow open = row(102L, 7, order(), unit(), false);
@@ -608,22 +639,27 @@ class ReworkReturnServiceTest {
             when(staffService.unitScope(master)).thenReturn(List.of(UNIT_ID));
             when(scheduleRowRepository.findAllById(List.of(100L)))
                     .thenReturn(List.of(chosen));
-            when(scheduleRowRepository.findRowsOfInstanceInUnits(
-                    ORDER_ID, 1, 0, List.of(UNIT_ID)))
-                    .thenReturn(List.of(chosen, sibling, open));
+            when(scheduleRowRepository.findFullRouteOfInstance(
+                    ORDER_ID, 1, 0))
+                    .thenReturn(List.of(predecessor, chosen, sibling, open));
+            when(ownerService.resolve(any()))
+                    .thenReturn(ownershipWithPredecessor(
+                            List.of(chosen, sibling, open)));
 
             String message = service.sendToPredecessor(
                     List.of(100L), "Изделие не годится", master);
 
             /*
-             * Отмечена одна операция, а снимаются все проведённые строки
-             * экземпляра: изделие уходит назад по маршруту, и своему цеху
-             * здесь ничего не оставляют.
+             * Изделие уходит назад по маршруту: снимается и работа
+             * предшественника, и свои операции после неё. Иначе
+             * предшествующий цех не получил бы работу, а свой цех
+             * провёл бы операции над непеределанным изделием.
              */
+            assertNull(predecessor.getCompletedAt());
             assertNull(chosen.getCompletedAt());
             assertNull(sibling.getCompletedAt());
 
-            assertEquals("Отправлено в предшествующий цех: 1, снято проведений: 2",
+            assertEquals("Отправлено в предшествующий цех: 1, снято проведений: 3",
                     message);
 
             @SuppressWarnings("unchecked")
@@ -637,6 +673,75 @@ class ReworkReturnServiceTest {
         }
 
         @Test
+        @DisplayName("Работы до предшественника не снимаются")
+        void keepsRowsBeforePredecessor() {
+
+            OrderScheduleRow earlier = row(80L, 2, order(), unit(), true);
+            OrderScheduleRow predecessor =
+                    row(90L, 4, order(), unit(PREDECESSOR_UNIT_ID), true);
+            OrderScheduleRow chosen = row(100L, 5, order(), unit(), true);
+
+            AppUser master = user(Role.SDP_SA_MASTER);
+
+            when(staffService.unitScope(master)).thenReturn(List.of(UNIT_ID));
+            when(scheduleRowRepository.findAllById(List.of(100L)))
+                    .thenReturn(List.of(chosen));
+            when(scheduleRowRepository.findFullRouteOfInstance(
+                    ORDER_ID, 1, 0))
+                    .thenReturn(List.of(earlier, predecessor, chosen));
+            when(ownerService.resolve(any()))
+                    .thenReturn(ownershipWithPredecessor(List.of(chosen)));
+
+            service.sendToPredecessor(
+                    List.of(100L), "Изделие не годится", master);
+
+            /*
+             * Маршрут до предшественника изделие прошло, и переделывать
+             * там нечего: снятие начинается с операций предшественника.
+             */
+            assertNotNull(earlier.getCompletedAt());
+            assertNull(predecessor.getCompletedAt());
+            assertNull(chosen.getCompletedAt());
+        }
+
+        @Test
+        @DisplayName("Снятая строка уходит в распределение новой датой без исполнителя")
+        void clearedRowReturnsToDistribution() {
+
+            OrderScheduleRow predecessor =
+                    row(90L, 4, order(), unit(PREDECESSOR_UNIT_ID), true);
+            predecessor.setExecutor(user(Role.SDP_SA_EXECUTOR));
+            predecessor.setWorkPlace(new WorkPlace());
+
+            OrderScheduleRow chosen = row(100L, 5, order(), unit(), true);
+
+            AppUser master = user(Role.SDP_SA_MASTER);
+
+            when(staffService.unitScope(master)).thenReturn(List.of(UNIT_ID));
+            when(scheduleRowRepository.findAllById(List.of(100L)))
+                    .thenReturn(List.of(chosen));
+            when(scheduleRowRepository.findFullRouteOfInstance(
+                    ORDER_ID, 1, 0))
+                    .thenReturn(List.of(predecessor, chosen));
+            when(ownerService.resolve(any()))
+                    .thenReturn(ownershipWithPredecessor(List.of(chosen)));
+
+            service.sendToPredecessor(
+                    List.of(100L), "Изделие не годится", master);
+
+            /*
+             * Работа предшественника возвращается в его распределение:
+             * закрепление снимается, а дата переносится вперёд, иначе
+             * строка с прошедшей датой выпала бы из горизонта.
+             */
+            assertNull(predecessor.getExecutor());
+            assertNull(predecessor.getWorkPlace());
+            assertNotNull(predecessor.getPlannedDate());
+            assertTrue(predecessor.getPlannedDate()
+                    .isAfter(ACCEPTED_DATE));
+        }
+
+        @Test
         @DisplayName("Нечего снимать — отказ, возврат не заводится")
         void nothingCompletedRejected() {
 
@@ -647,13 +752,40 @@ class ReworkReturnServiceTest {
             when(staffService.unitScope(master)).thenReturn(List.of(UNIT_ID));
             when(scheduleRowRepository.findAllById(List.of(100L)))
                     .thenReturn(List.of(chosen));
-            when(scheduleRowRepository.findRowsOfInstanceInUnits(
-                    ORDER_ID, 1, 0, List.of(UNIT_ID)))
+            when(scheduleRowRepository.findFullRouteOfInstance(
+                    ORDER_ID, 1, 0))
                     .thenReturn(List.of(chosen));
+            when(ownerService.resolve(any()))
+                    .thenReturn(ownershipWithPredecessor(List.of(chosen)));
 
             assertThrows(IllegalStateException.class,
                     () -> service.sendToPredecessor(List.of(100L), "причина", master));
 
+            verifyNoInteractions(reworkReturnRepository);
+        }
+
+        @Test
+        @DisplayName("Предшественник — склад: отправка отклоняется")
+        void warehousePredecessorRejected() {
+
+            OrderScheduleRow chosen = row(100L, 5, order(), unit(), true);
+
+            AppUser master = user(Role.SDP_SA_MASTER);
+
+            when(staffService.unitScope(master)).thenReturn(List.of(UNIT_ID));
+            when(scheduleRowRepository.findAllById(List.of(100L)))
+                    .thenReturn(List.of(chosen));
+
+            Ownership warehouse = new Ownership();
+            warehouse.ownerUnitId = UNIT_ID;
+            warehouse.predecessor = Predecessor.WAREHOUSE;
+            when(ownerService.resolve(any())).thenReturn(warehouse);
+
+            assertThrows(IllegalStateException.class,
+                    () -> service.sendToPredecessor(
+                            List.of(100L), "Изделие не годится", master));
+
+            verify(scheduleRowRepository, never()).save(any());
             verifyNoInteractions(reworkReturnRepository);
         }
 

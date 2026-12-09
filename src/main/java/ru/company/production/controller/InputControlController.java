@@ -28,8 +28,9 @@ import ru.company.production.service.InputControlService;
 import ru.company.production.service.QuarantineTransferService;
 import ru.company.production.service.RepairKittingService;
 
+import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Set;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -251,6 +252,16 @@ public class InputControlController {
         );
 
         /*
+         * Места переданных ячеек (V113): строка «Передана на склад»
+         * остаётся в перечне до приёмки, и место, указанное при
+         * перемещении, обязано читаться рядом с ней.
+         */
+        model.addAttribute(
+                "transferPlaces",
+                quarantineTransferService.findPendingPlaces()
+        );
+
+        /*
          * Ячейки, вынесенные в изолятор решением по заявке на
          * отбраковку (V89): заявка решает судьбу одного номера и группу
          * брака входного контроля не заводит, поэтому в перечне групп
@@ -290,6 +301,10 @@ public class InputControlController {
     @PostMapping("/quarantine/transfer")
     public String transfer(
             @RequestParam(name = "cells", required = false) List<String> cells,
+            @RequestParam(name = "placeKeys", required = false)
+            List<String> placeKeys,
+            @RequestParam(name = "placeValues", required = false)
+            List<String> placeValues,
             @RequestParam(name = "reason", required = false) String reason,
             Authentication authentication,
             RedirectAttributes redirectAttributes
@@ -297,6 +312,7 @@ public class InputControlController {
         InputControlResult result =
                 quarantineTransferService.transfer(
                         cells,
+                        placesOf(placeKeys, placeValues),
                         reason,
                         currentUser(authentication)
                 );
@@ -559,6 +575,14 @@ public class InputControlController {
                     : saved.group().getDecision().name());
 
             /*
+             * Окончательный брак (V114) возвращают в форму тем же
+             * признаком, что и решение: иначе повторное открытие
+             * карточки показало бы группу без пометки, и сохранение
+             * сняло бы её молча.
+             */
+            group.setFinalScrap(saved.group().isFinalScrap());
+
+            /*
              * В цепочку возвращают только справочные id: текст «Другого»
              * живёт отдельным полем, а его ступень в цепочке остаётся
              * той же, что была выбрана.
@@ -674,6 +698,37 @@ public class InputControlController {
         }
 
         return query.toString();
+    }
+
+    /**
+     * Пары «ключ строки → номер места» из окна перемещения (V113).
+     *
+     * Форма передаёт два параллельных списка: ключи чекбоксов и
+     * введённые напротив них места. Сопоставление идёт по позиции в
+     * списке — окно строит их одним проходом. Расхождение длины
+     * безопасно: лишний ключ просто не получит места, а лишнее место
+     * без ключа отбрасывается.
+     */
+    private static Map<String, String> placesOf(List<String> keys,
+                                                List<String> values) {
+
+        Map<String, String> places = new LinkedHashMap<>();
+
+        if (keys == null || values == null) {
+            return places;
+        }
+
+        int size = Math.min(keys.size(), values.size());
+
+        for (int i = 0; i < size; i++) {
+            String key = keys.get(i);
+
+            if (key != null && !key.isBlank()) {
+                places.put(key.trim(), values.get(i));
+            }
+        }
+
+        return places;
     }
 
     /**

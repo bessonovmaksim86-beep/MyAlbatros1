@@ -63,6 +63,9 @@ public class QuarantineTransferService {
     /** Максимальная длина причины перемещения. */
     private static final int REASON_MAX_LENGTH = 500;
 
+    /** Максимальная длина номера места (V113). */
+    private static final int PLACE_MAX_LENGTH = 50;
+
     /*
      * Раздел склада, принимающего перемещение.
      *
@@ -218,6 +221,34 @@ public class QuarantineTransferService {
     }
 
     /**
+     * Номера мест переданных, но ещё не принятых ячеек (V113).
+     *
+     * Перечень изолятора продолжает показывать переданную ячейку —
+     * неактивной строкой «Передана на склад». Место, указанное при
+     * перемещении, обязано читаться и там: по нему ищут, где ячейка
+     * лежит, пока склад её не принял.
+     *
+     * Один номер мог быть перемещён двумя строками; для подписи
+     * достаточно первого места — остальные строки всё равно описывают
+     * ту же физическую ячейку.
+     */
+    @Transactional(readOnly = true)
+    public Map<String, String> findPendingPlaces() {
+
+        Map<String, String> places = new LinkedHashMap<>();
+
+        transferRepository.findPending().forEach(transfer -> {
+            String place = trimToNull(transfer.getPlace());
+
+            if (place != null) {
+                places.putIfAbsent(transfer.getFullNumber(), place);
+            }
+        });
+
+        return places;
+    }
+
+    /**
      * Ячейки, попавшие в изолятор по заявке на отбраковку.
      *
      * Состав изолятора описывают группы брака карточек входного
@@ -301,10 +332,12 @@ public class QuarantineTransferService {
      * то же, что контролёр видел в изоляторе.
      *
      * @param cellKeys пары «groupId|номер» из чекбоксов перечня
+     * @param places   номера мест по ключам строк перемещения (V113)
      * @param reason    причина перемещения, обязательна
      */
     @Transactional
     public InputControlResult transfer(List<String> cellKeys,
+                                       Map<String, String> places,
                                        String reason,
                                        AppUser actor) {
 
@@ -330,6 +363,35 @@ public class QuarantineTransferService {
         if (picked.isEmpty()) {
             return InputControlResult.rejected(
                     "Отметьте в изоляторе хотя бы одну ячейку"
+            );
+        }
+
+        /*
+         * Место проверяют до записи: длинный номер отклоняет всю
+         * пачку, а не одну строку, — частичное перемещение оставило
+         * бы состав склада расходящимся с тем, что контролёр видел
+         * на экране.
+         */
+        Map<String, String> placeByKey = new LinkedHashMap<>();
+
+        if (places != null) {
+            places.forEach((key, value) -> {
+                String placeText = trimToNull(value);
+
+                if (key != null && placeText != null) {
+                    placeByKey.put(key.trim(), placeText);
+                }
+            });
+        }
+
+        List<String> tooLongPlaces = placeByKey.values().stream()
+                .filter(place -> place.length() > PLACE_MAX_LENGTH)
+                .toList();
+
+        if (!tooLongPlaces.isEmpty()) {
+            return InputControlResult.rejected(
+                    "Номер места длиннее " + PLACE_MAX_LENGTH
+                            + " символов — сократите его"
             );
         }
 
@@ -364,6 +426,7 @@ public class QuarantineTransferService {
             transfer.setFullNumber(cell.getFullNumber());
             transfer.setCellKind(cell.getKind());
             transfer.setReason(reasonText);
+            transfer.setPlace(placeByKey.get(cell.getGroupKey()));
             transfer.setTransferredBy(actor);
             transfer.setTransferredAt(moment);
             transfer.setDefectGroup(cell.getDefectGroup());
@@ -794,6 +857,16 @@ public class QuarantineTransferService {
 
         public String getReason() {
             return transfer.getReason();
+        }
+
+        /** Номер места, указанный при перемещении (V113). */
+        public String getPlace() {
+            return transfer.getPlace();
+        }
+
+        /** Номер места подписью: пустое значение читается прочерком. */
+        public String getPlaceLabel() {
+            return transfer.getPlaceLabel();
         }
 
         public String getTransferredByLabel() {

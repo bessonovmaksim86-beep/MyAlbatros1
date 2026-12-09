@@ -6,9 +6,11 @@ import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
+import ru.company.production.dto.ExecutorDayLoad;
 import ru.company.production.dto.OperationDistributionView;
 import ru.company.production.entity.AppUser;
 import ru.company.production.repository.UserRepository;
@@ -44,16 +46,20 @@ import java.util.Map;
  * поэтому мастер одного цеха не распределит работы чужого.
  *
  * Интервал дат: periodFrom / periodTo. Если оба пустые —
- * дефолт: сегодня + 14 дней. Параметр weeks сохранён для
- * совместимости: если periodFrom / periodTo не заданы,
- * вычисляем интервал из weeks.
+ * дефолт: от сегодня до последней плановой даты работ подразделения,
+ * чтобы при открытии было видно ВСЕ работы, а не только успевающие за
+ * две недели. Параметр weeks сохранён для совместимости: если
+ * periodFrom / periodTo не заданы, вычисляем интервал из weeks.
  */
 @Controller
 @RequestMapping("/workshop/distribution")
 @RequiredArgsConstructor
 public class WorkshopDistributionController {
 
-    /** Срок по умолчанию, если интервал не задан: две недели. */
+    /**
+     * Минимальный срок по умолчанию, если у подразделения работ вовсе
+     * нет: пустая страница обязана иметь осмысленный период в шапке.
+     */
     private static final int DEFAULT_PERIOD_DAYS = 14;
 
     /*
@@ -64,6 +70,11 @@ public class WorkshopDistributionController {
      * должен выглядеть как уход из него. Закреплённые дополнительно
      * разделяются по основанию строки — у обычного ЗНП датчик подписан
      * серийным номером выпуска, у группового номером ячейки.
+     *
+     * Выполненные работы — те же два основания, но разрез по ФАКТУ:
+     * строка закрыта операцией исполнителя, и у неё есть дата
+     * проведения. План и факт держатся раздельно, потому что вместе они
+     * прячут и срыв срока, и досрочно освобождённый день.
      */
     private static final String QUEUE_MODE = "queue";
 
@@ -72,6 +83,12 @@ public class WorkshopDistributionController {
 
     /** Закреплённые работы группового основания. */
     private static final String ASSIGNED_GROUP_MODE = "assigned-group";
+
+    /** Выполненные работы обычного основания. */
+    private static final String COMPLETED_MODE = "completed";
+
+    /** Выполненные работы группового основания. */
+    private static final String COMPLETED_GROUP_MODE = "completed-group";
 
     private static final DateTimeFormatter RU_DATE =
             DateTimeFormatter.ofPattern("dd.MM.yyyy");
@@ -86,10 +103,17 @@ public class WorkshopDistributionController {
      *
      * Режим задаётся параметром {@code mode}: пустой или «regular» —
      * очередь распределения, «assigned» и «assigned-group» — закреплённые
-     * работы обычного и группового основания. Разделение сделано
-     * переключателем, а не двумя блоками на одном экране: закреплённая
-     * работа мастеру уже не интересна в очереди — он её распределил, и
-     * она только мешала читать остаток.
+     * работы обычного и группового основания, «completed» и
+     * «completed-group» — выполненные. Разделение сделано переключателем,
+     * а не двумя блоками на одном экране: закреплённая работа мастеру уже
+     * не интересна в очереди — он её распределил, и она только мешала
+     * читать остаток.
+     *
+     * Период по умолчанию обязан показать все работы подразделения, а не
+     * две недели: конец срока берётся от последней плановой даты. Раз
+     * мастер открыл страницу без дат, он хочет увидеть картину целиком;
+     * сузить срок он сможет сам — выбранное руками всегда сохраняется в
+     * адресной строке и больше не пересчитывается.
      */
     @GetMapping({"", "/"})
     public String index(
@@ -100,25 +124,63 @@ public class WorkshopDistributionController {
             Authentication authentication,
             Model model
     ) {
+        AppUser supervisor = currentUser(authentication);
+        var scope = staffService.unitScope(supervisor);
+
+        String view = viewMode(mode);
+        boolean completedView = isCompletedView(view);
+
         LocalDate from = parseDate(periodFrom);
         LocalDate to = parseDate(periodTo);
 
         if (from == null && to == null) {
-            from = LocalDate.now();
-            to = from.plusDays(DEFAULT_PERIOD_DAYS);
+            /*
+             * У выполненной половины своя дефолтная граница — текущий
+             * месяц: факт читают отчётом за месяц, а не горизонтом
+             * планирования.
+             */
+            if (completedView) {
+                from = LocalDate.now().withDayOfMonth(1);
+                to = LocalDate.now();
+            } else {
+                from = LocalDate.now();
+                to = defaultPeriodEnd(scope, from);
+            }
         } else if (from == null) {
-            from = to.minusDays(DEFAULT_PERIOD_DAYS);
+            from = completedView
+                    ? to.withDayOfMonth(1)
+                    : to.minusDays(DEFAULT_PERIOD_DAYS);
         } else if (to == null) {
-            to = from.plusDays(DEFAULT_PERIOD_DAYS);
+            to = completedView
+                    ? LocalDate.now()
+                    : from.plusDays(DEFAULT_PERIOD_DAYS);
         }
 
-        fillIndexModel(authentication, model, from, to, viewMode(mode));
+        fillIndexModel(supervisor, scope, model, from, to, view);
 
         model.addAttribute("activePage", "distribution");
-        model.addAttribute("periodFrom", from != null ? from.toString() : "");
-        model.addAttribute("periodTo", to != null ? to.toString() : "");
+        model.addAttribute("periodFrom", from.toString());
+        model.addAttribute("periodTo", to.toString());
 
         return "workshop/distribution/index";
+    }
+
+    /*
+     * Конец периода по умолчанию: последняя плановая дата работ
+     * подразделения.
+     *
+     * Две недели обрезали очередь так, что работа на третью неделю для
+     * мастера не существовала — пустой список вместо работы. Сегодняшняя
+     * дата остаётся нижней границей, поэтому если последних плановых
+     * дат нет, период не уедет в прошлое.
+     */
+    private LocalDate defaultPeriodEnd(java.util.Collection<Long> scope,
+                                       LocalDate from) {
+        LocalDate last = distributionService.lastPlannedDate(scope, from);
+
+        return last == null || last.isBefore(from)
+                ? from.plusDays(DEFAULT_PERIOD_DAYS)
+                : last;
     }
 
     private static LocalDate parseDate(String value) {
@@ -132,21 +194,20 @@ public class WorkshopDistributionController {
         }
     }
 
-    /**
-     * Закрепление одного датчика за исполнителем.
+    /*
+     * Период после изменения данных.
+     *
+     * Форма распределения всегда несёт обе даты, поэтому сюда они
+     * приходят готовыми; запас «сегодня + две недели» нужен только
+     * битой ссылке. Авто-расширение до последней плановой даты здесь не
+     * применяется: мастер уже выбрал срок, и назначение не должно его
+     * менять.
      */
-    @PostMapping("/assign")
-    public String assign(
-            @RequestParam("rowId") Long rowId,
-            @RequestParam(name = "executorId", required = false) Long executorId,
-            @RequestParam(name = "periodFrom", required = false) String periodFrom,
-            @RequestParam(name = "periodTo", required = false) String periodTo,
-            @RequestParam(name = "mode", required = false) String mode,
-            Authentication authentication,
-            RedirectAttributes redirectAttributes
-    ) {
+    private static LocalDate[] periodOrDefault(String periodFrom,
+                                               String periodTo) {
         LocalDate from = parseDate(periodFrom);
         LocalDate to = parseDate(periodTo);
+
         if (from == null && to == null) {
             from = LocalDate.now();
             to = from.plusDays(DEFAULT_PERIOD_DAYS);
@@ -156,21 +217,76 @@ public class WorkshopDistributionController {
             to = from.plusDays(DEFAULT_PERIOD_DAYS);
         }
 
+        return new LocalDate[]{from, to};
+    }
+
+    /** Выполненная ли половина переключателя открыта. */
+    private static boolean isCompletedView(String view) {
+        return COMPLETED_MODE.equals(view) || COMPLETED_GROUP_MODE.equals(view);
+    }
+
+    /**
+     * Закрепление одного датчика за исполнителем.
+     *
+     * Очередь распределения работает без перезагрузки: мастер раскладывает
+     * датчики сверху вниз, и переход после каждого «Назначить» отбрасывал бы
+     * его к началу списка. Запрос с заголовком «X-Requested-With» получает
+     * JSON вместо редиректа — карточка датчика уезжает в конец списка, а
+     * раскрытая панель и прокрутка остаются на месте. Обычная отправка
+     * формы (без JavaScript) идёт прежним путём, через редирект.
+     */
+    @PostMapping("/assign")
+    public Object assign(
+            @RequestParam("rowId") Long rowId,
+            @RequestParam(name = "executorId", required = false) Long executorId,
+            @RequestParam(name = "periodFrom", required = false) String periodFrom,
+            @RequestParam(name = "periodTo", required = false) String periodTo,
+            @RequestParam(name = "mode", required = false) String mode,
+            @RequestHeader(name = "X-Requested-With", required = false)
+            String requestedWith,
+            Authentication authentication,
+            RedirectAttributes redirectAttributes
+    ) {
+        LocalDate[] period = periodOrDefault(periodFrom, periodTo);
+        LocalDate from = period[0];
+        LocalDate to = period[1];
+
+        String error = null;
+        String executorLabel = null;
+        AppUser supervisor = null;
+
         try {
+            supervisor = currentUser(authentication);
+
             distributionService.assignRow(
                     rowId,
                     executorId,
-                    currentUser(authentication)
+                    supervisor
             );
 
+            executorLabel = executorLabel(executorId);
+        } catch (RuntimeException exception) {
+            error = message(exception, "Не удалось назначить датчик");
+        }
+
+        if (DistributionQuietResult.isQuiet(requestedWith)) {
+            return DistributionQuietResult.of(
+                    error,
+                    "Датчик назначен исполнителю",
+                    executorLabel,
+                    quietDayLoad(supervisor, rowId)
+            );
+        }
+
+        if (error == null) {
             redirectAttributes.addFlashAttribute(
                     "successMessage",
                     "Датчик назначен исполнителю"
             );
-        } catch (RuntimeException exception) {
+        } else {
             redirectAttributes.addFlashAttribute(
                     "errorMessage",
-                    message(exception, "Не удалось назначить датчик")
+                    error
             );
         }
 
@@ -178,37 +294,37 @@ public class WorkshopDistributionController {
     }
 
     /**
-     * Снятие назначения с одного датчика.
+     * Снятие назначения с одного датчика или с отмеченных сразу.
+     *
+     * Параметр принимает и одно значение, и список: форма поштучного
+     * снятия присылает одну строку, форма пакетного — отмеченные.
+     * Разводить два адреса незачем, а правило «снимается ровно то, что
+     * отмечено» сервер держит одинаковым для обеих.
      */
     @PostMapping("/unassign")
     public String unassign(
-            @RequestParam("rowId") Long rowId,
+            @RequestParam("rowId") List<Long> rowIds,
             @RequestParam(name = "periodFrom", required = false) String periodFrom,
             @RequestParam(name = "periodTo", required = false) String periodTo,
             @RequestParam(name = "mode", required = false) String mode,
             Authentication authentication,
             RedirectAttributes redirectAttributes
     ) {
-        LocalDate from = parseDate(periodFrom);
-        LocalDate to = parseDate(periodTo);
-        if (from == null && to == null) {
-            from = LocalDate.now();
-            to = from.plusDays(DEFAULT_PERIOD_DAYS);
-        } else if (from == null) {
-            from = to.minusDays(DEFAULT_PERIOD_DAYS);
-        } else if (to == null) {
-            to = from.plusDays(DEFAULT_PERIOD_DAYS);
-        }
+        LocalDate[] period = periodOrDefault(periodFrom, periodTo);
+        LocalDate from = period[0];
+        LocalDate to = period[1];
 
         try {
-            distributionService.unassignRow(
-                    rowId,
-                    currentUser(authentication)
+            int released = distributionService.unassignRows(
+                    rowIds, currentUser(authentication)
             );
 
             redirectAttributes.addFlashAttribute(
                     "successMessage",
-                    "Назначение снято, датчик вернулся в очередь"
+                    released == 1
+                            ? "Назначение снято, датчик вернулся в очередь"
+                            : "Снято назначений: " + released
+                                    + ", работы вернулись в очередь"
             );
         } catch (RuntimeException exception) {
             redirectAttributes.addFlashAttribute(
@@ -224,34 +340,29 @@ public class WorkshopDistributionController {
      * Тот же заполнитель с режимом экрана.
      *
      * Режим выбирает, какой список стоит под переключателем: очередь
-     * распределения или закреплённые работы обычного и группового
-     * основания. Основания разделяются намеренно — у обычного ЗНП
-     * датчик подписан серийным номером выпуска, у группового номером
+     * распределения, закреплённые или выполненные работы обычного и
+     * группового основания. Основания разделяются намеренно — у обычного
+     * ЗНП датчик подписан серийным номером выпуска, у группового номером
      * ячейки, внесённой складом, и в одной таблице эти подписи спорили
      * бы друг с другом.
      */
     private void fillIndexModel(
-            Authentication authentication,
+            AppUser supervisor,
+            java.util.Collection<Long> scope,
             Model model,
             LocalDate from,
             LocalDate to,
             String view
     ) {
-        AppUser supervisor = currentUser(authentication);
-
         /*
-         * Граница — список подразделений службы, а не одно: у
-         * руководителя службы качества карточка подразделения пуста,
-         * и запрос одного подразделения вернул бы пустой список.
-         */
-        var scope = staffService.unitScope(supervisor);
-
-        /*
-         * Список читается только тот, что открыт: второй заведомо пуст
-         * на этом экране, и запрос ради него стоил бы двух лишних
-         * выборок на каждую загрузку.
+         * Список читается только тот, что открыт: остальные заведомо пусты
+         * на этом экране, и запрос ради них стоил бы лишних выборок на
+         * каждую загрузку.
          */
         boolean queueView = QUEUE_MODE.equals(view);
+        boolean assignedView = ASSIGNED_MODE.equals(view)
+                || ASSIGNED_GROUP_MODE.equals(view);
+        boolean completedView = isCompletedView(view);
 
         model.addAttribute("operations", queueView
                 ? distributionService.findDistributionOperations(
@@ -261,17 +372,38 @@ public class WorkshopDistributionController {
 
         model.addAttribute(
                 "assignedOperations",
-                queueView
-                        ? List.<OperationDistributionView>of()
-                        : ASSIGNED_GROUP_MODE.equals(view)
+                ASSIGNED_GROUP_MODE.equals(view)
                         ? distributionService
                                 .findAssignedGroupDistributionOperations(
                                         scope, from, to
                                 )
-                        : distributionService
+                        : ASSIGNED_MODE.equals(view)
+                        ? distributionService
                                 .findAssignedRegularDistributionOperations(
                                         scope, from, to
                                 )
+                        : List.<OperationDistributionView>of()
+        );
+
+        /*
+         * Выполненные работы — факт: у строк есть дата проведения, и
+         * период здесь считается по ней. Разрез тот же, что у плана,
+         * поэтому мастер переходит между половинами без смены языка
+         * экрана.
+         */
+        model.addAttribute(
+                "completedOperations",
+                COMPLETED_GROUP_MODE.equals(view)
+                        ? distributionService
+                                .findCompletedGroupDistributionOperations(
+                                        scope, from, to
+                                )
+                        : COMPLETED_MODE.equals(view)
+                        ? distributionService
+                                .findCompletedRegularDistributionOperations(
+                                        scope, from, to
+                                )
+                        : List.<OperationDistributionView>of()
         );
 
         /*
@@ -288,9 +420,19 @@ public class WorkshopDistributionController {
                 "assignedGroupCount",
                 distributionService.countAssignedGroup(scope, from, to)
         );
+        model.addAttribute(
+                "completedRegularCount",
+                distributionService.countCompletedRegular(scope, from, to)
+        );
+        model.addAttribute(
+                "completedGroupCount",
+                distributionService.countCompletedGroup(scope, from, to)
+        );
         model.addAttribute("distributionMode", view);
-        model.addAttribute("assignedView", !queueView);
-        model.addAttribute("groupMode", ASSIGNED_GROUP_MODE.equals(view));
+        model.addAttribute("assignedView", assignedView);
+        model.addAttribute("completedView", completedView);
+        model.addAttribute("groupMode", ASSIGNED_GROUP_MODE.equals(view)
+                || COMPLETED_GROUP_MODE.equals(view));
 
         /*
          * Счётчика экземпляров в шапке карточки больше нет: он считал
@@ -327,6 +469,14 @@ public class WorkshopDistributionController {
 
         if (ASSIGNED_GROUP_MODE.equalsIgnoreCase(value)) {
             return ASSIGNED_GROUP_MODE;
+        }
+
+        if (COMPLETED_MODE.equalsIgnoreCase(value)) {
+            return COMPLETED_MODE;
+        }
+
+        if (COMPLETED_GROUP_MODE.equalsIgnoreCase(value)) {
+            return COMPLETED_GROUP_MODE;
         }
 
         return QUEUE_MODE;
@@ -372,5 +522,41 @@ public class WorkshopDistributionController {
                 || exception.getMessage().isBlank()
                 ? fallback
                 : exception.getMessage();
+    }
+
+    /*
+     * Цифры загрузки для ответа без перезагрузки: они только дополнение к
+     * состоявшемуся назначению, и сбой пересчёта не отменяет решения —
+     * мастер увидит прежние значения и обновит экран сам.
+     */
+    private List<ExecutorDayLoad> quietDayLoad(
+            AppUser supervisor,
+            Long rowId
+    ) {
+        if (supervisor == null || rowId == null) {
+            return List.of();
+        }
+
+        try {
+            return distributionService.dayLoadOfRows(
+                    supervisor, List.of(rowId)
+            );
+        } catch (RuntimeException exception) {
+            return List.of();
+        }
+    }
+
+    /*
+     * Подпись закреплённого исполнителя берётся с сервера: карточка
+     * очереди обязана подписать человека так же, как это делает весь
+     * остальной экран — кратким «Иванов И. И.», а не полным ФИО.
+     */
+    private String executorLabel(Long executorId) {
+        return executorId == null
+                ? null
+                : userRepository
+                        .findById(executorId)
+                        .map(WorkshopStaffService::displayName)
+                        .orElse(null);
     }
 }

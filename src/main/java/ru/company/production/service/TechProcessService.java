@@ -300,6 +300,35 @@ public class TechProcessService {
     }
 
     /**
+     * Проверка сохранённого маршрута на операции вне маршрута.
+     *
+     * Нужна не только технологу при сохранении: маршрут могли
+     * составить до появления правила, и назначать его заказу нельзя —
+     * выпуск по нему идёт некомплектно. Правило одно для обеих
+     * сторон, поэтому проверку держат здесь, а не в вызывающем
+     * сервисе.
+     */
+    @Transactional(readOnly = true)
+    public void requireConnectedRoute(Long processId) {
+        TechProcess process = getFull(processId);
+
+        List<TechProcessOperation> nodes = new ArrayList<>(
+                new LinkedHashSet<>(process.getOperations())
+        );
+
+        List<String> detached = detachedOperationNames(nodes);
+
+        if (!detached.isEmpty()) {
+            throw new IllegalArgumentException(
+                    detachedMessage(
+                            "«" + process.getCode() + "»",
+                            detached
+                    )
+            );
+        }
+    }
+
+    /**
      * Форма нового техпроцесса, повторяющего состав указанного
      * маршрута.
      *
@@ -1419,7 +1448,35 @@ public class TechProcessService {
         }
 
         applyDependencies(rows, nodeByOperationId);
-        validateAcyclic(new ArrayList<>(nodeByOperationId.values()));
+
+        List<TechProcessOperation> nodes =
+                new ArrayList<>(nodeByOperationId.values());
+
+        validateAcyclic(nodes);
+
+        /*
+         * Маршрут из нескольких операций без единой стрелки — не
+         * маршрут, а список: порядок выполнения из него не следует.
+         * Отдельное сообщение нужно потому, что общая проверка
+         * связности назвала бы оторванными все операции, кроме
+         * первой, и технолог искал бы причину не там.
+         */
+        if (nodes.size() > 1 && nodes.stream().noneMatch(
+                node -> !node.getPredecessors().isEmpty())) {
+            throw new IllegalArgumentException(
+                    "В техпроцессе не заданы зависимости между "
+                            + "операциями: укажите, какая операция "
+                            + "выполняется после какой."
+            );
+        }
+
+        List<String> detached = detachedOperationNames(nodes);
+
+        if (!detached.isEmpty()) {
+            throw new IllegalArgumentException(
+                    detachedMessage(null, detached)
+            );
+        }
     }
 
     /*
@@ -1762,6 +1819,139 @@ public class TechProcessService {
             throw new IllegalArgumentException(
                     "Зависимости между операциями образуют цикл"
             );
+        }
+    }
+
+    /*
+     * Операции, висящие в стороне от маршрута.
+     *
+     * Стартовая операция без предшественников допустима — с неё
+     * маршрут начинается, конечная без последователей — им заканчивается.
+     * Недопустимо другое: узел, который ничем не связан с остальными
+     * (или связан только с такими же оторванными узлами). Такая
+     * операция не входит ни в один путь маршрута: расписание её не
+     * догоняет, исполнитель получает работу без основания, а заказ по
+     * маршруту выпускается некомплектным.
+     *
+     * Связность считают по неориентированным рёбрам — направление
+     * стрелки здесь не важно, важно, что операция стоит внутри
+     * маршрута, а не отдельным островом. Островов несколько — всем,
+     * кроме самого большого, не хватает входа или выхода.
+     *
+     * Пакетная видимость — чтобы правило можно было проверить
+     * unit-тестом без базы: оно целиком про структуру графа.
+     */
+    static List<String> detachedOperationNames(
+            List<TechProcessOperation> nodes
+    ) {
+        if (nodes.size() < 2) {
+            return List.of();
+        }
+
+        Map<TechProcessOperation, Integer> index = new LinkedHashMap<>();
+
+        for (int i = 0; i < nodes.size(); i++) {
+            index.put(nodes.get(i), i);
+        }
+
+        int[] parent = new int[nodes.size()];
+
+        for (int i = 0; i < parent.length; i++) {
+            parent[i] = i;
+        }
+
+        for (int i = 0; i < nodes.size(); i++) {
+            for (TechProcessOperation predecessor
+                    : nodes.get(i).getPredecessors()) {
+                Integer from = index.get(predecessor);
+
+                if (from != null) {
+                    union(parent, from, i);
+                }
+            }
+        }
+
+        Map<Integer, List<Integer>> islands = new LinkedHashMap<>();
+
+        for (int i = 0; i < nodes.size(); i++) {
+            islands.computeIfAbsent(
+                    root(parent, i),
+                    key -> new ArrayList<>()
+            ).add(i);
+        }
+
+        if (islands.size() < 2) {
+            return List.of();
+        }
+
+        /* Основной маршрут — самая большая часть, прочее оторвано. */
+        List<Integer> main = List.of();
+
+        for (List<Integer> island : islands.values()) {
+            if (island.size() > main.size()) {
+                main = island;
+            }
+        }
+
+        List<String> names = new ArrayList<>();
+
+        for (int i = 0; i < nodes.size(); i++) {
+            if (!main.contains(i)) {
+                names.add(
+                        "«"
+                                + nodes.get(i)
+                                .getOperation()
+                                .getOperationName()
+                                .getName()
+                                + "»"
+                );
+            }
+        }
+
+        return names;
+    }
+
+    /*
+     * Текст ошибки оторванных операций: один для сохранения
+     * техпроцесса, второй — когда маршрут проверяют со стороны заказа
+     * и технологу нужно назвать конкретный маршрут.
+     */
+    private static String detachedMessage(
+            String processLabel,
+            List<String> detached
+    ) {
+        String names = String.join(", ", detached);
+
+        return processLabel == null
+                ? "В техпроцессе есть операции вне маршрута: "
+                        + names
+                        + ". У них нет ни входа, ни выхода — свяжите их"
+                        + " зависимостями с остальными операциями или"
+                        + " уберите из техпроцесса."
+                : "Техпроцесс "
+                        + processLabel
+                        + " содержит операции вне маршрута: "
+                        + names
+                        + ". У них нет ни входа, ни выхода — свяжите их"
+                        + " зависимостями с остальными операциями или"
+                        + " уберите их из техпроцесса.";
+    }
+
+    private static int root(int[] parent, int node) {
+        while (parent[node] != node) {
+            parent[node] = parent[parent[node]];
+            node = parent[node];
+        }
+
+        return node;
+    }
+
+    private static void union(int[] parent, int left, int right) {
+        int leftRoot = root(parent, left);
+        int rightRoot = root(parent, right);
+
+        if (leftRoot != rightRoot) {
+            parent[rightRoot] = leftRoot;
         }
     }
 

@@ -59,6 +59,15 @@ public class CustomerOrderService {
     private final TechProcessClassifierRepository
             techProcessClassifierRepository;
 
+    /*
+     * Целостность маршрута позиции: правило «в техпроцессе не может
+     * быть операций вне маршрута» держит TechProcessService — иначе
+     * технолог при сохранении и диспетчер при назначении маршрута
+     * позиции видели бы разные требования к одному и тому же
+     * техпроцессу.
+     */
+    private final TechProcessService techProcessService;
+
     private final SensorClassifierMatcher sensorClassifierMatcher;
     private final OrderPriorityRepository orderPriorityRepository;
     private final OrderPriorityService orderPriorityService;
@@ -922,6 +931,35 @@ public class CustomerOrderService {
                             + ". Разработайте техпроцесс или назначьте "
                             + "его изделию."
             );
+        }
+
+        /*
+         * Действующего маршрута мало — он обязан быть ещё и целым.
+         * Берут именно тот маршрут, по которому позиция пойдёт в
+         * выпуск: системный для типа «на систему», базовый для
+         * обычного — тот же выбор, что у расчёта плана. Маршрут с
+         * операцией вне цепочки означает выпуск без этой операции,
+         * поэтому позицию с таким техпроцессом не заводят: сначала
+         * его правит технолог.
+         *
+         * Базового маршрута может и не быть (см. countActiveForClassifier
+         * выше) — тогда проверять нечего и позиция остаётся на прежнем
+         * условии.
+         */
+        Long routeId = (techProcessType == TechProcessType.SYSTEM
+                ? techProcessClassifierRepository
+                        .findSystemPurposeForClassifier(
+                                classifier.getId()
+                        )
+                : techProcessClassifierRepository
+                        .findBasicForClassifier(
+                                classifier.getId()
+                        ))
+                .map(link -> link.getTechProcess().getId())
+                .orElse(null);
+
+        if (routeId != null) {
+            techProcessService.requireConnectedRoute(routeId);
         }
     }
 

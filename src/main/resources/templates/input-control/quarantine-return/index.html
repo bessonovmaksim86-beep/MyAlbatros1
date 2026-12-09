@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="ru"
+      xmlns:th="http://www.thymeleaf.org">
+
+<head>
+    <meta charset="UTF-8">
+
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1">
+
+    <title>Возврат в изолятор брака</title>
+
+    <link rel="stylesheet"
+          th:href="@{/technology/css/technology.css}">
+
+    <link rel="stylesheet"
+          th:href="@{/technology/css/common.css}">
+
+    <link rel="stylesheet"
+          th:href="@{/input-control/css/input-control.css}">
+</head>
+
+<body>
+
+<div class="app-shell">
+
+    <aside th:replace="~{input-control/fragments/layout
+            :: sidebar('quarantine-return')}">
+    </aside>
+
+    <main class="main">
+
+        <header th:replace="~{input-control/fragments/layout
+                :: topbar}">
+        </header>
+
+        <div class="bvk-page">
+
+            <div class="page-head">
+
+                <div class="page-title">
+
+                    <h1>Возврат в изолятор брака</h1>
+
+                    <p>
+                        Позиции, которые прошли входной контроль, но так и
+                        не были приняты складом. На полке их нет — приёмки
+                        не было, — в наличии они не числятся и в
+                        комплектование не попадают. Отметьте позицию и
+                        верните её в изолятор брака, чтобы разбор не
+                        потерял номер
+                    </p>
+
+                </div>
+
+                <div class="page-head-actions">
+
+                    <a class="btn secondary"
+                       th:href="@{/input-control/control}">
+                        К списку партий
+                    </a>
+
+                    <a class="btn secondary"
+                       th:href="@{/input-control/quarantine}">
+                        Изолятор брака
+                    </a>
+
+                </div>
+            </div>
+
+            <div class="alert success"
+                 th:if="${successMessage}"
+                 th:text="${successMessage}">
+            </div>
+
+            <div class="alert danger"
+                 th:if="${errorMessage}"
+                 th:text="${errorMessage}">
+            </div>
+
+            <!-- ============================================================
+                 ОТБОР ПЕРЕЧНЯ
+
+                 Фильтр уходит GET'ом: ссылку на «непринятые по ордеру
+                 ПР-2026-014» передают коллеге, и она обязана открыть тот
+                 же перечень. Значения возвращают в модель, поэтому после
+                 применения форма не «забывает» отбор.
+                 ============================================================ -->
+            <form class="bvk-filter"
+                  method="get"
+                  th:action="@{/input-control/quarantine-return}">
+
+                <div class="bvk-filter__field">
+
+                    <label for="qrIncomingOrder">
+                        Приходный ордер
+                    </label>
+
+                    <input id="qrIncomingOrder"
+                           type="text"
+                           name="incomingOrder"
+                           autocomplete="off"
+                           th:value="${filterIncomingOrder}"
+                           placeholder="ПР-2026-014">
+
+                    <span class="bvk-filter__hint">
+                        Часть номера ордера: поиск по вхождению
+                    </span>
+                </div>
+
+                <div class="bvk-filter__field">
+
+                    <label for="qrSupplier">
+                        Поставщик
+                    </label>
+
+                    <input id="qrSupplier"
+                           type="text"
+                           name="supplier"
+                           autocomplete="off"
+                           th:value="${filterSupplier}"
+                           placeholder="ООО «Компонент»">
+
+                    <span class="bvk-filter__hint">
+                        Часть наименования контрагента
+                    </span>
+                </div>
+
+                <div class="bvk-filter__field">
+
+                    <label for="qrNumber">
+                        Номер позиции
+                    </label>
+
+                    <input id="qrNumber"
+                           type="text"
+                           name="number"
+                           inputmode="numeric"
+                           autocomplete="off"
+                           th:value="${filterNumber}"
+                           placeholder="512700022">
+
+                    <span class="bvk-filter__hint">
+                        Часть номера: поиск по вхождению цифр
+                    </span>
+                </div>
+
+                <div class="bvk-filter__actions">
+
+                    <button type="submit" class="btn primary">
+                        Применить
+                    </button>
+
+                    <a class="btn secondary"
+                       th:href="@{/input-control/quarantine-return}">
+                        Сбросить
+                    </a>
+
+                </div>
+
+            </form>
+
+            <section class="card">
+
+                <div class="card-head">
+
+                    <div>
+
+                        <h2>Прошедшие контроль, но не принятые складом</h2>
+
+                        <small>
+                            Позиция попадёт в изолятор брака, и склад
+                            больше не увидит её в заявке на приёмку. Причина
+                            обязательна: без неё исчезновение позиции со
+                            склада нечем объяснить
+                        </small>
+
+                    </div>
+
+                </div>
+
+                <div class="card-body">
+
+                    <div class="alert danger"
+                         th:if="${rows == null or #lists.isEmpty(rows)}">
+
+                        <p>
+                            Возвращать нечего: все проверенные позиции
+                            приняты складом либо уже лежат в изоляторе.
+                            Сбросьте фильтр или проверьте приходный ордер
+                        </p>
+
+                    </div>
+
+                    <form th:unless="${rows == null or #lists.isEmpty(rows)}"
+                          method="post"
+                          th:action="@{/input-control/quarantine-return/return}">
+
+                        <input th:if="${_csrf != null}"
+                               type="hidden"
+                               th:name="${_csrf.parameterName}"
+                               th:value="${_csrf.token}">
+
+                        <div class="table-wrap">
+
+                            <table class="data-table bvk-batch-table">
+
+                                <thead>
+
+                                <tr>
+                                    <th class="bvk-cell-table__pick">
+                                        <input type="checkbox"
+                                               id="qrSelectAll"
+                                               onclick="var checked=this.checked;document.querySelectorAll('input[name=numbers]').forEach(function(c){c.checked=checked;});"
+                                               title="Выделить все">
+                                    </th>
+                                    <th>Номер</th>
+                                    <th>Вид</th>
+                                    <th>Изделие</th>
+                                    <th>Поставщик</th>
+                                    <th>Приходный ордер</th>
+                                    <th>Контроль</th>
+                                </tr>
+
+                                </thead>
+
+                                <tbody>
+
+                                <tr th:each="row : ${rows}">
+
+                                    <td class="bvk-cell-table__pick">
+                                        <input type="checkbox"
+                                               name="numbers"
+                                               th:value="${row.fullNumber}">
+                                    </td>
+
+                                    <td class="mono"
+                                        th:text="${row.fullNumber}">
+                                        512700022
+                                    </td>
+
+                                    <td th:text="${row.kindLabel}">
+                                        Ячейка
+                                    </td>
+
+                                    <td th:text="${row.cellLabel}">
+                                        5127 — ЯПР56М
+                                    </td>
+
+                                    <td th:text="${row.supplierLabel}">
+                                        ООО «Компонент»
+                                    </td>
+
+                                    <td th:text="${row.incomingOrderLabel}">
+                                        ПР-2026-014
+                                    </td>
+
+                                    <td th:text="${row.controlLabel}">
+                                        22.10.2026 09:15
+                                    </td>
+
+                                </tr>
+
+                                </tbody>
+
+                            </table>
+
+                        </div>
+
+                        <div class="bvk-transfer-bar">
+
+                            <div class="bvk-transfer-bar__summary">
+
+                                <span class="bvk-transfer-bar__hint">
+                                    Отметьте позиции и укажите причину
+                                    возврата
+                                </span>
+
+                                <label class="bvk-filter__field"
+                                       for="qrReason">
+
+                                    <span>
+                                        Причина возврата
+                                    </span>
+
+                                    <input id="qrReason"
+                                           type="text"
+                                           name="reason"
+                                           maxlength="500"
+                                           autocomplete="off"
+                                           required
+                                           placeholder="Не принята складом, обнаружен дефект при осмотре">
+
+                                </label>
+
+                            </div>
+
+                            <div class="bvk-transfer-bar__actions">
+
+                                <button type="submit" class="btn primary">
+                                    Вернуть в изолятор брака
+                                </button>
+
+                            </div>
+
+                        </div>
+
+                    </form>
+
+                </div>
+
+            </section>
+
+        </div>
+    </main>
+</div>
+
+<th:block th:replace="~{input-control/fragments/layout
+        :: commonScripts}">
+</th:block>
+
+</body>
+</html>

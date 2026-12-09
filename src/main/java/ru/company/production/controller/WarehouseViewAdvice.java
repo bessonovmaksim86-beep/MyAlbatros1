@@ -17,6 +17,7 @@ import ru.company.production.service.QuarantineTransferService;
 import ru.company.production.service.QuarantineTransferService.Section;
 import ru.company.production.service.SubassemblyKittingService;
 import ru.company.production.service.WarehouseKittingService;
+import ru.company.production.service.WarehouseScrapService;
 import ru.company.production.service.ZnpAcceptanceService;
 
 import java.util.Locale;
@@ -42,6 +43,7 @@ import java.util.Locale;
         SubassemblyKittingController.class,
         WarehouseStockController.class,
         WarehouseSerialSearchController.class,
+        WarehouseScrapController.class,
         InstrumentKittingController.class,
         WarehouseDeviceZnpAcceptanceController.class,
         WarehouseSgpTransferController.class,
@@ -60,6 +62,7 @@ public class WarehouseViewAdvice {
     private final SubassemblyKittingService subassemblyKittingService;
     private final InstrumentKittingService instrumentKittingService;
     private final DeviceZnpAcceptanceService deviceAcceptanceService;
+    private final WarehouseScrapService warehouseScrapService;
 
     @ModelAttribute
     public void addWarehouseContext(
@@ -165,6 +168,16 @@ public class WarehouseViewAdvice {
         model.addAttribute(
                 "deviceAcceptanceCount",
                 deviceAcceptanceService.countPending()
+        );
+
+        /*
+         * Заявки склада на отбраковку, ожидающие вердикта бюро:
+         * кладовщик обязан видеть, что оформленный брак ещё не решён,
+         * не заходя в сам раздел.
+         */
+        model.addAttribute(
+                "scrapPendingCount",
+                warehouseScrapService.countPending()
         );
 
         if (authentication == null

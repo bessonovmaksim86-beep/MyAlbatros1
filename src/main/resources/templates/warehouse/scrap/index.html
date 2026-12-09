@@ -1,0 +1,597 @@
+<!DOCTYPE html>
+<html lang="ru"
+      xmlns:th="http://www.thymeleaf.org">
+
+<head>
+    <meta charset="UTF-8">
+
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1">
+
+    <title>Отбраковка позиции склада</title>
+
+    <link rel="stylesheet"
+          th:href="@{/technology/css/technology.css}">
+
+    <link rel="stylesheet"
+          th:href="@{/technology/css/common.css}">
+
+    <link rel="stylesheet"
+          th:href="@{/warehouse/css/warehouse.css}">
+</head>
+
+<body>
+
+<div class="app-shell">
+
+    <aside th:replace="~{warehouse/fragments/layout
+            :: sidebar('scrap')}">
+    </aside>
+
+    <main class="main">
+
+        <header th:replace="~{warehouse/fragments/layout
+                :: topbar}">
+        </header>
+
+        <div class="page-content warehouse-page">
+
+            <div class="page-head">
+
+                <div class="page-title">
+
+                    <h1>Отбраковка позиции склада</h1>
+
+                    <p>
+                        Свободные ячейки и подсборки, которые лежат на
+                        складе полуфабрикатов. Отметьте позицию, укажите
+                        причину — заявка уйдёт в бюро входного или
+                        технического контроля. До его решения позиция
+                        остаётся в наличии, подтверждённый брак уходит в
+                        изолятор
+                    </p>
+
+                </div>
+
+                <div class="page-head-actions">
+
+                    <a class="btn secondary"
+                       th:href="@{/warehouse/stock}">
+                        Наличие на складе
+                    </a>
+
+                    <a class="btn secondary"
+                       th:href="@{/warehouse/general}">
+                        Обзор склада
+                    </a>
+
+                </div>
+            </div>
+
+            <div class="alert success"
+                 th:if="${successMessage}"
+                 th:text="${successMessage}">
+            </div>
+
+            <div class="alert danger"
+                 th:if="${errorMessage}"
+                 th:text="${errorMessage}">
+            </div>
+
+            <!-- ============================================================
+                 ОТБОР СВОБОДНОГО СОСТАВА
+
+                 Фильтр уходит GET'ом: ссылку на «свободные подсборки
+                 изделия 5127» передают коллеге, и выбор не должен
+                 сбрасываться от перехода по прочим пунктам меню.
+                 ============================================================ -->
+            <form class="ws-filter"
+                  method="get"
+                  th:action="@{/warehouse/scrap}">
+
+                <div class="ws-filter__field">
+
+                    <label for="scrapKind">
+                        Вид позиции
+                    </label>
+
+                    <select id="scrapKind"
+                            name="kind"
+                            onchange="this.form.submit()">
+
+                        <option value=""
+                                th:selected="${filterKind == null}">
+                            Подсборки и ячейки
+                        </option>
+
+                        <option th:each="k : ${kinds}"
+                                th:value="${k.name()}"
+                                th:text="${k.displayName}"
+                                th:selected="${filterKind != null and filterKind == k}">
+                            Ячейка
+                        </option>
+
+                    </select>
+
+                    <span class="ws-filter__hint">
+                        Позиция, отмеченная готовой ячейкой, идёт
+                        ячейкой, иначе — подсборкой
+                    </span>
+                </div>
+
+                <div class="ws-filter__field">
+
+                    <label for="scrapProduct">
+                        Название изделия
+                    </label>
+
+                    <select id="scrapProduct"
+                            name="classifierId"
+                            onchange="this.form.submit()">
+
+                        <option value=""
+                                th:selected="${filterClassifierId == null}">
+                            Все изделия
+                        </option>
+
+                        <option th:each="opt : ${productOptions}"
+                                th:value="${opt.id}"
+                                th:text="${opt.label}"
+                                th:selected="${filterClassifierId != null and filterClassifierId == opt.id}">
+                            5127 — ЯПР56М
+                        </option>
+
+                    </select>
+
+                    <span class="ws-filter__hint">
+                        В списке только изделия, чьи позиции есть на
+                        складе
+                    </span>
+                </div>
+
+                <div class="ws-filter__field">
+
+                    <label for="scrapNumber">
+                        Номер позиции
+                    </label>
+
+                    <input id="scrapNumber"
+                           type="text"
+                           name="number"
+                           inputmode="numeric"
+                           autocomplete="off"
+                           th:value="${filterNumber}"
+                           placeholder="512700022">
+
+                    <span class="ws-filter__hint">
+                        Часть номера: поиск по вхождению цифр
+                    </span>
+                </div>
+
+                <div class="ws-filter__actions">
+
+                    <button type="submit" class="btn secondary">
+                        Применить
+                    </button>
+
+                    <a class="btn secondary"
+                       th:href="@{/warehouse/scrap}">
+                        Сбросить
+                    </a>
+                </div>
+
+            </form>
+
+            <section class="card">
+
+                <div class="card-head">
+
+                    <div>
+
+                        <h2>Новая заявка на отбраковку</h2>
+
+                        <small>
+                            Отметьте свободные позиции и укажите причину.
+                            Занятые заказом, переданные в подразделение
+                            и уже лежащие в изоляторе позиции с перечня
+                            сняты: на полке их нет
+                        </small>
+
+                    </div>
+
+                </div>
+
+                <div class="card-body">
+
+                    <div class="alert danger"
+                         th:if="${rows == null or #lists.isEmpty(rows)}">
+
+                        <p>
+                            Отбраковывать нечего: на складе нет свободных
+                            позиций под выбранный отбор. Сбросьте фильтр
+                            или проверьте, не оформлена ли позиция в
+                            заказ
+                        </p>
+
+                    </div>
+
+                    <form th:unless="${rows == null or #lists.isEmpty(rows)}"
+                          method="post"
+                          th:action="@{/warehouse/scrap/create}">
+
+                        <input th:if="${_csrf != null}"
+                               type="hidden"
+                               th:name="${_csrf.parameterName}"
+                               th:value="${_csrf.token}">
+
+                        <div class="table-wrap">
+
+                            <table class="data-table warehouse-batch-table warehouse-stock-table">
+
+                                <thead>
+
+                                <tr>
+                                    <th class="sgp-move-select">
+                                        <input type="checkbox"
+                                               id="scrapSelectAll"
+                                               onclick="var checked=this.checked;document.querySelectorAll('input[name=numbers]').forEach(function(c){c.checked=checked;});"
+                                               title="Выделить все">
+                                    </th>
+                                    <th>Номер</th>
+                                    <th>Вид</th>
+                                    <th>Изделие</th>
+                                    <th>Контрагент</th>
+                                    <th>Приходный ордер</th>
+                                    <th>Принята</th>
+                                </tr>
+
+                                </thead>
+
+                                <tbody>
+
+                                <tr th:each="row : ${rows}">
+
+                                    <td class="sgp-move-select">
+                                        <input type="checkbox"
+                                               name="numbers"
+                                               th:value="${row.fullNumber}">
+                                    </td>
+
+                                    <td class="warehouse-number-cell">
+                                        <span class="mono"
+                                              th:text="${row.fullNumber}">
+                                            512700022
+                                        </span>
+                                    </td>
+
+                                    <td>
+                                        <span class="status"
+                                              th:classappend="${row.kindBadgeClass}"
+                                              th:text="${row.kindLabel}">
+                                            Ячейка
+                                        </span>
+                                    </td>
+
+                                    <td th:text="${row.cellLabel}">
+                                        5127 — ЯПР56М
+                                    </td>
+
+                                    <td th:text="${row.supplierLabel}">
+                                        ООО «Компонент»
+                                    </td>
+
+                                    <td th:text="${row.incomingOrderLabel}">
+                                        ПР-2026-014
+                                    </td>
+
+                                    <td th:text="${row.acceptedLabel}">
+                                        22.10.2026 09:15
+                                    </td>
+
+                                </tr>
+
+                                </tbody>
+                            </table>
+
+                        </div>
+
+                        <div class="form-grid">
+
+                            <div class="field span-2">
+
+                                <label for="scrapReason">
+                                    Причина отбраковки
+                                </label>
+
+                                <input type="text"
+                                       id="scrapReason"
+                                       name="reason"
+                                       list="scrapReasonOptions"
+                                       maxlength="500"
+                                       autocomplete="off"
+                                       required
+                                       placeholder="Скол корпуса, отклонение параметра, обрыв вывода">
+
+                                <datalist id="scrapReasonOptions">
+                                    <option th:each="reason : ${defectReasons}"
+                                            th:value="${reason.name}">
+                                    </option>
+                                </datalist>
+
+                                <small class="field-hint">
+                                    Выберите причину из справочника или
+                                    опишите свою — написанное попадает в
+                                    паспорт позиции и в статистику брака
+                                </small>
+
+                            </div>
+
+                            <div class="field span-2">
+
+                                <label for="scrapStage">
+                                    Этап, на котором брак выявлен
+                                </label>
+
+                                <input type="text"
+                                       id="scrapStage"
+                                       name="stage"
+                                       maxlength="100"
+                                       autocomplete="off"
+                                       placeholder="Хранение на складе, перемещение, осмотр">
+
+                                <small class="field-hint">
+                                    Пустое поле подпишет «Отбраковка со
+                                    склада полуфабрикатов»
+                                </small>
+
+                            </div>
+
+                        </div>
+
+                        <div class="form-actions">
+
+                            <a class="btn secondary"
+                               th:href="@{/warehouse/scrap}">
+                                Очистить
+                            </a>
+
+                            <button type="submit" class="btn danger">
+                                Оформить заявку
+                            </button>
+
+                        </div>
+
+                    </form>
+
+                </div>
+
+            </section>
+
+            <!-- ============================================================
+                 ОЧЕРЕДЬ ЗАЯВОК СКЛАДА
+                 ============================================================ -->
+            <section class="card"
+                     th:if="${filter == 'pending'
+                              and pending != null and !#lists.isEmpty(pending)}">
+
+                <div class="card-head">
+
+                    <div>
+
+                        <h2>Заявки склада, ожидающие решения бюро</h2>
+
+                        <small>
+                            Вердикт выносит бюро входного или технического
+                            контроля в разделе «Заявки на отбраковку».
+                            Подтверждённый брак уходит в изолятор,
+                            отклонённый оставляет позицию на складе
+                        </small>
+
+                    </div>
+
+                </div>
+
+                <div class="card-body">
+
+                    <div class="table-wrap">
+
+                        <table class="data-table">
+
+                            <thead>
+
+                            <tr>
+                                <th>Номер позиции</th>
+                                <th>Вид</th>
+                                <th>Изделие</th>
+                                <th>Контрагент</th>
+                                <th>Приходный ордер</th>
+                                <th>Причина</th>
+                                <th>Заявил</th>
+                                <th>Дата заявки</th>
+                            </tr>
+
+                            </thead>
+
+                            <tbody>
+
+                            <tr th:each="defect : ${pending}">
+
+                                <td class="mono">
+                                    <a th:href="@{/passport/{number}(number=${defect.fullNumber})}"
+                                       th:text="${defect.fullNumber}">
+                                        512700022
+                                    </a>
+                                </td>
+
+                                <td th:text="${defect.cellKindLabel}">
+                                    Ячейка
+                                </td>
+
+                                <td th:text="${defect.classifierLabel}">
+                                    5127 — ЯПР56М
+                                </td>
+
+                                <td th:text="${defect.supplierName}">
+                                    ООО «Компонент»
+                                </td>
+
+                                <td th:text="${defect.incomingOrderNumber}">
+                                    ПР-2026-014
+                                </td>
+
+                                <td th:text="${defect.defectReason}">
+                                    Скол корпуса
+                                </td>
+
+                                <td th:text="${defect.requestedByLabel}">
+                                    Иванов И.
+                                </td>
+
+                                <td th:text="${defect.formattedRequestedAt}">
+                                    22.10.2026 09:15
+                                </td>
+
+                            </tr>
+
+                            </tbody>
+
+                        </table>
+
+                    </div>
+
+                </div>
+
+            </section>
+
+            <!-- ============================================================
+                 РЕШЁННЫЕ ЗАЯВКИ СКЛАДА
+                 ============================================================ -->
+            <section class="card"
+                     th:if="${filter == 'resolved'}">
+
+                <div class="card-head">
+
+                    <h2>Решённые заявки склада</h2>
+
+                </div>
+
+                <div class="card-body"
+                     th:if="${resolved == null or #lists.isEmpty(resolved)}">
+
+                    <div class="alert danger">
+                        <p>
+                            Решённых заявок склада пока нет
+                        </p>
+                    </div>
+
+                </div>
+
+                <div class="card-body"
+                     th:if="${resolved != null and !#lists.isEmpty(resolved)}">
+
+                    <div class="table-wrap">
+
+                        <table class="data-table">
+
+                            <thead>
+
+                            <tr>
+                                <th>Номер позиции</th>
+                                <th>Изделие</th>
+                                <th>Причина</th>
+                                <th>Заявил</th>
+                                <th>Вердикт бюро</th>
+                                <th>Решил</th>
+                                <th>Дата решения</th>
+                                <th>Комментарий</th>
+                            </tr>
+
+                            </thead>
+
+                            <tbody>
+
+                            <tr th:each="defect : ${resolved}">
+
+                                <td class="mono">
+                                    <a th:href="@{/passport/{number}(number=${defect.fullNumber})}"
+                                       th:text="${defect.fullNumber}">
+                                        512700022
+                                    </a>
+                                </td>
+
+                                <td th:text="${defect.classifierLabel}">
+                                    5127 — ЯПР56М
+                                </td>
+
+                                <td th:text="${defect.defectReason}">
+                                    Скол корпуса
+                                </td>
+
+                                <td th:text="${defect.requestedByLabel}">
+                                    Иванов И.
+                                </td>
+
+                                <td>
+                                    <span class="status"
+                                          th:classappend="${defect.defectConfirmedBadgeClass}"
+                                          th:text="${defect.defectConfirmedLabel}">
+                                        Дефект подтверждён
+                                    </span>
+                                </td>
+
+                                <td th:text="${defect.approvedByLabel}">
+                                    Петров П.
+                                </td>
+
+                                <td th:text="${defect.formattedApprovedAt}">
+                                    22.10.2026 11:40
+                                </td>
+
+                                <td th:text="${defect.controllerComment != null
+                                              ? defect.controllerComment : '—'}">
+                                    —
+                                </td>
+
+                            </tr>
+
+                            </tbody>
+
+                        </table>
+
+                    </div>
+
+                </div>
+
+            </section>
+
+            <!-- Переключатель реестра: очередь и история склада. -->
+            <div class="warehouse-actions">
+
+                <div class="warehouse-actions__group">
+
+                    <a class="btn secondary"
+                       th:classappend="${filter == 'pending' ? ' is-active' : ''}"
+                       th:href="@{/warehouse/scrap(filter='pending')}">
+                        Ожидают решения
+                    </a>
+
+                    <a class="btn secondary"
+                       th:classappend="${filter == 'resolved' ? ' is-active' : ''}"
+                       th:href="@{/warehouse/scrap(filter='resolved')}">
+                        Решённые заявки
+                    </a>
+
+                </div>
+
+            </div>
+
+        </div>
+    </main>
+</div>
+
+<th:block th:replace="~{warehouse/fragments/layout
+        :: commonScripts}">
+</th:block>
+
+</body>
+</html>

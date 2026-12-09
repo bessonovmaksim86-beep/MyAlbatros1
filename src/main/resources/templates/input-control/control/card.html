@@ -360,6 +360,19 @@
                                         Группа 1
                                     </span>
 
+                                    <!--
+                                        Окончательный брак (V114): позиция
+                                        снята с дела. Плашка стоит рядом с
+                                        решением, потому что решение у неё
+                                        обычное — перемещение в изолятор,
+                                        — а окончательность видна только
+                                        здесь.
+                                    -->
+                                    <span class="bvk-final-badge"
+                                          th:if="${grp.finalScrap}">
+                                        Окончательный брак
+                                    </span>
+
                                     <span class="status"
                                           th:classappend="' ' + ${grp.group.decisionBadgeClass}"
                                           th:text="${grp.group.decisionLabel}">
@@ -371,6 +384,18 @@
                                 <div class="bvk-group-result__cells"
                                      th:text="${grp.compositionLabel}">
                                     2 яч.: 121200023, 121200024
+                                </div>
+
+                                <!--
+                                    Записанная пометка группы: показывают
+                                    её дословно, а не собирают из цепочки
+                                    причин — в карточке обязано читаться
+                                    то, что было записано при проверке.
+                                -->
+                                <div class="bvk-final-note"
+                                     th:if="${grp.finalScrap and grp.finalScrapNote != null}"
+                                     th:text="${grp.finalScrapNote}">
+                                    ОКОНЧАТЕЛЬНЫЙ БРАК!!! · скол корпуса
                                 </div>
 
                                 <ul class="bvk-chosen"

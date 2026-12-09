@@ -38,6 +38,44 @@ public interface ReworkReturnRepository extends JpaRepository<ReworkReturn, Long
     List<ReworkReturn> findOpenByRowIds(@Param("rowIds") Collection<Long> rowIds);
 
     /**
+     * Открытые возвраты всех строк экземпляров, к которым принадлежат
+     * указанные строки.
+     *
+     * Нужен проверке порядка после отправки изделия в предшествующий
+     * цех: пока снятая работа предшественника не проведена заново,
+     * идущие после неё операции экземпляра проводить нельзя. Список
+     * строк, которых нет на экране, обязателен — блокирующая строка
+     * принадлежит чужому цеху и в выборку раздела не попадает.
+     *
+     * Экземпляр определяется основой плана, позицией и номером внутри
+     * позиции — тем же ключом, что у карточек и блокировки доработки.
+     */
+    @Query("""
+            select distinct ret
+            from ReworkReturn ret
+            join fetch ret.scheduleRow other
+            left join fetch other.operation operation
+            left join fetch operation.operationName
+            where ret.resolvedAt is null
+              and exists (
+                    select 1
+                    from OrderScheduleRow row
+                    where row.id in :rowIds
+                      and other.itemPosition = row.itemPosition
+                      and other.instanceIndex = row.instanceIndex
+                      and (
+                            (row.customerOrder.id is not null
+                             and other.customerOrder.id = row.customerOrder.id)
+                         or (row.productionOrder.id is not null
+                             and other.productionOrder.id = row.productionOrder.id)
+                      )
+              )
+            """)
+    List<ReworkReturn> findOpenOfInstancesOfRows(
+            @Param("rowIds") Collection<Long> rowIds
+    );
+
+    /**
      * Строки указанного списка, чей экземпляр уже принят цехом на
      * переделку — открытый возврат есть хотя бы по одной его строке.
      *

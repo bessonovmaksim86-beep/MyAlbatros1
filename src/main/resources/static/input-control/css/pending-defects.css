@@ -169,15 +169,12 @@
     display: block;
 }
 
-/* Счётчик отбраковки в меню */
+/*
+ * Счётчик отбраковки в меню: только цвет. Размер, форма и место
+ * (бейдж на иконке) задаёт input-control.css — здесь не переопределяем,
+ * иначе на этой странице бейдж расползался и лез на соседний пункт.
+ */
 .bvk-navigation__counter {
-    margin-left: auto;
     background: #dc3545;
     color: white;
-    border-radius: 1rem;
-    padding: 0.15rem 0.5rem;
-    font-size: 0.75rem;
-    font-weight: 600;
-    min-width: 1.5rem;
-    text-align: center;
 }

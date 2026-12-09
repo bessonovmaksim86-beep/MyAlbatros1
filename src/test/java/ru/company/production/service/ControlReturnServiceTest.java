@@ -70,6 +70,7 @@ class ControlReturnServiceTest {
     @Mock private PendingDefectService pendingDefectService;
     @Mock private SerialMovementJournalService journalService;
     @Mock private InstanceReworkService instanceReworkService;
+    @Mock private SystemBirthService systemBirthService;
 
     private ControlReturnService service;
 
@@ -83,7 +84,8 @@ class ControlReturnServiceTest {
                 staffService,
                 pendingDefectService,
                 journalService,
-                instanceReworkService
+                instanceReworkService,
+                systemBirthService
         );
     }
 

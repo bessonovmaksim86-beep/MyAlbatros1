@@ -4,6 +4,7 @@ import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import ru.company.production.entity.AppUser;
 import ru.company.production.entity.ControlReturn;
 import ru.company.production.entity.OrderScheduleRow;
 import ru.company.production.entity.OrganizationUnit;
@@ -15,8 +16,10 @@ import ru.company.production.repository.ReworkReturnRepository;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -49,6 +52,15 @@ public class ReworkReturnOwnerService {
     private final OrderScheduleRowRepository scheduleRowRepository;
     private final ControlReturnRepository controlReturnRepository;
     private final ReworkReturnRepository reworkReturnRepository;
+
+    /*
+     * Граница «своих» подразделений автора возврата: отправка назад
+     * заводит возвраты и на строки цеха, которому изделие вернули, —
+     * для него это не принятое решение, а требование переделать. Без
+     * различения автора такой цех потерял бы карточку ровно в тот
+     * момент, когда изделие до него дошло.
+     */
+    private final WorkshopStaffService staffService;
 
     /**
      * Службы, чьи подразделения не переделывают работу цеха.
@@ -152,6 +164,17 @@ public class ReworkReturnOwnerService {
 
         Set<Long> internal = new LinkedHashSet<>();
         Set<Long> forwarded = new LinkedHashSet<>();
+        Set<Long> returnedBack = new LinkedHashSet<>();
+
+        /*
+         * Автор возврата решает, чьё это решение. Возврат, заведённый
+         * подразделениями самого участка, — его собственный вердикт
+         * (переделать самому или отправить назад). Возврат, заведённый
+         * чужим цехом, — требование переделать, и участок, к которому
+         * изделие пришло, обязан остаться владельцем карточки, иначе
+         * решение о переделке потеряется между цехами.
+         */
+        Map<Long, List<Long>> scopesByAuthor = new LinkedHashMap<>();
 
         for (ReworkReturn ret : reworkReturnRepository
                 .findOpenByRowIds(idsOf(route))) {
@@ -160,14 +183,49 @@ public class ReworkReturnOwnerService {
                 continue;
             }
 
-            if (ret.getReturnType() == ReturnType.PREDECESSOR) {
+            boolean own = isOwnReturn(ret, scopesByAuthor);
+
+            if (!own) {
+                returnedBack.add(ret.getScheduleRow().getId());
+            } else if (ret.getReturnType() == ReturnType.PREDECESSOR) {
                 forwarded.add(ret.getScheduleRow().getId());
             } else {
                 internal.add(ret.getScheduleRow().getId());
             }
         }
 
-        return compute(route, signaled, internal, forwarded);
+        return compute(route, signaled, internal, forwarded, returnedBack);
+    }
+
+    /**
+     * Возврат заведён подразделениями того цеха, которому принадлежит
+     * строка, — то есть это решение самого участка, а не требование
+     * соседа.
+     *
+     * Области руководителей кэшируются по автору: на экземпляре их
+     * единицы, а запрос границы подразделений не бесплатный.
+     */
+    private boolean isOwnReturn(ReworkReturn ret,
+                                Map<Long, List<Long>> scopesByAuthor) {
+
+        OrderScheduleRow row = ret.getScheduleRow();
+        AppUser author = ret.getReturnedBy();
+
+        if (row == null || row.getOrganizationUnit() == null
+                || row.getOrganizationUnit().getId() == null
+                || author == null || author.getId() == null) {
+            /*
+             * Автор неизвестен — считаем возврат своим: история до
+             * появления авторства в разделе не должна отбирать у цеха
+             * уже принятое решение.
+             */
+            return true;
+        }
+
+        List<Long> scope = scopesByAuthor.computeIfAbsent(
+                author.getId(), id -> staffService.unitScope(author));
+
+        return scope.contains(row.getOrganizationUnit().getId());
     }
 
     /*
@@ -187,7 +245,8 @@ public class ReworkReturnOwnerService {
     private static Ownership compute(List<OrderScheduleRow> route,
                                      Set<Long> signaled,
                                      Set<Long> internal,
-                                     Set<Long> forwarded) {
+                                     Set<Long> forwarded,
+                                     Set<Long> returnedBack) {
 
         List<Segment> segments = segmentsOf(route);
         Ownership result = new Ownership();
@@ -211,7 +270,14 @@ public class ReworkReturnOwnerService {
                 continue;
             }
 
-            if (touches(signaled, segment)) {
+            /*
+             * Основание владения: открытый сигнал БТК либо возврат,
+             * заведённый чужим цехом. Второе — случай отправки назад:
+             * сосед снял операции этого участка и вернул изделие ему, и
+             * именно этот участок теперь решает, переделывать ли сам или
+             * отправить ещё дальше.
+             */
+            if (touches(signaled, segment) || touches(returnedBack, segment)) {
                 result.ownerRows = segment.rows;
                 result.ownerUnitId = segment.unitId;
 

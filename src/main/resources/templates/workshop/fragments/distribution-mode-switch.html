@@ -4,13 +4,21 @@
 
 <!--
     Переключатель режимов распределения: обычные работы, групповые ЗНП,
-    распределённые работы и распределённые групповые ЗНП.
+    распределённые работы, распределённые групповые ЗНП и выполненные
+    работы обоих оснований.
 
     Обычные работы и распределённые живут на одной странице — это
     две половины одного раздела, переключение между которыми не
     должно выглядеть как уход из него. Групповые ЗНП — отдельная
     страница с другим контроллером и другим горизонтом (weeks вместо
     periodFrom/periodTo).
+
+    Выполненные работы стоят рядом с распределёнными, а не внутри них,
+    сознательно: распределённые — это план (работа закреплена и ждёт
+    своей даты), выполненные — факт (работа проведена, и у неё есть
+    своя дата). В одном списке эти два смысла схлопываются в «что-то
+    сделано», и мастер теряет и срыв срока по плану, и досрочно
+    освободившийся день сотрудника.
 
     Разрез у режимов разный: обычное распределение подписывает датчик
     серийным номером выпуска, а групповой заказ задан количеством, и
@@ -19,7 +27,8 @@
     «серийный номер не выпущен» там, где серийника не бывает вовсе.
 
     Цифры на кнопках — счётчики того же горизонта, что показан под
-    переключателем.
+    переключателем; у выполненных половин — счётчик текущего месяца,
+    потому что факт читают отчётом за месяц.
 -->
 <body>
 
@@ -29,7 +38,7 @@
 
     <!-- Обычные работы (очередь) -->
     <a class="mode-switch__item"
-       th:classappend="${currentMode == 'regular'} ? ' is-active' : ''"
+       th:classappend="${currentMode == 'queue'} ? ' is-active' : ''"
        th:href="@{/workshop/distribution(periodFrom=${periodFrom}, periodTo=${periodTo})}">
 
         Обычные работы
@@ -83,6 +92,36 @@
               th:if="${assignedGroupCount != null and assignedGroupCount > 0}"
               th:text="${assignedGroupCount}">
             2
+        </span>
+
+    </a>
+
+    <!-- Выполненные работы (факт) -->
+    <a class="mode-switch__item"
+       th:classappend="${currentMode == 'completed'} ? ' is-active' : ''"
+       th:href="@{/workshop/distribution(mode='completed', periodFrom=${periodFrom}, periodTo=${periodTo})}">
+
+        Выполненные работы
+
+        <span class="mode-switch__counter"
+              th:if="${completedRegularCount != null and completedRegularCount > 0}"
+              th:text="${completedRegularCount}">
+            8
+        </span>
+
+    </a>
+
+    <!-- Выполненные работы групповых ЗНП (факт) -->
+    <a class="mode-switch__item"
+       th:classappend="${currentMode == 'completed-group'} ? ' is-active' : ''"
+       th:href="@{/workshop/distribution(mode='completed-group', periodFrom=${periodFrom}, periodTo=${periodTo})}">
+
+        Выполненные групповые ЗНП
+
+        <span class="mode-switch__counter"
+              th:if="${completedGroupCount != null and completedGroupCount > 0}"
+              th:text="${completedGroupCount}">
+            6
         </span>
 
     </a>

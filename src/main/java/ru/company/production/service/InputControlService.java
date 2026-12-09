@@ -79,6 +79,21 @@ public class InputControlService {
     /** Номеров в сообщении об ошибке: длинный список не читаем. */
     private static final int MESSAGE_NUMBER_LIMIT = 12;
 
+    /** Длина примечания группы брака: колонка note в V114. */
+    private static final int FINAL_SCRAP_NOTE_LIMIT = 1200;
+
+    /**
+     * Длина написания причины в справочнике: колонка name с уникальным
+     * индексом (V114 её поднять нельзя, см. миграцию).
+     */
+    private static final int REASON_NAME_LIMIT = 255;
+
+    /**
+     * Длина текста причины «Другое» в строке проверки: колонка
+     * custom_text (V114) — те же 1000 символов, что и на поле формы.
+     */
+    private static final int CUSTOM_TEXT_LIMIT = 1000;
+
     private final InputControlCardRepository cardRepository;
     private final InputControlCardCellRepository cellRepository;
     private final InputControlCardReasonRepository reasonRepository;
@@ -878,6 +893,14 @@ public class InputControlService {
                 continue;
             }
 
+            /*
+             * Окончательный брак (V114) не имеет своего исхода: ячейка
+             * так же уходит в изолятор, отличается только пометка.
+             * Решение поэтому подставляют здесь, а не просят у
+             * контролёра — иначе кнопка требовала бы выбрать то же
+             * самое вручную и могла бы выбрать возврат поставщику, чего
+             * у снятой с дела позиции быть не может.
+             */
             parsed.add(new ParsedGroup(
                     parseNumbers(
                             group.isDefectAll()
@@ -888,7 +911,10 @@ public class InputControlService {
                     customStepOf(group.getReasonIds()),
                     trimToNull(group.getCustomReasonText()),
                     group.isDefectAll(),
-                    trimToNull(group.getDecision()),
+                    group.isFinalScrap()
+                            ? InputControlDecision.QUARANTINE.name()
+                            : trimToNull(group.getDecision()),
+                    group.isFinalScrap(),
                     /* Номер группы для сообщений — по порядку на экране. */
                     parsed.size() + 1
             ));
@@ -899,7 +925,8 @@ public class InputControlService {
 
     /**
      * Группа считается незаполненной, если в ней нет ни номеров, ни
-     * отметки «вся партия», ни причины, ни решения.
+     * отметки «вся партия», ни причины, ни решения, ни пометки об
+     * окончательном браке (V114 — она сама по себе решение).
      */
     private static boolean isEmpty(InputControlForm.DefectGroupForm group) {
         return group == null
@@ -907,6 +934,7 @@ public class InputControlService {
                 && !group.isDefectAll()
                 && (group.getReasonIds() == null || group.getReasonIds().isEmpty())
                 && isBlank(group.getCustomReasonText())
+                && !group.isFinalScrap()
                 && isBlank(group.getDecision()));
     }
 
@@ -1082,6 +1110,20 @@ public class InputControlService {
                     + ": введите текст причины для пункта «Другое»";
         }
 
+        /*
+         * Длина текста причины (V114): поле формы ограничено, но
+         * запрос могли передать и вручную. Отказ обязан быть
+         * человеческим сообщением вверху карточки, а не падением
+         * записи «значение длиннее колонки» — вместе с ней контролёр
+         * терял бы всю введённую выборку.
+         */
+        if (group.customText() != null
+                && group.customText().length() > CUSTOM_TEXT_LIMIT) {
+            return "Группа " + group.position() + ": причина «Другое» длиннее "
+                    + CUSTOM_TEXT_LIMIT + " символов (сейчас "
+                    + group.customText().length() + ") — сократите её";
+        }
+
         if (group.decision() == null) {
             return "Группа " + group.position() + ": выберите решение — "
                     + "перемещение в изолятор брака или возврат поставщику";
@@ -1199,13 +1241,26 @@ public class InputControlService {
                 ? null
                 : customStep.getParent().getId();
 
+        /*
+         * В справочник уходит укороченное написание: колонка name
+         * ограничена 255 символами, и на ней висит уникальный индекс
+         * (parent_id, name), который 1000 символов utf8mb4 не вмещает
+         * (V114). Полная формулировка сохраняется в строке проверки и
+         * печатается в перечнях именно оттуда, поэтому сокращение
+         * справочника ничего не теряет — оно только подсказка в
+         * выпадающем списке следующих проверок.
+         */
+        String name = text.length() <= REASON_NAME_LIMIT
+                ? text
+                : text.substring(0, REASON_NAME_LIMIT).trim();
+
         return defectReasonRepository
-                .findByLevelAndName(levelParentId, text)
+                .findByLevelAndName(levelParentId, name)
                 .orElseGet(() -> {
 
                     InputControlDefectReason reason = new InputControlDefectReason();
 
-                    reason.setName(text);
+                    reason.setName(name);
                     reason.setParent(customStep.getParent());
                     reason.setCustom(false);
                     reason.setActive(true);
@@ -1353,9 +1408,40 @@ public class InputControlService {
         group.setCard(card);
         group.setDecision(InputControlDecision.valueOf(parsed.decision()));
         group.setDefectAll(parsed.defectAll());
+        group.setFinalScrap(parsed.finalScrap());
+        group.setNote(parsed.finalScrap() ? finalScrapNote(parsed) : null);
         group.setSortOrder(parsed.position());
 
         return group;
+    }
+
+    /**
+     * Пометка окончательного брака (V114).
+     *
+     * Слова «ОКОНЧАТЕЛЬНЫЙ БРАК!!!» пишутся заглавными намеренно: по
+     * этой строке позицию опознают в перечне изолятора и в паспорте, и
+     * она обязана отличаться от обычного «перемещения в изолятор» с
+     * первого взгляда. Причина группы дописывается рядом, чтобы пометка
+     * не заставляла открывать карточку ради объяснения.
+     */
+    private static String finalScrapNote(ParsedGroup parsed) {
+
+        String reason = parsed.chain().stream()
+                .map(step -> parsed.customStep() != null
+                        && parsed.customStep().getId().equals(step.getId())
+                        && parsed.customText() != null
+                        ? parsed.customText()
+                        : step.getName())
+                .collect(Collectors.joining(" → "));
+
+        String note = reason.isBlank()
+                ? "ОКОНЧАТЕЛЬНЫЙ БРАК!!!"
+                : "ОКОНЧАТЕЛЬНЫЙ БРАК!!! · " + reason;
+
+        /* Длина колонки (V114): лишнее отсекают, а не роняют запись. */
+        return note.length() <= FINAL_SCRAP_NOTE_LIMIT
+                ? note
+                : note.substring(0, FINAL_SCRAP_NOTE_LIMIT);
     }
 
     /**
@@ -1402,6 +1488,7 @@ public class InputControlService {
                         + (group.defectAll()
                         ? "вся партия"
                         : group.numbers().size() + " яч.")
+                        + (group.finalScrap() ? ", ОКОНЧАТЕЛЬНЫЙ БРАК" : "")
                         + ", решение: «" + decisionLabel(group.decision()) + "»")
                 .collect(Collectors.joining("; "));
     }
@@ -1479,6 +1566,22 @@ public class InputControlService {
                     ? "номера не внесены"
                     : numbers.size() + " яч.: " + String.join(", ", numbers);
         }
+
+        /**
+         * Окончательный брак группы (V114): ячейки этой группы больше
+         * ни в какой работе не участвуют.
+         *
+         * Отдаётся и сама пометка: закрытая карточка обязана показать
+         * записанное дословно, а не пересобирать подпись из решения.
+         */
+        public boolean isFinalScrap() {
+            return group.isFinalScrap();
+        }
+
+        /** Текст пометки: «ОКОНЧАТЕЛЬНЫЙ БРАК!!!» и причина. */
+        public String getFinalScrapNote() {
+            return group.getNote();
+        }
     }
 
     /**
@@ -1541,6 +1644,22 @@ public class InputControlService {
         public String getKindLabel() {
             return getKind().getDisplayName();
         }
+
+        /**
+         * Окончательный брак (V114): группа помечена снятой с дела.
+         *
+         * Реестр изолятора обязан показать это прямо в строке: у такой
+         * позиции нет будущего ни в ремонте, ни в возврате, и читать её
+         * как обычную «ждущую решения» — значит вводить в заблуждение.
+         */
+        public boolean isFinalScrap() {
+            return group.isFinalScrap();
+        }
+
+        /** Текст пометки окончательного брака. */
+        public String getFinalScrapNote() {
+            return group.getNote();
+        }
     }
 
     /**
@@ -1557,6 +1676,7 @@ public class InputControlService {
             String customText,
             boolean defectAll,
             String decision,
+            boolean finalScrap,
             int position
     ) {
     }

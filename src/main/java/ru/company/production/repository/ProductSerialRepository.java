@@ -656,6 +656,16 @@ public interface ProductSerialRepository
      * статус ячейки. В перечень попадают и непринятые после БВК
      * (acceptedAt пуст), и принятые без галочки готовности.
      *
+     * До склада позиция дошла, если её принял склад или хотя бы
+     * проверило бюро входного контроля ({@code inputControlAt}).
+     * Оприходованную, но не проверенную и не принятую позицию в
+     * перечень брать нельзя: она ещё на этапе входного контроля,
+     * на полке не лежит и в реестре наличия
+     * ({@link #findWarehouseStock}) не числится. Пустить её в
+     * комплектование значило бы вложить в заказ изделие, которое
+     * никто не проверял, и развести два экрана склада: реестр её не
+     * показывает, а ЗНП её принимает.
+     *
      * NOT EXISTS по матрице комплектования (V20) обязателен: подсборку,
      * внесённую в другой заказ, принять вторично нельзя, иначе один
      * номер попал бы в два заказа.
@@ -671,6 +681,8 @@ public interface ProductSerialRepository
             where serial.productType =
                   ru.company.production.entity.ProductType.CELL
               and serial.cellReadyAt is null
+              and (serial.acceptedAt is not null
+                   or serial.inputControlAt is not null)
               and not exists (
                     select 1
                     from SerialProductionOrder link
@@ -681,6 +693,75 @@ public interface ProductSerialRepository
             order by classifier.code asc, serial.serial asc
             """)
     List<ProductSerial> findUnacceptedCells();
+
+    /**
+     * Позиции, прошедшие входной контроль, но не принятые складом:
+     * перечень экрана возврата в изолятор брака.
+     *
+     * Это «зависший» участок маршрута: бюро проверку закрыло и ячейку
+     * не забраковало, а склад её так и не принял — на полке она не
+     * лежит, в реестре наличия
+     * ({@link #findWarehouseStock}) не числится и в комплектование не
+     * попадает. Бюро обязано видеть такие позиции и иметь возможность
+     * вернуть их в изолятор, иначе номер висел бы между двумя
+     * разделами, и ни один из них за него не отвечал.
+     *
+     * Отбор {@code inputControlAt is not null} обязателен: оприходованную,
+     * но не проверенную позицию возвращать в изолятор нельзя — она ещё
+     * на этапе входного контроля, и решение по ней даёт карточка
+     * проверки, а не этот экран.
+     *
+     * Фильтры дают подстроку приходного ордера, подстроку поставщика и
+     * изделие: позиций за квартал сотни, и без отбора по поступлению
+     * список читался бы как поиск вслепую. Пустое значение снимает
+     * условие — экран открывают и без отбора.
+     *
+     * Классификатор и партию подтягивают fetch-join'ом: строка перечня
+     * печатает полный номер, изделие, поставщика и приходный ордер, а
+     * open-in-view выключен.
+     */
+    @Query("""
+            select serial
+            from ProductSerial serial
+            left join fetch serial.productClassifier classifier
+            left join fetch serial.receivingBatch batch
+            where serial.productType =
+                  ru.company.production.entity.ProductType.CELL
+              and serial.inputControlAt is not null
+              and serial.acceptedAt is null
+              and (:incomingOrder is null
+                   or lower(batch.incomingOrderNumber)
+                           like concat('%', :incomingOrder, '%'))
+              and (:supplier is null
+                   or lower(batch.supplierName)
+                           like concat('%', :supplier, '%'))
+              and (:classifierId is null or classifier.id = :classifierId)
+            order by classifier.code asc, serial.serial asc
+            """)
+    List<ProductSerial> findCheckedNotAccepted(
+            @Param("incomingOrder") String incomingOrder,
+            @Param("supplier") String supplier,
+            @Param("classifierId") Long classifierId
+    );
+
+    /**
+     * Сколько позиций прошло контроль, но не принято складом —
+     * счётчик пункта «Возврат в изолятор» в меню бюро.
+     *
+     * Считается тем же условием, что перечень
+     * ({@link #findCheckedNotAccepted}): цифра обязана равняться
+     * числу строк экрана, иначе контролёр шёл бы по счётчику туда,
+     * где отбирать уже нечего.
+     */
+    @Query("""
+            select count(serial.id)
+            from ProductSerial serial
+            where serial.productType =
+                  ru.company.production.entity.ProductType.CELL
+              and serial.inputControlAt is not null
+              and serial.acceptedAt is null
+            """)
+    long countCheckedNotAccepted();
 
     /**
      * Приёмка на склад сразу для перечня ячеек.

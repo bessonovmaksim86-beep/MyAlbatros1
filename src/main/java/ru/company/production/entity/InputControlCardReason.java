@@ -87,7 +87,14 @@ public class InputControlCardReason {
     @Column(name = "level_number", nullable = false)
     private int levelNumber = 1;
 
-    @Column(name = "custom_text", length = 500)
+    /*
+     * Исходная формулировка ступени «Другое» (V114): до 1000 символов.
+     *
+     * Справочник причин остаётся при 255 — на его имени висит уникальный
+     * индекс, — поэтому полная запись живёт здесь и печатается в
+     * карточке, изоляторе и паспорте именно отсюда.
+     */
+    @Column(name = "custom_text", length = 1000)
     private String customText;
 
     /**

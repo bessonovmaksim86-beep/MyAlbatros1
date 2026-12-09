@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import ru.company.production.entity.AppUser;
 import ru.company.production.entity.ControlReturn;
 import ru.company.production.entity.CustomerOrder;
 import ru.company.production.entity.OrderScheduleRow;
@@ -25,7 +26,9 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.when;
 
 /**
@@ -46,6 +49,7 @@ class ReworkReturnOwnerServiceTest {
     @Mock private OrderScheduleRowRepository scheduleRowRepository;
     @Mock private ControlReturnRepository controlReturnRepository;
     @Mock private ReworkReturnRepository reworkReturnRepository;
+    @Mock private WorkshopStaffService staffService;
 
     private ReworkReturnOwnerService service;
 
@@ -54,8 +58,23 @@ class ReworkReturnOwnerServiceTest {
         service = new ReworkReturnOwnerService(
                 scheduleRowRepository,
                 controlReturnRepository,
-                reworkReturnRepository
+                reworkReturnRepository,
+                staffService
         );
+
+        /*
+         * Граница подразделений автора возврата — его собственное
+         * подразделение: так тест различает решение участка и требование
+         * соседа. lenient: часть тестов возвратов не касается.
+         */
+        lenient().when(staffService.unitScope(any())).thenAnswer(call -> {
+            AppUser author = call.getArgument(0);
+
+            return author == null || author.getOrganizationUnit() == null
+                    || author.getOrganizationUnit().getId() == null
+                    ? List.of()
+                    : List.of(author.getOrganizationUnit().getId());
+        });
     }
 
     /* ============================================================
@@ -113,6 +132,26 @@ class ReworkReturnOwnerServiceTest {
         ret.setScheduleRow(row);
         ret.setReturnType(type);
         return ret;
+    }
+
+    /**
+     * Возврат, заведённый конкретным руководителем: по автору сервис
+     * различает решение самого участка и требование соседнего цеха.
+     */
+    private static ReworkReturn rework(OrderScheduleRow row,
+                                       ReturnType type,
+                                       AppUser author) {
+        ReworkReturn ret = rework(row, type);
+        ret.setReturnedBy(author);
+        return ret;
+    }
+
+    private static AppUser master(long unitId) {
+        AppUser user = new AppUser();
+        user.setId(100L + unitId);
+        user.setUsername("master-" + unitId);
+        user.setOrganizationUnit(workshopUnit(unitId));
+        return user;
     }
 
     /*
@@ -265,6 +304,58 @@ class ReworkReturnOwnerServiceTest {
          */
         assertFalse(ownership.hasOwner());
         assertTrue(ownership.isTakenInternally());
+    }
+
+    @Test
+    @DisplayName("Изделие вернул сосед — владеет участок, которому вернули")
+    void foreignReturnMakesReceivingSegmentOwner() {
+
+        OrderScheduleRow a = row(1L, 1, workshopUnit(10L));
+        OrderScheduleRow b = row(2L, 2, workshopUnit(20L));
+        OrderScheduleRow c = row(3L, 3, workshopUnit(30L));
+
+        /*
+         * Цех 30 отправил изделие назад: возвраты заведены на строки
+         * цеха 20 их же автором — мастером цеха 30. Для цеха 20 это не
+         * принятое решение, а требование переделать, поэтому карточка
+         * обязана достаться ему, иначе изделие зависнет между цехами.
+         */
+        routeOf(
+                List.of(a, b, c),
+                List.of(),
+                List.of(rework(b, ReturnType.PREDECESSOR, master(30L)))
+        );
+
+        Ownership ownership = service.resolve(a);
+
+        assertTrue(ownership.isOwnedBy(List.of(20L)));
+        assertEquals(List.of(b), ownership.getOwnerRows());
+        assertEquals(10L, ownership.getPredecessorUnitId());
+    }
+
+    @Test
+    @DisplayName("Собственный возврат в предшественник — карточка уходит дальше")
+    void ownForwardedReturnYieldsOwnership() {
+
+        OrderScheduleRow a = row(1L, 1, workshopUnit(10L));
+        OrderScheduleRow b = row(2L, 2, workshopUnit(20L));
+        OrderScheduleRow c = row(3L, 3, workshopUnit(30L));
+
+        /*
+         * Тот же возврат, но заведённый мастером самого цеха 20 — его
+         * собственное решение отправить изделие ещё дальше: участок
+         * вычеркнут, владеет цех 10.
+         */
+        routeOf(
+                List.of(a, b, c),
+                List.of(signal(a)),
+                List.of(rework(b, ReturnType.PREDECESSOR, master(20L)))
+        );
+
+        Ownership ownership = service.resolve(a);
+
+        assertTrue(ownership.isOwnedBy(List.of(10L)));
+        assertEquals(List.of(a), ownership.getOwnerRows());
     }
 
     @Test

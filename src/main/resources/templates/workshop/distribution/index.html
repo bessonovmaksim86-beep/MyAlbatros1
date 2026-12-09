@@ -168,7 +168,7 @@
                 кнопка «Назначить».
             -->
             <section class="card"
-                     th:if="${!#lists.isEmpty(operations) and !assignedView}">
+                     th:if="${!#lists.isEmpty(operations) and !assignedView and !completedView}">
 
                 <div class="card-head">
 
@@ -363,7 +363,8 @@
                                                         <form th:unless="${item.assigned() or item.scrapped()}"
                                                               th:action="@{/workshop/distribution/assign}"
                                                               method="post"
-                                                              class="group-assign-form">
+                                                              class="group-assign-form"
+                                                              th:data-planned-date="${item.plannedDate()}">
 
                                                             <input th:if="${_csrf != null}"
                                                                    type="hidden"
@@ -411,6 +412,7 @@
 
                                                                 <label class="executor-option"
                                                                        th:each="e : ${op.executors()}"
+                                                                       th:data-executor-id="${e.id()}"
                                                                        th:classappend="${e.absent()}
                                                                            ? ' is-absent'
                                                                            : (${e.overloaded()}
@@ -517,7 +519,12 @@
                 Уже распределённые: тот же разрез, что в очереди — строка
                 называет операцию, раскрытие даёт по блоку на каждый
                 датчик. Снятие назначения идёт по строке графика, то есть
-                возвращает в очередь ровно один датчик, а не всю операцию.
+                возвращает в очередь ровно отмеченные датчики, а соседние
+                остаются за своими исполнителями.
+
+                Снятие собрано пакетом по той же причине, что и
+                назначение в групповых ЗНП: мастер отзывает работу
+                группой, а не кликом по каждому изделию.
             -->
             <section class="card"
                      th:if="${!#lists.isEmpty(assignedOperations) and assignedView}">
@@ -529,16 +536,17 @@
                         <h2>Распределённые работы</h2>
 
                         <small>
-                            Операции, уже закреплённые за исполнителями.
+                            Операции, уже закреплённые за исполнителями, но
+                            ещё не проведённые — это план работы. Проведённые
+                            работы с фактической датой лежат в «Выполненных
+                            работах»: план и факт разделены, чтобы были
+                            видны и срыв срока, и досрочно закрытая работа.
                             Строка — операция на дату плана с объёмом
                             работы и списком закреплённых сотрудников;
                             нажмите на строку — раскроются блоки датчиков.
-                            В каждом блоке подписаны серийный номер,
-                            наименование, заказ, дата плана и трудоёмкость
-                            этого датчика и его исполнитель. Снятие
-                            назначения касается одного датчика: остальные
-                            датчики операции остаются за своими
-                            исполнителями.
+                            Отметьте изделия и снимите назначение сразу у
+                            всех: неотмеченные датчики операции остаются за
+                            своими исполнителями.
                         </small>
 
                     </div>
@@ -582,7 +590,7 @@
                                     </td>
 
                                     <td th:text="${op.volumeLabel()}">
-                                        5 датч. · 5 ч.
+                                        5 яч. · 5 ч.
                                     </td>
 
                                     <td class="cell-toggle">
@@ -614,13 +622,163 @@
 
                                         <div class="group-panel">
 
-                                            <div class="group-panel__items">
+                                            <!--
+                                                Пакетное снятие. Чекбоксы
+                                                стоят одной строкой:
+                                                изделие — короткая подпись,
+                                                и перенос заставлял бы
+                                                прокручивать панель вместо
+                                                отметки нужных.
+                                            -->
+                                            <form th:action="@{/workshop/distribution/unassign}"
+                                                  method="post"
+                                                  class="batch-unassign-form">
+
+                                                <input th:if="${_csrf != null}"
+                                                       type="hidden"
+                                                       th:name="${_csrf.parameterName}"
+                                                       th:value="${_csrf.token}">
+
+                                                <input type="hidden"
+                                                       name="periodFrom"
+                                                       th:value="${periodFrom}">
+
+                                                <input type="hidden"
+                                                       name="periodTo"
+                                                       th:value="${periodTo}">
+
+                                                <input type="hidden"
+                                                       name="mode"
+                                                       th:value="${distributionMode}">
+
+                                                <label class="group-znp-check group-znp-check--all">
+
+                                                    <input type="checkbox"
+                                                           th:attr="data-target=${stat.index}"
+                                                           onchange="toggleAllForUnassign(this)">
+
+                                                    <span>Выделить все</span>
+
+                                                </label>
+
+                                                <div class="group-znp-checks"
+                                                     th:id="'unassign-checks-' + ${stat.index}">
+
+                                                    <label class="group-znp-check is-assigned"
+                                                           th:each="item : ${op.items()}"
+                                                           th:if="${item.assigned() and !item.scrapped()}">
+
+                                                        <input type="checkbox"
+                                                               name="rowId"
+                                                               th:value="${item.rowId()}">
+
+                                                        <span class="group-znp-check__serial"
+                                                              th:text="${groupMode
+                                                                  ? item.cellLabel()
+                                                                  : item.serialLabel()}">
+                                                            119200063
+                                                        </span>
+
+                                                        <span class="group-znp-check__name"
+                                                              th:text="${item.formattedDate()}">
+                                                            19.10.2026
+                                                        </span>
+
+                                                        <span class="group-znp-check__executor"
+                                                              th:if="${item.executorLabel() != null}"
+                                                              th:text="${item.executorLabel()}">
+                                                            Иванов И. И.
+                                                        </span>
+
+                                                    </label>
+
+                                                </div>
+
+                                                <div class="group-panel__actions">
+
+                                                    <button type="submit"
+                                                            class="btn danger compact"
+                                                            th:attr="data-target=${stat.index}"
+                                                            th:onclick="|return validateBatchUnassign(this)|">
+                                                        Снять назначение
+                                                    </button>
+
+                                                    <small class="field-hint">
+                                                        Отмеченные датчики вернутся
+                                                        в очередь распределения
+                                                    </small>
+
+                                                </div>
+
+                                            </form>
+
+                                            <!--
+                                                Изделия, которые снять уже
+                                                нельзя: забракованные и
+                                                незакреплённые строки.
+                                            -->
+                                            <div class="group-panel__items"
+                                                 th:if="${#lists.size(op.items()) > 0}">
 
                                                 <th:block th:each="item : ${op.items()}">
 
                                                     <div class="item-card is-assigned"
-                                                         th:classappend="${item.scrapped()}
-                                                             ? ' is-scrapped'">
+                                                         th:if="${item.assigned() and !item.scrapped()}">
+
+                                                        <div class="item-card__head">
+
+                                                            <div class="item-card__title">
+
+                                                                <span class="item-card__serial"
+                                                                      th:text="${groupMode
+                                                                          ? item.cellLabel()
+                                                                          : item.serialLabel()}">
+                                                                    119200063
+                                                                </span>
+
+                                                                <span class="item-card__name"
+                                                                      th:text="${item.itemNameLabel()}">
+                                                                    ДУУ2М.1.1.00.00 датчик указательный уровня
+                                                                </span>
+
+                                                            </div>
+
+                                                            <div class="item-card__meta">
+
+                                                                <span th:text="'план ' + ${item.formattedDate()}">
+                                                                    план 19.10.2026
+                                                                </span>
+
+                                                                <span th:if="${item.overdue()}"
+                                                                      class="badge badge--danger">
+                                                                    <span th:text="${item.overdueLabel()}">
+                                                                        просрочка 3 дня
+                                                                    </span>
+                                                                </span>
+
+                                                                <span th:text="${item.orderNumber()}">
+                                                                    ЗП-2026-029
+                                                                </span>
+
+                                                                <span th:text="${item.hoursLabel()}
+                                                                        + ' ч.'">
+                                                                    2 ч.
+                                                                </span>
+
+                                                                <span class="badge badge--success"
+                                                                      th:if="${item.executorLabel() != null}"
+                                                                      th:text="${item.executorLabel()}">
+                                                                    Иванов И. И.
+                                                                </span>
+
+                                                            </div>
+
+                                                        </div>
+
+                                                    </div>
+
+                                                    <div class="item-card is-scrapped"
+                                                         th:if="${item.scrapped()}">
 
                                                         <div class="item-card__head">
 
@@ -646,11 +804,181 @@
                                                                     19.10.2026
                                                                 </span>
 
-                                                                <span th:if="${item.overdue()}"
-                                                                      class="badge badge--danger">
-                                                                    <span th:text="${item.overdueLabel()}">
-                                                                        просрочка 3 дня
-                                                                    </span>
+                                                                <span class="badge badge--danger"
+                                                                      th:text="${item.scrappedLabel()}">
+                                                                    Забраковано: трещина корпуса
+                                                                </span>
+
+                                                            </div>
+
+                                                        </div>
+
+                                                    </div>
+
+                                                </th:block>
+
+                                            </div>
+
+                                        </div>
+
+                                    </td>
+
+                                </tr>
+
+                            </th:block>
+
+                            </tbody>
+
+                        </table>
+
+                    </div>
+
+                </div>
+
+            </section>
+
+            <!--
+                Выполненные работы — факт, а не план.
+
+                Строка та же, что в распределённых, но смысл другой: здесь
+                у каждой работы есть дата проведения. Дата плана остаётся
+                видимой рядом с фактом, потому что именно их сравнение
+                отвечает на вопрос мастера: работа сдана в срок, раньше
+                (и день сотрудника освободился) или с опозданием.
+            -->
+            <section class="card"
+                     th:if="${!#lists.isEmpty(completedOperations) and completedView}">
+
+                <div class="card-head">
+
+                    <div>
+
+                        <h2>Выполненные работы</h2>
+
+                        <small>
+                            Операции, проведённые исполнителями за выбранный
+                            срок. Строка — операция с объёмом работы и её
+                            исполнителями; нажмите на строку — раскроются
+                            блоки изделий, где у каждого подписаны дата
+                            плана, дата фактического проведения и
+                            расхождение между ними. Работа, сданная позже
+                            плана, помечена срывом срока; работа, сданная
+                            раньше, освободила свой день плана — на него
+                            мастер может ставить новую работу.
+                        </small>
+
+                    </div>
+
+                </div>
+
+                <div class="card-body">
+
+                    <div class="table-wrap">
+
+                        <table class="data-table distribution-group-table
+                                      distribution-group-table--assigned">
+
+                            <colgroup>
+                                <col class="col-op">
+                                <col class="col-count">
+                                <col class="col-toggle">
+                            </colgroup>
+
+                            <thead>
+                            <tr>
+                                <th>Операция</th>
+                                <th>Объём работы</th>
+                                <th>Исполнитель</th>
+                            </tr>
+                            </thead>
+
+                            <tbody>
+
+                            <th:block th:each="op, stat : ${completedOperations}">
+
+                                <tr class="distribution-group-row"
+                                    th:classappend="${op.hasLate()} ? ' is-blocked'"
+                                    th:onclick="|toggleGroup('completed-panel-${stat.index}', 'completed-caret-${stat.index}')|">
+
+                                    <td class="cell-op">
+
+                                        <strong th:text="${op.title()}">
+                                            Изготовление штанг
+                                        </strong>
+
+                                    </td>
+
+                                    <td th:text="${op.completedVolumeLabel()}">
+                                        5 яч. · 5 ч.
+                                    </td>
+
+                                    <td class="cell-toggle">
+
+                                        <span class="badge"
+                                              th:if="${op.executorsLabel() != null}"
+                                              th:text="${op.executorsLabel()}">
+                                            Иванов И.
+                                        </span>
+
+                                        <small class="instance-toggle__caret"
+                                               th:id="'completed-caret-' + ${stat.index}">
+                                            ▼
+                                        </small>
+
+                                    </td>
+
+                                </tr>
+
+                                <tr class="distribution-group-panel"
+                                    th:id="'completed-panel-' + ${stat.index}">
+
+                                    <td colspan="3">
+
+                                        <div class="group-panel">
+
+                                            <div class="group-panel__items">
+
+                                                <th:block th:each="item : ${op.items()}">
+
+                                                    <div class="item-card is-assigned is-completed"
+                                                         th:classappend="${item.planBroken()}
+                                                             ? ' is-late'">
+
+                                                        <div class="item-card__head">
+
+                                                            <div class="item-card__title">
+
+                                                                <span class="item-card__serial"
+                                                                      th:text="${groupMode
+                                                                          ? item.cellLabel()
+                                                                          : item.serialLabel()}">
+                                                                    119200063
+                                                                </span>
+
+                                                                <span class="item-card__name"
+                                                                      th:text="${item.itemNameLabel()}">
+                                                                    ДУУ2М.1.1.00.00 датчик указательный уровня
+                                                                </span>
+
+                                                            </div>
+
+                                                            <div class="item-card__meta">
+
+                                                                <span th:text="'план ' + ${item.formattedDate()}">
+                                                                    план 19.10.2026
+                                                                </span>
+
+                                                                <span th:text="'проведена ' + ${item.completedLabel()}">
+                                                                    проведена 19.10.2026 14:30
+                                                                </span>
+
+                                                                <span class="badge"
+                                                                      th:classappend="${item.planBroken()}
+                                                                          ? ' badge--danger'
+                                                                          : (${item.completedEarly()}
+                                                                              ? ' badge--success' : '')"
+                                                                      th:text="${item.planGapLabel()}">
+                                                                    в срок
                                                                 </span>
 
                                                                 <span th:text="${item.orderNumber()}">
@@ -662,75 +990,13 @@
                                                                     2 ч.
                                                                 </span>
 
-                                                                <!--
-                                                                    Забракованный экземпляр
-                                                                    (V90): работу могли
-                                                                    закрепить за исполнителем
-                                                                    до решения бюро, и после
-                                                                    снятия ячейки она обязана
-                                                                    читаться снятой, а не
-                                                                    живой задачей.
-                                                                -->
-                                                                <span class="badge badge--danger"
-                                                                      th:if="${item.scrapped()}"
-                                                                      th:text="${item.scrappedLabel()}">
-                                                                    Забраковано: трещина корпуса
-                                                                </span>
-
                                                                 <span class="badge badge--success"
                                                                       th:if="${item.executorLabel() != null}"
                                                                       th:text="${item.executorLabel()}">
                                                                     Иванов И. И.
                                                                 </span>
 
-                                                                <span class="badge"
-                                                                      th:unless="${item.executorLabel() != null}">
-                                                                    не назначен
-                                                                </span>
-
                                                             </div>
-
-                                                        </div>
-
-                                                        <div class="group-panel__actions"
-                                                             th:if="${item.assigned() and !item.scrapped()}">
-
-                                                            <form th:action="@{/workshop/distribution/unassign}"
-                                                                  method="post"
-                                                                  class="inline-form">
-
-                                                                <input th:if="${_csrf != null}"
-                                                                       type="hidden"
-                                                                       th:name="${_csrf.parameterName}"
-                                                                       th:value="${_csrf.token}">
-
-                                                                <input type="hidden"
-                                                                       name="rowId"
-                                                                       th:value="${item.rowId()}">
-
-                                                                <input type="hidden"
-                                                                       name="periodFrom"
-                                                                       th:value="${periodFrom}">
-
-                                                                <input type="hidden"
-                                                                       name="periodTo"
-                                                                       th:value="${periodTo}">
-
-                                                                <input type="hidden"
-                                                                       name="mode"
-                                                                       th:value="${distributionMode}">
-
-                                                                <button type="submit"
-                                                                        class="btn danger compact">
-                                                                    Снять назначение
-                                                                </button>
-
-                                                            </form>
-
-                                                            <small class="field-hint">
-                                                                Датчик вернётся в
-                                                                очередь распределения
-                                                            </small>
 
                                                         </div>
 
@@ -763,6 +1029,7 @@
                  th:if="${
                      #lists.isEmpty(operations)
                      and !assignedView
+                     and !completedView
                      and workshopUnitId != null
                  }">
 
@@ -793,6 +1060,23 @@
 
             </div>
 
+            <!-- Пусто: выполненные работы -->
+            <div class="alert success"
+                 th:if="${
+                     #lists.isEmpty(completedOperations)
+                     and completedView
+                     and workshopUnitId != null
+                 }">
+
+                <p>
+                    Проведённых работ за выбранный срок нет: факт
+                    появляется здесь после того, как исполнитель проведёт
+                    операцию в «Мои операции». Расширьте срок в панели
+                    выше, чтобы увидеть более ранние проведения.
+                </p>
+
+            </div>
+
         </div>
 
     </main>
@@ -803,6 +1087,8 @@
         ? ~{quality/fragments/layout :: commonScripts}
         : ~{workshop/fragments/layout :: commonScripts}">
 </th:block>
+
+<script th:src="@{/workshop/js/distribution-quiet.js}"></script>
 
 <script>
 /*
@@ -838,6 +1124,131 @@ function validateAssign(form) {
     if (form.querySelectorAll(
             'input[type="radio"][name="executorId"]:checked').length === 0) {
         alert('Выберите исполнителя');
+        return false;
+    }
+
+    return true;
+}
+
+/*
+ * Закрепление датчика без перезагрузки страницы.
+ *
+ * Очередь раскладывается сверху вниз, датчик за датчиком. Переход после
+ * «Назначить» сворачивал панель и отбрасывал прокрутку к началу, и мастер
+ * каждый раз спускался к тому же месту заново. Здесь решённый датчик
+ * ПОКИДАЕТ очередь: закреплённая работа больше не объект распределения,
+ * и держать её среди нерешённых означало бы искать нужную среди готовых.
+ * Прокрутка возвращается туда, откуда карточка ушла. Сам запрос, ответы
+ * сервера и пересчёт загрузки сотрудников общие для обеих очередей и лежат
+ * в distribution-quiet.js. Без JavaScript форма отправляется по-старому.
+ */
+document.addEventListener('submit', function (event) {
+    const form = event.target;
+
+    if (!form.classList || !form.classList.contains('group-assign-form')) {
+        return;
+    }
+
+    const card = form.closest('.item-card');
+    const items = card ? card.closest('.group-panel__items') : null;
+
+    /*
+     * Карточки датчиков есть только в очереди обычных работ; на другой
+     * разметке остаётся обычная отправка формы.
+     */
+    if (!items) {
+        return;
+    }
+
+    event.preventDefault();
+
+    /*
+     * Якорь запоминается до перестановки: сосед снизу подтянулся бы вверх
+     * под пальцы мастера, и прокрутка ушла бы от того места, где он
+     * принимал решение.
+     */
+    const anchor = card.nextElementSibling;
+    const anchorTop = anchor ? anchor.getBoundingClientRect().top : null;
+
+    DistributionQuiet.send(form)
+        .then(function (data) {
+            removeAssigned(card, items);
+
+            if (anchorTop !== null) {
+                const shift = anchor.getBoundingClientRect().top - anchorTop;
+
+                if (shift) {
+                    window.scrollBy(0, shift);
+                }
+            }
+        })
+        .catch(function () {
+            /* Причину отказа уже показывает экран: второй раз не нужно. */
+        });
+});
+
+/*
+ * Решённый датчик уходит из очереди — в ту половину переключателя, где
+ * ему и место («Распределённые работы»).
+ *
+ * Прежнее поведение — перенести карточку в конец списка с зелёным
+ * бейджем — оставляло работу в очереди, и мастер продолжал проматывать
+ * уже распределённое. Когда из операции уходит последний датчик, строка
+ * операции гаснет целиком: на перезагрузке сервер её всё равно не
+ * вернёт, а висящая пустая строка выглядела бы сломанным экраном.
+ */
+function removeAssigned(card, items) {
+    const panelRow = card.closest('tr.distribution-group-panel');
+
+    card.remove();
+
+    if (items.querySelector('.item-card')) {
+        return;
+    }
+
+    if (panelRow) {
+        panelRow.style.display = 'none';
+
+        const opRow = panelRow.previousElementSibling;
+
+        if (opRow && opRow.classList.contains('distribution-group-row')) {
+            opRow.style.display = 'none';
+        }
+    }
+}
+
+/*
+ * «Выделить все» пакетного снятия. Снимаются только закреплённые
+ * изделия: незакреплённых и забракованных в списке чекбоксов нет,
+ * поэтому-master не отзовёт случайно то, что и не назначал.
+ */
+function toggleAllForUnassign(master) {
+    const container = document.getElementById('unassign-checks-' + master.dataset.target);
+
+    if (!container) {
+        return;
+    }
+
+    container.querySelectorAll('input[type="checkbox"][name="rowId"]')
+        .forEach(box => {
+            box.checked = master.checked;
+        });
+}
+
+/*
+ * Пустой список строк сервер отвергает, поэтому отметка проверяется до
+ * отправки: иначе мастер получил бы ошибку уже после перехода.
+ */
+function validateBatchUnassign(button) {
+    const container = document.getElementById('unassign-checks-' + button.dataset.target);
+
+    if (!container) {
+        return false;
+    }
+
+    if (container.querySelectorAll(
+            'input[type="checkbox"][name="rowId"]:checked').length === 0) {
+        alert('Отметьте хотя бы одно изделие');
         return false;
     }
 

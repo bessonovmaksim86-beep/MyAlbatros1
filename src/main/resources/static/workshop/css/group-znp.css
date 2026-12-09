@@ -322,6 +322,27 @@
     margin-bottom: 0;
 }
 
+/*
+ * Работа закреплена запросом, без перезагрузки экрана. Короткая подсветка
+ * объясняет мастеру, что блок под пальцами изменился сам, и не даёт
+ * принять это за сбой экрана.
+ */
+.group-znp-op.is-just-assigned,
+.group-znp-batch__op.is-just-assigned {
+    animation: group-znp-assigned 1.6s ease-out 1;
+}
+
+@keyframes group-znp-assigned {
+    from {
+        background: #e2f5ea;
+        box-shadow: 0 0 0 3px rgba(31, 122, 90, 0.25);
+    }
+    to {
+        background: transparent;
+        box-shadow: 0 0 0 0 rgba(31, 122, 90, 0);
+    }
+}
+
 .group-znp-batch__head {
     display: flex;
     flex-wrap: wrap;
@@ -351,67 +372,15 @@
 }
 
 /* ------------------------------------------------------------
-   Чекбоксы ячеек: «выделить все» + перечень
+   Чекбоксы пакетного назначения: «выделить все» + перечень
+   ------------------------------------------------------------
+   Сами правила живут в distribution-groups.css: перечень нужен обеим
+   половинам переключателя — и пакетному назначению групповых ЗНП, и
+   пакетному снятию в «Распределённых работах» обычного распределения,
+   а group-znp.css на той странице не подключается. Держать разметку
+   одной строкой в двух файлах означало бы расхождение при первой же
+   правке.
    ------------------------------------------------------------ */
-
-.group-znp-checks {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
-    gap: 6px 12px;
-    margin-bottom: 12px;
-}
-
-.group-znp-check {
-    display: flex;
-    align-items: baseline;
-    gap: 8px;
-    padding: 6px 8px;
-    border-radius: 5px;
-    font-size: 12px;
-    color: #33463e;
-}
-
-.group-znp-check:hover {
-    background: #f2f6f4;
-}
-
-.group-znp-check input[type="checkbox"] {
-    flex: 0 0 auto;
-    width: 15px;
-    height: 15px;
-    accent-color: var(--workshop-accent, #ef7d00);
-    cursor: pointer;
-}
-
-.group-znp-check__serial {
-    font-weight: 600;
-    color: #1f3d33;
-}
-
-.group-znp-check__name {
-    color: #6b7c74;
-    overflow-wrap: anywhere;
-}
-
-.group-znp-check__executor {
-    margin-left: auto;
-    font-size: 11px;
-    color: #1f8f5f;
-    white-space: nowrap;
-}
-
-.group-znp-check--all {
-    grid-column: 1 / -1;
-    border-bottom: 1px dashed #dfe7e3;
-    border-radius: 0;
-    padding-bottom: 8px;
-    font-weight: 600;
-    color: #1f3d33;
-}
-
-.group-znp-check--all:hover {
-    background: none;
-}
 
 /* ------------------------------------------------------------
    Форма назначения: выделяет себя фоном и отступами.
@@ -436,10 +405,6 @@
     .group-znp-table col.col-znp-qty    { width: 10%; }
     .group-znp-table col.col-znp-tp     { width: 23%; }
     .group-znp-table col.col-znp-toggle { width: 15%; }
-
-    .group-znp-checks {
-        grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-    }
 }
 
 @media (max-width: 820px) {
@@ -453,10 +418,6 @@
     .group-znp-op__badge,
     .group-znp-batch__spacer {
         margin-left: 0;
-    }
-
-    .group-znp-checks {
-        grid-template-columns: 1fr;
     }
 
     .group-znp-cell-body {

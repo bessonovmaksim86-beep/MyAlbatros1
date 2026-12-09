@@ -240,8 +240,31 @@ body {
     gap: 6px;
 
     min-height: 0;
+    padding-right: 2px;
     overflow-x: hidden;
     overflow-y: auto;
+
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.32) transparent;
+    overscroll-behavior: contain;
+}
+
+/*
+ * Пункты не сжимаются при нехватке высоты: иначе на невысоких
+ * экранах и при системном масштабе нижние пункты меню урезались
+ * и оставались без текста. Меню прокручивается целиком.
+ */
+.dispatcher-navigation > * {
+    flex: 0 0 auto;
+}
+
+.dispatcher-navigation::-webkit-scrollbar {
+    width: 6px;
+}
+
+.dispatcher-navigation::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.3);
+    border-radius: 3px;
 }
 
 .dispatcher-navigation__item {
@@ -251,7 +274,7 @@ body {
     align-items: center;
 
     box-sizing: border-box;
-    width: 266px;
+    width: 100%;
     min-height: 48px;
     padding: 10px 13px;
 
@@ -327,26 +350,39 @@ body {
     transform: translateX(0);
 }
 
+/*
+ * Счётчик — круглый бейдж на иконке. Раньше он был справа от текста
+ * и появлялся только при раскрытии меню: в свёрнутом виде (72px)
+ * объём работы был не виден. Теперь цифра живёт поверх иконки и
+ * читается без наведения.
+ */
 .dispatcher-navigation__counter {
+    position: absolute;
+    top: 4px;
+    left: 26px;
+    z-index: 1;
+
     display: inline-flex;
     align-items: center;
     justify-content: center;
 
-    min-width: 21px;
-    height: 21px;
-    margin-left: auto;
-    padding: 0 6px;
+    box-sizing: border-box;
+    min-width: 17px;
+    height: 17px;
+    margin-left: 0;
+    padding: 0 4px;
 
     color: #ffffff;
-    font-size: 11px;
+    font-size: 10px;
     font-weight: 700;
+    line-height: 1;
+    letter-spacing: 0;
 
     background: #e44c4c;
-    border-radius: 20px;
+    border-radius: 9px;
+    box-shadow: 0 0 0 2px var(--dispatcher-sidebar-background-dark);
 
-    opacity: 0;
-
-    transition: opacity 130ms ease;
+    pointer-events: none;
 }
 
 .dispatcher-sidebar:hover .dispatcher-navigation__counter,
@@ -372,7 +408,7 @@ body {
     gap: 10px;
 
     box-sizing: border-box;
-    width: 266px;
+    width: 100%;
     min-height: 42px;
     padding: 10px 13px;
 
@@ -1646,6 +1682,37 @@ body {
     }
 }
 
+/*
+ * Низкий экран (ноутбук 768 px, системный масштаб 125–150 %): бренд
+ * уступает высоту навигации, чтобы пункты помещались без прокрутки.
+ * Если и тогда не хватает — меню прокручивается.
+ */
+@media (max-height: 820px) {
+    .dispatcher-sidebar .department-brand {
+        flex-basis: 116px;
+        height: 116px;
+    }
+
+    .dispatcher-sidebar .department-brand__logo {
+        height: 44px;
+        margin-bottom: 8px;
+    }
+
+    .dispatcher-sidebar:hover .department-brand__logo,
+    .dispatcher-sidebar:focus-within .department-brand__logo {
+        height: 44px;
+        padding: 5px 10px;
+    }
+
+    .dispatcher-sidebar__divider {
+        margin-bottom: 10px;
+    }
+
+    .dispatcher-sidebar__footer {
+        padding-top: 8px;
+    }
+}
+
 @media (prefers-reduced-motion: reduce) {
     .dispatcher-sidebar,
     .department-brand__logo,
@@ -1697,7 +1764,7 @@ body {
     align-items: center;
 
     box-sizing: border-box;
-    width: 266px;
+    width: 100%;
     min-height: 34px;
     padding: 8px 13px 4px;
 

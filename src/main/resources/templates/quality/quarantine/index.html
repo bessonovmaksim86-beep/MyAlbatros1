@@ -349,6 +349,7 @@
                                     <th>Тип</th>
                                     <th>Класс / наименование</th>
                                     <th>Номер ячейки</th>
+                                    <th>Место</th>
                                     <th>Причина брака</th>
                                     <th>Поставщик</th>
                                     <th>Проверка</th>
@@ -410,6 +411,21 @@
                                     <td class="sk-number-cell"
                                         th:text="${cell.fullNumber}">
                                         121200023
+                                    </td>
+
+                                    <!--
+                                        Место указано бюро при
+                                        перемещении на склад (V113). У
+                                        ячейки, которая ещё лежит в
+                                        изоляторе, места нет — её
+                                        показывают прочерком.
+                                    -->
+                                    <td class="sk-number-cell"
+                                        th:text="${transferPlaces != null
+                                            and transferPlaces.containsKey(cell.fullNumber)
+                                            ? transferPlaces.get(cell.fullNumber)
+                                            : '—'}">
+                                        —
                                     </td>
 
                                     <td th:text="${cell.reasonChain}">

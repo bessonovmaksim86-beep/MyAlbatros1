@@ -70,6 +70,21 @@ public record QuarantineCellView(
         return record.group().getDecisionLabel();
     }
 
+    /**
+     * Окончательный брак (V114): группу сняли с дела.
+     *
+     * Строка перечня только переадресует признак группе — ленивые связи
+     * она не читает.
+     */
+    public boolean isFinalScrap() {
+        return record.isFinalScrap();
+    }
+
+    /** Текст пометки окончательного брака. */
+    public String getFinalScrapNote() {
+        return record.getFinalScrapNote();
+    }
+
     /** Цвет плашки исхода — тот же, что в реестре брака. */
     public String getDecisionBadgeClass() {
         return record.group().getDecisionBadgeClass();

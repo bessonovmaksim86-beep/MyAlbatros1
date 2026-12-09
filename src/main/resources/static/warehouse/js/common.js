@@ -96,6 +96,11 @@
              * Раздел активен — подменю открыто. Признак берётся по
              * подпункту с is-active.
              */
+            /*
+             * Раздел активен — подменю открыто. Признак берётся по
+             * подпункту с is-active. Прокрутку меню к активному
+             * пункту делает общий /js/sidebar-scroll.js.
+             */
             if (submenu.querySelector('.warehouse-submenu__item.is-active')) {
                 setOpen(true);
             }

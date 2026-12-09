@@ -9,7 +9,9 @@ import ru.company.production.dto.AssignedOperationView;
 import ru.company.production.dto.DistributionItemCard;
 import ru.company.production.dto.DistributionOperation;
 import ru.company.production.dto.DistributionRow;
-import ru.company.production.dto.OperationDistributionView;
+import ru.company.production.dto.DistributionUnit;
+import ru.company.production.dto.ExecutorDayLoad;
+import ru.company.production.dto.OperationDistributionView;     
 import ru.company.production.dto.OperationInstance;
 import ru.company.production.dto.ProductOperationCard;
 import ru.company.production.dto.ProductOperationsView;
@@ -20,6 +22,7 @@ import ru.company.production.entity.OperationTypeCode;
 import ru.company.production.entity.OrderScheduleRow;
 import ru.company.production.entity.ProductionOrder;
 import ru.company.production.entity.ProductionOrderStatus;
+import ru.company.production.entity.ProductType;
 import ru.company.production.entity.ScheduleRowStatus;
 import ru.company.production.entity.ScrappedScheduleInstance;
 import ru.company.production.entity.TechProcess;
@@ -685,6 +688,75 @@ public class WorkshopDistributionService {
     }
 
     /**
+     * Выполненные работы обычного основания — факт, а не план.
+     *
+     * Половина переключателя, отделённая от «Распределённых работ»
+     * намеренно. В распределённых лежит обещание: работа закреплена за
+     * человеком и ждёт своей даты. Здесь — то, что уже проведено:
+     * у каждой строки есть completed_at, и мастер видит и дату плана, и
+     * фактическую дату. Вместе они отвечают на вопрос, ради которого
+     * раздел существует, — сдана работа в срок, раньше или с опозданием.
+     *
+     * Границы периода считаются по дате проведения, а не плана: отчёт
+     * за месяц обязан показать то, что сделали в этом месяце.
+     */
+    @Transactional(readOnly = true)
+    public List<OperationDistributionView> findCompletedRegularDistributionOperations(
+            Collection<Long> unitIds,
+            LocalDate from,
+            LocalDate to
+    ) {
+        List<Long> scope = cleanIds(unitIds);
+
+        if (scope.isEmpty()) {
+            return List.of();
+        }
+
+        return groupByOperation(
+                scheduleRowRepo.findCompletedRegularForUnitIds(
+                        ScheduleRowStatus.CONFIRMED,
+                        scope,
+                        from.atStartOfDay(),
+                        to.plusDays(1).atStartOfDay()
+                ),
+                from,
+                to,
+                false
+        );
+    }
+
+    /** Выполненные работы группового основания — та же половина. */
+    @Transactional(readOnly = true)
+    public List<OperationDistributionView> findCompletedGroupDistributionOperations(
+            Collection<Long> unitIds,
+            LocalDate from,
+            LocalDate to
+    ) {
+        List<Long> scope = cleanIds(unitIds);
+
+        if (scope.isEmpty()) {
+            return List.of();
+        }
+
+        List<OrderScheduleRow> rows =
+                scheduleRowRepo.findCompletedGroupForUnitIds(
+                        ScheduleRowStatus.CONFIRMED,
+                        scope,
+                        GROUP_KINDS,
+                        from.atStartOfDay(),
+                        to.plusDays(1).atStartOfDay()
+                );
+
+        return groupByOperation(
+                rows,
+                from,
+                to,
+                false,
+                serialService.resolveAttachedCells(rows)
+        );
+    }
+
+    /**
      * Цифры половин переключателя «Распределённые работы».
      *
      * Считаются запросом, а не размером списка: кнопка видна и в том
@@ -716,6 +788,134 @@ public class WorkshopDistributionService {
                         ScheduleRowStatus.CONFIRMED, scope, GROUP_KINDS,
                         from, to
                 );
+    }
+
+    /** Цифры половин «Выполненные работы» — тем же правилом. */
+    @Transactional(readOnly = true)
+    public long countCompletedRegular(Collection<Long> unitIds,
+                                      LocalDate from,
+                                      LocalDate to) {
+        List<Long> scope = cleanIds(unitIds);
+
+        return scope.isEmpty()
+                ? 0L
+                : scheduleRowRepo.countCompletedRegularForUnitIds(
+                        ScheduleRowStatus.CONFIRMED, scope,
+                        from.atStartOfDay(), to.plusDays(1).atStartOfDay()
+                );
+    }
+
+    @Transactional(readOnly = true)
+    public long countCompletedGroup(Collection<Long> unitIds,
+                                    LocalDate from,
+                                    LocalDate to) {
+        List<Long> scope = cleanIds(unitIds);
+
+        return scope.isEmpty()
+                ? 0L
+                : scheduleRowRepo.countCompletedGroupForUnitIds(
+                        ScheduleRowStatus.CONFIRMED, scope, GROUP_KINDS,
+                        from.atStartOfDay(), to.plusDays(1).atStartOfDay()
+                );
+    }
+
+    /**
+     * Последняя плановая дата работ подразделения — конец периода по
+     * умолчанию.
+     *
+     * Страница открывалась с горизонтом в две недели, и работа,
+     * запланированная на третью, для мастера не существовала: он видел
+     * пустую очередь там, где работы хватало. При первом открытии
+     * период обязан доходить до последней плановой даты — тогда список
+     * показывает всё, а сузить срок мастер всегда может руками.
+     */
+    @Transactional(readOnly = true)
+    public LocalDate lastPlannedDate(Collection<Long> unitIds, LocalDate from) {
+        List<Long> scope = cleanIds(unitIds);
+
+        return scope.isEmpty()
+                ? null
+                : scheduleRowRepo.findMaxPlannedDateForUnitIds(
+                        ScheduleRowStatus.CONFIRMED, scope, from
+                );
+    }
+
+    /**
+     * Срок в неделях по умолчанию — тот же горизонт «покажи всё», но для
+     * экрана, где срок задан неделями (раздел групповых ЗНП).
+     *
+     * Две недели по умолчанию прятали работы третьей недели, и мастер
+     * принимал пустой список за отсутствие работы. При открытии без
+     * параметра срок берётся до последней плановой даты; выбор мастера
+     * из выпадающего списка при этом не пересчитывается — он приходит
+     * в адресной строке.
+     */
+    @Transactional(readOnly = true)
+    public int defaultWeeks(Collection<Long> unitIds, LocalDate from) {
+        LocalDate last = lastPlannedDate(unitIds, from);
+
+        if (last == null || last.isBefore(from)) {
+            return DEFAULT_WEEKS;
+        }
+
+        long days = java.time.temporal.ChronoUnit.DAYS.between(from, last);
+        int weeks = (int) Math.ceil(days / 7.0);
+
+        return Math.max(DEFAULT_WEEKS, Math.min(weeks, MAX_WEEKS));
+    }
+
+    /**
+     * Снятие назначения пакетом: мастер отмечает изделия в
+     * «Распределённых работах» и возвращает их в очередь одним решением.
+     *
+     * Проверка границы — та же, что у поштучного снятия, и идёт по
+     * каждой строке: пакет не должен стать лазейкой, через которую
+     * снимают работу чужого подразделения. Строка, уже проведённая,
+     * не снимается: факт выполнения — не назначение, и отменять его
+     * пакетным снятием нельзя.
+     */
+    @Transactional
+    public int unassignRows(Collection<Long> rowIds, AppUser supervisor) {
+        List<Long> ids = cleanIds(rowIds);
+
+        if (ids.isEmpty()) {
+            throw new IllegalArgumentException(
+                    "Не отмечено ни одного изделия"
+            );
+        }
+
+        List<Long> unitIds = cleanIds(staffService.unitScope(supervisor));
+
+        List<OrderScheduleRow> rows = scheduleRowRepo.findAllById(ids);
+
+        int released = 0;
+
+        for (OrderScheduleRow row : rows) {
+            if (row.getOrganizationUnit() == null
+                    || !unitIds.contains(row.getOrganizationUnit().getId())) {
+                throw new IllegalArgumentException(
+                        "Работа относится к другому подразделению"
+                );
+            }
+
+            if (row.getCompletedAt() != null) {
+                throw new IllegalArgumentException(
+                        "Проведённую работу снять нельзя: у неё уже есть факт выполнения"
+                );
+            }
+
+            if (row.getExecutor() == null) {
+                continue;
+            }
+
+            row.setExecutor(null);
+            row.setAssignedBy(null);
+            row.setAssignedAt(null);
+            scheduleRowRepo.save(row);
+            released++;
+        }
+
+        return released;
     }
 
     /**
@@ -939,7 +1139,9 @@ public class WorkshopDistributionService {
                             : (cell == null ? null : cell.getFullNumber()),
                     scrapped != null,
                     scrapped == null ? null : scrapped.getReason(),
-                    overdue
+                    overdue,
+                    row.getCompletedAt(),
+                    computePlanGapDays(row)
             ));
         }
 
@@ -960,8 +1162,66 @@ public class WorkshopDistributionService {
                 totalHours,
                 executors,
                 items,
-                assignedCount
+                assignedCount,
+                unitOf(group)
         );
+    }
+
+    /*
+     * Единица показа группы — над чем мастер ставит исполнителя.
+     *
+     * Слово берётся из вида основания строки: выпуск и заказ покупателя
+     * подписаны серийным номером датчика, групповой заказ — номером
+     * ячейки или прибора. Подпись обязана совпадать с тем, что в
+     * раскрытии строки, иначе «7 датч.» над семью ячейками обессмыслило
+     * бы всю колонку объёма.
+     */
+    private static DistributionUnit unitOf(List<OrderScheduleRow> group) {
+        for (OrderScheduleRow row : group) {
+            ProductionOrder order = row.getProductionOrder();
+
+            if (order == null || order.getZnpKind() == null) {
+                continue;
+            }
+
+            ZnpKind kind = order.getZnpKind();
+
+            if (!kind.isGroupKind()) {
+                return DistributionUnit.SENSOR;
+            }
+
+            return kind.requiredProductType() == ProductType.DEVICE
+                    ? DistributionUnit.DEVICE
+                    : DistributionUnit.CELL;
+        }
+
+        return DistributionUnit.SENSOR;
+    }
+
+    /*
+     * Расхождение плана и факта в днях: положительно — работа проведена
+     * позже плана, отрицательно — раньше, 0 — в срок.
+     *
+     * Отсчёт от первоначальной даты плана (V58) по той же причине, что и
+     * просрочка: перенос сдвигает planned_date, и перенесённая работа,
+     * сданная в новый день, выглядела бы сданной в срок, хотя от
+     * решения планировщика она опоздала.
+     */
+    private static long computePlanGapDays(OrderScheduleRow row) {
+        if (row.getCompletedAt() == null) {
+            return 0L;
+        }
+
+        LocalDate planned = row.getOriginalPlannedDate() != null
+                ? row.getOriginalPlannedDate()
+                : row.getPlannedDate();
+
+        if (planned == null) {
+            return 0L;
+        }
+
+        return java.time.temporal.ChronoUnit.DAYS
+                .between(planned, row.getCompletedAt().toLocalDate());
     }
 
     /*
@@ -1280,6 +1540,81 @@ public class WorkshopDistributionService {
         row.setAssignedBy(null);
         row.setAssignedAt(null);
         scheduleRowRepo.save(row);
+    }
+
+    /**
+     * Свежая загрузка подразделения на даты плана назначенных строк.
+     *
+     * Очередь распределения закрепляет работу без перезагрузки страницы, и
+     * цифры «занято / свободно» под следующими выборами обязаны пересчитаться
+     * сразу: иначе мастер положил бы работу на человека, у которого час уже
+     * занят только что назначенной строкой. Даты берутся из самих строк, а
+     * правила те же, что у подбора людей в списках назначения, —
+     * {@link #dayLoadOf}. Пакетное назначение группового заказа цепляет
+     * несколько строк, поэтому ответом идёт набор дат, а не одна.
+     */
+    @Transactional(readOnly = true)
+    public List<ExecutorDayLoad> dayLoadOfRows(
+            AppUser supervisor,
+            Collection<Long> rowIds
+    ) {
+        List<Long> ids = cleanIds(rowIds);
+
+        if (ids.isEmpty()) {
+            return List.of();
+        }
+
+        Set<LocalDate> dates = new LinkedHashSet<>();
+
+        for (OrderScheduleRow row : scheduleRowRepo.findAllById(ids)) {
+            if (row.getPlannedDate() != null) {
+                dates.add(row.getPlannedDate());
+            }
+        }
+
+        List<ExecutorDayLoad> loads = new ArrayList<>();
+
+        for (LocalDate date : dates) {
+            loads.add(new ExecutorDayLoad(date, dayLoadOf(supervisor, date)));
+        }
+
+        return loads;
+    }
+
+    /**
+     * Загрузка всех сотрудников подразделения руководителя на дату плана.
+     *
+     * Список шире, чем набор способных под одной операцией: ответ один, а
+     * блоков с сотрудниками на экране много, и подписи обязаны пересчитаться
+     * во всех блоках этого дня, а не только там, где мастер нажал кнопку.
+     */
+    @Transactional(readOnly = true)
+    public List<AssignableExecutor> dayLoadOf(
+            AppUser supervisor,
+            LocalDate plannedDate
+    ) {
+        if (plannedDate == null) {
+            return List.of();
+        }
+
+        List<Long> unitIds = staffService.unitScope(supervisor);
+
+        if (unitIds.isEmpty()) {
+            return List.of();
+        }
+
+        List<Long> executorIds = staffService.findEmployees(unitIds)
+                .stream()
+                .map(AppUser::getId)
+                .toList();
+
+        /*
+         * Границы запроса совпадают с целевой датой: занятость берётся по
+         * дате плана, и тянуть строки за весь срок показа не за чем.
+         */
+        return buildExecutors(
+                executorIds, plannedDate, plannedDate, plannedDate
+        );
     }
 
     /*
@@ -3863,6 +4198,58 @@ public class WorkshopDistributionService {
      * строки тормозил бы операцию, которая никого не ждёт.
      */
     private Map<Long, InstanceBlocker> blockersOf(
+            List<OrderScheduleRow> rows
+    ) {
+        if (rows == null || rows.isEmpty()) {
+            return Map.of();
+        }
+
+        /*
+         * Два независимых правила: маршрут (зависимости техпроцесса) и
+         * порядок переделки (снятая работа предшественника). Первое
+         * закрывает обычный проход, второе — возврат назад: между
+         * операциями разных цехов зависимость может быть не задана, и
+         * тогда работу над непеределанным изделием удержал бы только
+         * номер строки маршрута.
+         */
+        Map<Long, InstanceBlocker> result =
+                new HashMap<>(reworkPredecessorBlockers(rows));
+
+        routeDependencyBlockers(rows).forEach(result::putIfAbsent);
+
+        return result;
+    }
+
+    /**
+     * Строки, которые держит незакрытая переделка предшественника.
+     *
+     * Отправка изделия назад снимает проведение с операций
+     * предшествующего цеха, и до их повторного проведения свои операции
+     * закрывать нельзя — иначе этап будет закрыт над изделием, которое
+     * никто не переделал, и уйдёт в БТК по прежнему факту.
+     */
+    private Map<Long, InstanceBlocker> reworkPredecessorBlockers(
+            List<OrderScheduleRow> rows
+    ) {
+        Map<Long, String> labels =
+                instanceReworkService.reworkPredecessorLabels(rows);
+
+        if (labels.isEmpty()) {
+            return Map.of();
+        }
+
+        Map<Long, InstanceBlocker> result = new HashMap<>();
+
+        labels.forEach((rowId, label) ->
+                result.put(rowId, new InstanceBlocker(true, label)));
+
+        return result;
+    }
+
+    /*
+     * Зависимости маршрута: работу нельзя провести раньше времени.
+     */
+    private Map<Long, InstanceBlocker> routeDependencyBlockers(
             List<OrderScheduleRow> rows
     ) {
         if (rows == null || rows.isEmpty()) {
