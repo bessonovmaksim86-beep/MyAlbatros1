@@ -141,6 +141,22 @@
                 </a>
 
                 <a class="admin-navigation__item"
+                   th:classappend="${activePage == 'techProcessChange'} ? ' is-active' : ''"
+                   th:href="@{/admin/tech-process-change}"
+                   title="Поменять техпроцесс группового или ремонтного заказа с перестройкой плана операций">
+
+                    <span class="admin-navigation__icon">
+                        <svg viewBox="0 0 24 24" aria-hidden="true">
+                            <path d="M7 7h9.2l-2.6-2.6L15 3l5 5-5 5-1.4-1.4L16.2 9H5V7h2Zm10 8H7.8l2.6 2.6L9 21l-5-5 5-5 1.4 1.4L7.8 15H19v2h-2Z"/>
+                        </svg>
+                    </span>
+
+                    <span class="admin-navigation__text">
+                        Техпроцесс заказа
+                    </span>
+                </a>
+
+                <a class="admin-navigation__item"
                    th:classappend="${activePage == 'startSerials'} ? ' is-active' : ''"
                    th:href="@{/admin/start-serials}"
                    title="Стартовые номера серий: номер, с которого начинается выдача по каждому классификатору">

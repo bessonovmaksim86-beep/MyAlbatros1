@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="ru"
+      xmlns:th="http://www.thymeleaf.org">
+
+<head>
+    <meta charset="UTF-8">
+
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1">
+
+    <title>Предпросмотр смены техпроцесса</title>
+
+    <link rel="stylesheet"
+          th:href="@{/technology/css/technology.css}">
+
+    <link rel="stylesheet"
+          th:href="@{/technology/css/common.css}">
+
+    <link rel="stylesheet"
+          th:href="@{/admin/css/admin.css}">
+</head>
+
+<body>
+
+<div class="app-shell">
+
+    <aside th:replace="~{admin/fragments/layout
+            :: sidebar('techProcessChange')}">
+    </aside>
+
+    <main class="main">
+
+        <header th:replace="~{admin/fragments/layout
+                :: topbar}">
+        </header>
+
+        <div class="page-content admin-page">
+
+            <div class="page-head">
+
+                <div>
+
+                    <h1>Смена техпроцесса</h1>
+
+                    <p th:text="${
+                        preview.orderNumber()
+                        + ' · ' + preview.classifierLabel()
+                        + ' · ' + preview.quantity() + ' шт.'
+                        + ' · ' + preview.currentTechProcessCode()
+                        + ' → ' + preview.newTechProcessCode()
+                    }">
+                        ЗНП-2026-007 · ЯЧ-01 — Ячейка 19'' · 24 шт. · ТП-ЯЧ-01 → ТП-ЯЧ-02
+                    </p>
+                </div>
+
+                <a class="btn secondary"
+                   th:href="@{/admin/tech-process-change/order/{id}(id=${preview.orderId()})}">
+                    К выбору
+                </a>
+            </div>
+
+            <!-- ============ ЗАПРЕТ ============ -->
+            <div class="alert danger admin-cleanup-blocked"
+                 th:if="${!preview.applicable}">
+
+                <strong>Выполнить смену нельзя.</strong>
+
+                <p th:text="${preview.blockReason()}">
+                    Причина
+                </p>
+            </div>
+
+            <!-- ============ ПРЕДУПРЕЖДЕНИЯ ============ -->
+            <section class="card gap"
+                     th:if="${not #lists.isEmpty(preview.warnings())}">
+
+                <div class="card-head">
+
+                    <div>
+
+                        <h2>Что произойдёт</h2>
+
+                        <p>
+                            Последствия смены маршрута. Проведённые работы
+                            — единственный факт, что цех операцию закрыл, и
+                            они остаются на плане всегда.
+                        </p>
+                    </div>
+                </div>
+
+                <div class="card-body">
+
+                    <ul class="admin-route-warnings">
+                        <li th:each="warning : ${preview.warnings()}">
+                            <strong th:text="${warning}">
+                                Проведённых строк — 3
+                            </strong>
+                        </li>
+                    </ul>
+
+                </div>
+
+            </section>
+
+            <!-- ============ ОПЕРАЦИИ ============ -->
+            <section class="card gap">
+
+                <div class="card-head">
+
+                    <div>
+
+                        <h2>Операции заказа после смены</h2>
+
+                        <p>
+                            Перечень построен по фактическим операциям двух
+                            маршрутов: что останется, что перепланируется и
+                            что снимется с плана.
+                        </p>
+                    </div>
+
+                    <span class="badge"
+                          th:text="${
+                              'останется ' + preview.keptRowCount()
+                              + ' · снимется ' + preview.removedRowCount()
+                          }">
+                        останется 3 · снимется 2
+                    </span>
+                </div>
+
+                <div class="card-body">
+
+                    <div class="table-wrap">
+
+                        <table>
+                            <thead>
+                            <tr>
+                                <th>Операция</th>
+                                <th>Подразделение</th>
+                                <th>Работы по ней</th>
+                                <th>Будет</th>
+                            </tr>
+                            </thead>
+
+                            <tbody>
+                            <tr th:each="operation : ${preview.operations()}">
+
+                                <td>
+                                    <strong th:text="${operation.operationName()}">
+                                        Монтаж подсборок
+                                    </strong>
+
+                                    <small class="field-hint"
+                                           th:if="${operation.operationType() != null}"
+                                           th:text="${operation.operationType()}">
+                                        KITTING_SUBASSEMBLY
+                                    </small>
+                                </td>
+
+                                <td th:text="${operation.unitName()} ?: '—'">
+                                    Склад полуфабрикатов
+                                </td>
+
+                                <td th:text="${
+                                    operation.hasPlan()
+                                        ? 'план ' + operation.plannedRows()
+                                          + ' · проведено ' + operation.doneRows()
+                                        : 'план не заведен'
+                                }">
+                                    план 24 · проведено 3
+                                </td>
+
+                                <td>
+                                    <span class="badge"
+                                          th:classappend="' ' + ${operation.state().badgeClass}"
+                                          th:text="${operation.state().displayName}">
+                                        Перепланируется
+                                    </span>
+
+                                    <small class="field-hint"
+                                           th:if="${operation.getWarning() != null}"
+                                           th:text="${operation.getWarning()}">
+                                        Работа уже проведена
+                                    </small>
+                                </td>
+                            </tr>
+                            </tbody>
+                        </table>
+                    </div>
+
+                </div>
+
+            </section>
+
+            <!-- ============ ФОРМА ============ -->
+            <section class="card">
+
+                <div class="card-head">
+
+                    <div>
+
+                        <h2>Выполнение</h2>
+
+                        <p>
+                            Непроведённые строки плана снимаются и
+                            переставляются по новому маршруту тем же
+                            расчётом, что ставит заказ в работу.
+                        </p>
+                    </div>
+
+                    <span class="badge"
+                          th:if="${preview.keepKitting()}"
+                          th:text="${
+                              'комплектование оставлено: '
+                              + (preview.kittingOperationName() != null
+                                 ? preview.kittingOperationName()
+                                 : 'нет операции')
+                          }">
+                        комплектование оставлено: Комплектование подсборок
+                    </span>
+                </div>
+
+                <div class="card-body">
+
+                    <form th:if="${preview.applicable}"
+                          th:action="@{/admin/tech-process-change/apply}"
+                          method="post"
+                          th:attr="data-confirm=${
+                              'Переставить заказ «' + preview.orderNumber()
+                              + '» на техпроцесс «' + preview.newTechProcessCode()
+                              + '»? План операций будет перестроен.'
+                          }"
+                          onsubmit="return confirm(this.getAttribute('data-confirm'));">
+
+                        <input th:if="${_csrf != null}"
+                               type="hidden"
+                               th:name="${_csrf.parameterName}"
+                               th:value="${_csrf.token}">
+
+                        <input type="hidden"
+                               name="orderId"
+                               th:value="${preview.orderId()}">
+
+                        <input type="hidden"
+                               name="techProcessId"
+                               th:value="${preview.newTechProcessId()}">
+
+                        <input th:if="${preview.keepKitting()}"
+                               type="hidden"
+                               name="keepKitting"
+                               value="true">
+
+                        <div class="form-actions">
+
+                            <a class="btn secondary"
+                               th:href="@{/admin/tech-process-change/order/{id}(id=${preview.orderId()})}">
+                                Отменить
+                            </a>
+
+                            <button type="submit" class="btn primary">
+                                Поменять техпроцесс
+                            </button>
+                        </div>
+                    </form>
+
+                    <p class="empty-inline"
+                       th:unless="${preview.applicable}">
+                        Причина отказа указана выше — после того, как выбор
+                        станет корректным, кнопка выполнения появится.
+                    </p>
+
+                </div>
+
+            </section>
+
+        </div>
+    </main>
+</div>
+
+<th:block th:replace="~{admin/fragments/layout
+        :: commonScripts}">
+</th:block>
+
+</body>
+</html>

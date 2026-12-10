@@ -219,6 +219,127 @@ public class OrderSchedulingService {
     }
 
     /**
+     * Пересборка плана заказа на производство при смене техпроцесса.
+     *
+     * Отличается от {@link #confirmProductionOrder(Long)} тем, что не
+     * снимает план целиком: проведённые строки — единственный факт, что
+     * работа экземпляра действительно закрыта, и смена маршрута не вправе
+     * его потерять. Поэтому сначала снимаются только непроведённые
+     * строки, которых нет среди сохраняемых операций, затем план
+     * достраивается по новому маршруту.
+     *
+     * Сохраняемые строки задают две вещи:
+     *
+     *   • {@code preservedOperationIds} — операции, чьи строки остаются
+     *     на месте (проведённое комплектование). Их плановые даты
+     *     передаются расчёту, чтобы следующие операции не встали
+     *     раньше уже запланированной работы;
+     *   • {@code skipOperationIds} — операции нового маршрута, которые
+     *     не нужно планировать заново (комплектование нового маршрута,
+     *     когда сохранено старое). Иначе на заказ встали бы две
+     *     комплектовочные операции.
+     *
+     * Проведённые строки сохраняются независимо от списков: их нельзя
+     * ни снять, ни перепланировать.
+     *
+     * @return сколько строк плана заведено заново
+     */
+    @Transactional
+    public int rebuildProductionOrderPlan(
+            ProductionOrder order,
+            Set<Long> preservedOperationIds,
+            Set<Long> skipOperationIds
+    ) {
+        if (order.getId() == null) {
+            return 0;
+        }
+
+        List<OrderScheduleRow> existing =
+                scheduleRowRepository.findByProductionOrderId(order.getId());
+
+        Map<Long, LocalDate> preservedFinish = new HashMap<>();
+        Set<String> preservedKeys = new HashSet<>();
+        List<OrderScheduleRow> toRemove = new ArrayList<>();
+
+        for (OrderScheduleRow row : existing) {
+            if (row.getOperation() == null
+                    || row.getOperation().getId() == null) {
+                toRemove.add(row);
+                continue;
+            }
+
+            Long operationId = row.getOperation().getId();
+
+            boolean kept = row.getCompletedAt() != null
+                    || (preservedOperationIds != null
+                    && preservedOperationIds.contains(operationId));
+
+            if (!kept) {
+                toRemove.add(row);
+                continue;
+            }
+
+            preservedKeys.add(instanceOperationKey(
+                    row.getInstanceIndex(), operationId));
+
+            LocalDate finish = row.getCompletedAt() != null
+                    ? row.getCompletedAt().toLocalDate()
+                    : row.getPlannedDate();
+
+            if (finish != null) {
+                preservedFinish.merge(
+                        operationId,
+                        finish,
+                        (left, right) -> left.isAfter(right) ? left : right
+                );
+            }
+        }
+
+        if (!toRemove.isEmpty()) {
+            /*
+             * Сначала удаляем и сбрасываем на диск: уникальный индекс
+             * uk_osr_prod_order_instance_operation не пропустит вторую
+             * строку той же пары «экземпляр — операция», если Hibernate
+             * решит вставить новую раньше, чем удалит старую.
+             */
+            scheduleRowRepository.deleteAll(toRemove);
+            scheduleRowRepository.flush();
+        }
+
+        List<PlannedRow> planned = plannedRowsOf(order, preservedFinish);
+        int created = 0;
+
+        for (PlannedRow row : planned) {
+            if (row.operation == null || row.operation.getId() == null) {
+                continue;
+            }
+
+            if (skipOperationIds != null
+                    && skipOperationIds.contains(row.operation.getId())) {
+                continue;
+            }
+
+            if (preservedKeys.contains(instanceOperationKey(
+                    row.instanceIndex, row.operation.getId()))) {
+                continue;
+            }
+
+            scheduleRowRepository.save(row.toEntity(order));
+            created++;
+        }
+
+        return created;
+    }
+
+    /* Ключ строки плана в пределах заказа: экземпляр + операция. */
+    private static String instanceOperationKey(
+            Integer instanceIndex,
+            Long operationId
+    ) {
+        return instanceIndex + ":" + operationId;
+    }
+
+    /**
      * Построение строк расчёта по техпроцессу заказа на производство.
      *
      * Отличий от плана заказа покупателя ровно два, и оба следуют из
@@ -236,6 +357,20 @@ public class OrderSchedulingService {
      * уникальный индекс uk_osr_prod_order_instance_operation.
      */
     private List<PlannedRow> plannedRowsOf(ProductionOrder order) {
+        return plannedRowsOf(order, Map.of());
+    }
+
+    /*
+     * Тот же расчёт, но с датами уже сохранённых строк: при смене
+     * техпроцесса проведённые и оставленные операции не попадают в
+     * план заново, однако их окончание обязано отодвигать следующие
+     * работы. Иначе «Монтаж подсборок» встал бы раньше, чем склад
+     * закончит комплектование, строки которого администратор сохранил.
+     */
+    private List<PlannedRow> plannedRowsOf(
+            ProductionOrder order,
+            Map<Long, LocalDate> preservedFinish
+    ) {
         if (order.getTechProcess() == null) {
             return List.of();
         }
@@ -282,6 +417,17 @@ public class OrderSchedulingService {
                 for (TechProcessOperation predecessor : node.getPredecessors()) {
                     LocalDate predecessorEnd = finishOf(
                             planned, instance, predecessor.getId());
+
+                    /*
+                     * Предшественник мог остаться в сохранённых строках:
+                     * тогда его окончание берём из плана, а не из
+                     * текущего расчёта.
+                     */
+                    if (predecessorEnd == null
+                            && predecessor.getOperation() != null) {
+                        predecessorEnd = preservedFinish.get(
+                                predecessor.getOperation().getId());
+                    }
 
                     if (predecessorEnd == null) {
                         continue;

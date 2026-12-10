@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="ru"
+      xmlns:th="http://www.thymeleaf.org">
+
+<head>
+    <meta charset="UTF-8">
+
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1">
+
+    <title>Выбор техпроцесса</title>
+
+    <link rel="stylesheet"
+          th:href="@{/technology/css/technology.css}">
+
+    <link rel="stylesheet"
+          th:href="@{/technology/css/common.css}">
+
+    <link rel="stylesheet"
+          th:href="@{/admin/css/admin.css}">
+</head>
+
+<body>
+
+<div class="app-shell">
+
+    <aside th:replace="~{admin/fragments/layout
+            :: sidebar('techProcessChange')}">
+    </aside>
+
+    <main class="main">
+
+        <header th:replace="~{admin/fragments/layout
+                :: topbar}">
+        </header>
+
+        <div class="page-content admin-page">
+
+            <div class="page-head">
+
+                <div>
+
+                    <h1>Выбор техпроцесса</h1>
+
+                    <p th:text="${
+                        order.number
+                        + ' · ' + order.znpKindDisplayName
+                        + ' · ' + order.classifierLabel
+                        + ' · ' + order.formattedQuantity + ' шт.'
+                    }">
+                        ЗНП-2026-007 · Групповой ЗНП на ячейки · ЯЧ-01 — Ячейка 19'' · 24 шт.
+                    </p>
+                </div>
+
+                <a class="btn secondary"
+                   th:href="@{/admin/tech-process-change}">
+                    К поиску
+                </a>
+            </div>
+
+            <div class="alert danger"
+                 th:if="${errorMessage}"
+                 th:text="${errorMessage}">
+            </div>
+
+            <!-- ============ ЗАКАЗ ============ -->
+            <section class="card gap">
+
+                <div class="card-head">
+
+                    <div>
+
+                        <h2>Заказ сейчас</h2>
+
+                        <p>
+                            Маршрут заказа и работы, которые по нему уже
+                            стоят в плане. Проведённые работы смена
+                            техпроцесса не снимает.
+                        </p>
+                    </div>
+
+                    <span class="badge"
+                          th:classappend="' ' + ${order.statusBadgeClass}"
+                          th:text="${order.statusDisplayName}">
+                        В работе
+                    </span>
+                </div>
+
+                <div class="card-body">
+
+                    <div class="form-grid">
+
+                        <div class="field">
+                            <label>Техпроцесс заказа</label>
+
+                            <input type="text"
+                                   th:value="${
+                                       #strings.isEmpty(order.techProcessCode)
+                                           ? 'Не указан'
+                                           : order.techProcessCode
+                                   }"
+                                   readonly>
+                        </div>
+
+                        <div class="field">
+                            <label>Изделие заказа</label>
+
+                            <input type="text"
+                                   th:value="${order.classifierLabel}"
+                                   readonly>
+                        </div>
+                    </div>
+
+                    <p class="empty-inline"
+                       th:if="${#lists.isEmpty(operations)}">
+                        У маршрута заказа нет операций — менять нечего,
+                        пока маршрут не заполнен в разделе технолога.
+                    </p>
+
+                    <div class="table-wrap"
+                         th:unless="${#lists.isEmpty(operations)}">
+
+                        <table>
+                            <thead>
+                            <tr>
+                                <th>Операция</th>
+                                <th>Подразделение</th>
+                                <th>Работы по ней</th>
+                            </tr>
+                            </thead>
+
+                            <tbody>
+                            <tr th:each="operation : ${operations}">
+
+                                <td>
+                                    <strong th:text="${operation.operationName()}">
+                                        Монтаж подсборок
+                                    </strong>
+
+                                    <small class="field-hint"
+                                           th:if="${operation.kitting()}"
+                                           th:text="'комплектование · ' + ${operation.operationType()}">
+                                        комплектование · KITTING_SUBASSEMBLY
+                                    </small>
+
+                                    <small class="field-hint"
+                                           th:unless="${operation.kitting()}"
+                                           th:if="${operation.operationType() != null}"
+                                           th:text="${operation.operationType()}">
+                                        PRODUCTION
+                                    </small>
+                                </td>
+
+                                <td th:text="${operation.unitName()} ?: '—'">
+                                    Склад полуфабрикатов
+                                </td>
+
+                                <td>
+                                    <span class="badge"
+                                          th:classappend="${
+                                              operation.doneRows() > 0
+                                                  ? ' done'
+                                                  : (operation.hasPlan() ? ' work' : '')
+                                          }"
+                                          th:text="${operation.getCounters()}">
+                                        план 24 · проведено 3
+                                    </span>
+                                </td>
+                            </tr>
+                            </tbody>
+                        </table>
+                    </div>
+
+                </div>
+
+            </section>
+
+            <!-- ============ ВЫБОР ============ -->
+            <section class="card">
+
+                <div class="card-head">
+
+                    <div>
+
+                        <h2>Новый техпроцесс</h2>
+
+                        <p>
+                            Показаны активные маршруты изделия заказа.
+                            Предпросмотр покажет судьбу каждой операции и
+                            только после него появится кнопка выполнения.
+                        </p>
+                    </div>
+                </div>
+
+                <div class="card-body">
+
+                    <div class="alert danger"
+                         th:if="${#lists.isEmpty(routeOptions)}">
+                        У изделия «<span th:text="${order.classifierLabel}"></span>»
+                        нет активного техпроцесса — сначала маршрут должен
+                        завести технологический отдел.
+                    </div>
+
+                    <form th:unless="${#lists.isEmpty(routeOptions)}"
+                          th:action="@{/admin/tech-process-change/preview}"
+                          method="get">
+
+                        <input type="hidden"
+                               name="orderId"
+                               th:value="${order.id}">
+
+                        <div class="form-grid">
+
+                            <div class="field">
+
+                                <label for="techProcessId">
+                                    Техпроцесс, на который меняют
+                                </label>
+
+                                <select id="techProcessId"
+                                        name="techProcessId"
+                                        required>
+
+                                    <option value="">
+                                        — выберите маршрут —
+                                    </option>
+
+                                    <option th:each="route : ${routeOptions}"
+                                            th:value="${route.id}"
+                                            th:text="${
+                                                route.code
+                                                + ' · операций ' + route.operationCount
+                                                + (route.basic ? ' · базовый' : '')
+                                                + (route.systemPurpose ? ' · на систему' : '')
+                                            }">
+                                        ТП-ЯЧ-02 · операций 6
+                                    </option>
+                                </select>
+
+                                <small class="field-hint">
+                                    Маршрут обязан относиться к изделию
+                                    заказа, начинаться операцией
+                                    комплектования и вести к приёмке на
+                                    склад — иначе заказ нельзя вести.
+                                </small>
+                            </div>
+
+                            <div class="field">
+
+                                <label for="keepKitting">
+                                    Комплектование по сборке
+                                </label>
+
+                                <label class="admin-route-check">
+                                    <input id="keepKitting"
+                                           type="checkbox"
+                                           name="keepKitting"
+                                           value="true">
+
+                                    <span>
+                                        Оставить комплектование по сборке
+                                    </span>
+                                </label>
+
+                                <small class="field-hint">
+                                    Строки комплектования останутся на плане
+                                    со своими датами и исполнителями,
+                                    следующей операцией останется работа
+                                    после него. Обязательная отметка, если
+                                    склад уже провёл комплектование.
+                                </small>
+                            </div>
+                        </div>
+
+                        <div class="form-actions">
+
+                            <button type="submit" class="btn primary">
+                                Предпросмотр
+                            </button>
+                        </div>
+                    </form>
+
+                </div>
+
+            </section>
+
+        </div>
+    </main>
+</div>
+
+<th:block th:replace="~{admin/fragments/layout
+        :: commonScripts}">
+</th:block>
+
+</body>
+</html>

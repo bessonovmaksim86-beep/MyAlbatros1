@@ -242,6 +242,41 @@ public interface OrderScheduleRowRepository
             @Param("productionOrderId") Long productionOrderId
     );
 
+    /*
+     * Сводка строк плана заказа на производство по операциям.
+     *
+     * Нужна предпросмотру смены техпроцесса: чтобы подписать судьбу
+     * каждой операции, разделу нужно по ней ДВЕ цифры — сколько строк
+     * заведено планом и сколько из них цех уже провёл. «Проведено 3 из
+     * 24» и «проведено 24 из 24» читаются по-разному: первая операция
+     * ещё в работе, вторая закрыта целиком, и снимать её нельзя.
+     *
+     * Скалярная проекция, а не сущности: операция одна на весь маршрут,
+     * а разыменование lazy-связей ради двух счётчиков при выключенном
+     * open-in-view дало бы лишний обход справочника.
+     */
+    @Query("""
+            select row.operation.id                                       as operationId,
+                   count(row.id)                                          as rowCount,
+                   sum(case when row.completedAt is not null then 1 else 0 end) as doneCount
+            from OrderScheduleRow row
+            where row.productionOrder.id = :productionOrderId
+            group by row.operation.id
+            """)
+    List<PlanOperationStatView> findPlanStatsOfProductionOrder(
+            @Param("productionOrderId") Long productionOrderId
+    );
+
+    /** Строка сводки плана: операция, её строки и проведённые из них. */
+    interface PlanOperationStatView {
+
+        Long getOperationId();
+
+        Long getRowCount();
+
+        Long getDoneCount();
+    }
+
     List<OrderScheduleRow> findByProductionOrderIdAndStatus(
             Long productionOrderId,
             ScheduleRowStatus status

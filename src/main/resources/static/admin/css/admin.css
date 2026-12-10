@@ -1215,3 +1215,72 @@ body {
     padding-top: 24px;
 }
 
+
+/* ---------- Смена техпроцесса заказа ---------- */
+
+/*
+ * Предупреждения предпросмотра смены маршрута: тот же ритм, что у
+ * очистки данных, но отдельный класс — раздел другой, и общий класс
+ * заставлял бы искать стили очистки при правке этого экрана.
+ */
+.admin-route-warnings {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.admin-route-warnings li {
+    padding: 10px 0 0;
+    border-bottom: 1px solid var(--line, #e8ecf0);
+}
+
+.admin-route-warnings li:last-child {
+    border-bottom: none;
+}
+
+.admin-route-warnings li strong {
+    display: block;
+    font-size: 13px;
+    font-weight: 600;
+    color: #a45c00;
+}
+
+/*
+ * Отметка «Оставить комплектование по сборке»: чекбокс в рамке, а не
+ * строка текста — решение влияет на план, и промахнуться мимо него
+ * значило бы снять закрытую складом работу.
+ */
+.admin-route-check {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 10px 12px;
+    border: 1px solid var(--line, #dce4eb);
+    border-radius: 9px;
+    cursor: pointer;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.admin-route-check input {
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    flex: 0 0 auto;
+}
+
+/* Судьбы операций: метки отличаются цветом, как статусы заказов. */
+.badge.is-added {
+    background: #e8f5ee;
+    color: #18794e;
+}
+
+.badge.is-removed {
+    background: #fff0f1;
+    color: #a12d35;
+}
+
+.badge.is-kitting {
+    background: #e7f0f9;
+    color: #0b5798;
+}
