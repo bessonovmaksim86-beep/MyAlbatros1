@@ -63,9 +63,6 @@ public class QuarantineTransferService {
     /** Максимальная длина причины перемещения. */
     private static final int REASON_MAX_LENGTH = 500;
 
-    /** Максимальная длина номера места (V113). */
-    private static final int PLACE_MAX_LENGTH = 50;
-
     /*
      * Раздел склада, принимающего перемещение.
      *
@@ -332,12 +329,10 @@ public class QuarantineTransferService {
      * то же, что контролёр видел в изоляторе.
      *
      * @param cellKeys пары «groupId|номер» из чекбоксов перечня
-     * @param places   номера мест по ключам строк перемещения (V113)
      * @param reason    причина перемещения, обязательна
      */
     @Transactional
     public InputControlResult transfer(List<String> cellKeys,
-                                       Map<String, String> places,
                                        String reason,
                                        AppUser actor) {
 
@@ -367,34 +362,10 @@ public class QuarantineTransferService {
         }
 
         /*
-         * Место проверяют до записи: длинный номер отклоняет всю
-         * пачку, а не одну строку, — частичное перемещение оставило
-         * бы состав склада расходящимся с тем, что контролёр видел
-         * на экране.
+         * Место при перемещении из изолятора не спрашивают: ячейку
+         * кладут на склад полуфабрикатов, а адрес определяет склад
+         * при приёмке.
          */
-        Map<String, String> placeByKey = new LinkedHashMap<>();
-
-        if (places != null) {
-            places.forEach((key, value) -> {
-                String placeText = trimToNull(value);
-
-                if (key != null && placeText != null) {
-                    placeByKey.put(key.trim(), placeText);
-                }
-            });
-        }
-
-        List<String> tooLongPlaces = placeByKey.values().stream()
-                .filter(place -> place.length() > PLACE_MAX_LENGTH)
-                .toList();
-
-        if (!tooLongPlaces.isEmpty()) {
-            return InputControlResult.rejected(
-                    "Номер места длиннее " + PLACE_MAX_LENGTH
-                            + " символов — сократите его"
-            );
-        }
-
         Set<String> already = findPendingNumbers();
 
         List<String> waiting = picked.stream()
@@ -426,7 +397,6 @@ public class QuarantineTransferService {
             transfer.setFullNumber(cell.getFullNumber());
             transfer.setCellKind(cell.getKind());
             transfer.setReason(reasonText);
-            transfer.setPlace(placeByKey.get(cell.getGroupKey()));
             transfer.setTransferredBy(actor);
             transfer.setTransferredAt(moment);
             transfer.setDefectGroup(cell.getDefectGroup());

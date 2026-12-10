@@ -23,6 +23,9 @@ param(
     [string]$TitleContains = '',
     [string]$Menu = '',
     [string]$Action = '',
+    [string]$Setup = '',
+    [string]$PeriodFrom = '',
+    [string]$PeriodTo = '',
     [string]$ProcessMatch = '^1cv8',
     [int]$WaitMs = 1200,
     [int]$FormWaitMs = 2500,
@@ -142,7 +145,26 @@ function Get-OneCWindows {
         }
     }
 
-    return $result
+    if ($result.Count -gt 0) {
+        return $result
+    }
+
+    # Fallback for 1C builds that do not expose their windows through
+    # UI Automation: the process main window is still enough for
+    # copying an already opened report.
+    return @(Get-Process |
+        Where-Object {
+            $_.MainWindowHandle -ne 0 -and
+            $_.ProcessName -match $ProcessMatch
+        } |
+        ForEach-Object {
+            [pscustomobject]@{
+                Pid = $_.Id
+                Handle = $_.MainWindowHandle
+                Title = $_.MainWindowTitle
+                Element = $null
+            }
+        })
 }
 
 function Get-WindowRoots([int]$processId) {
@@ -282,6 +304,57 @@ function Invoke-Element($element) {
     return ''
 }
 
+function Open-Element($element) {
+    # Selecting a row is not enough: a list of saved settings accepts
+    # the choice on Enter or on a double click. Both are tried, because
+    # 1C tables often have no Invoke pattern at all.
+    $pattern = $null
+
+    try {
+        if ($element.TryGetCurrentPattern(
+                [System.Windows.Automation.SelectionItemPattern]::Pattern,
+                [ref]$pattern)) {
+            ([System.Windows.Automation.SelectionItemPattern]$pattern).Select()
+            Start-Sleep -Milliseconds 150
+        }
+    }
+    catch { }
+
+    try {
+        $element.SetFocus()
+        Start-Sleep -Milliseconds 150
+        [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+        return 'enter'
+    }
+    catch { }
+
+    try {
+        $rect = $element.Current.BoundingRectangle
+
+        if ($rect.Width -gt 0 -and $rect.Height -gt 0) {
+            $x = [int]($rect.Left + $rect.Width / 2)
+            $y = [int]($rect.Top + $rect.Height / 2)
+
+            [void][OneCAgentWin32]::SetCursorPos($x, $y)
+            Start-Sleep -Milliseconds 80
+            [OneCAgentWin32]::mouse_event(
+                [OneCAgentWin32]::MOUSEEVENTF_LEFTDOWN, 0, 0, 0, [UIntPtr]::Zero)
+            [OneCAgentWin32]::mouse_event(
+                [OneCAgentWin32]::MOUSEEVENTF_LEFTUP, 0, 0, 0, [UIntPtr]::Zero)
+            Start-Sleep -Milliseconds 90
+            [OneCAgentWin32]::mouse_event(
+                [OneCAgentWin32]::MOUSEEVENTF_LEFTDOWN, 0, 0, 0, [UIntPtr]::Zero)
+            [OneCAgentWin32]::mouse_event(
+                [OneCAgentWin32]::MOUSEEVENTF_LEFTUP, 0, 0, 0, [UIntPtr]::Zero)
+
+            return 'doubleclick'
+        }
+    }
+    catch { }
+
+    return ''
+}
+
 function Find-ByText($roots, [string]$text, [string[]]$types) {
     # Exact match first, then prefix, then substring: 1C often appends
     # an ellipsis or a shortcut to a menu caption.
@@ -398,6 +471,179 @@ function Copy-FromWindow([IntPtr]$handle, [int]$waitMs) {
     Start-Sleep -Milliseconds $waitMs
 
     return (Get-Clipboard -Raw)
+}
+
+function Get-ElementText($element) {
+    # A date field of a 1C form often keeps the date in the value
+    # pattern rather than in the name, so both are read.
+    $name = Get-ElementName $element
+
+    if ($name) { return $name }
+
+    $pattern = $null
+
+    try {
+        if ($element.TryGetCurrentPattern(
+                [System.Windows.Automation.ValuePattern]::Pattern,
+                [ref]$pattern)) {
+            $value = ([System.Windows.Automation.ValuePattern]$pattern).Current.Value
+
+            if ($null -eq $value) { return '' }
+
+            return [string]$value
+        }
+    }
+    catch { }
+
+    return ''
+}
+
+function Get-PeriodFields($root) {
+    # The period of a 1C report form is two date fields in its header,
+    # for example "09.12.2026" and "10.12.2026". Their captions are
+    # localised and their automation ids are not stable, but a field
+    # that already shows a date is easy to recognise. Data rows also
+    # contain dates, so only input controls are considered and they
+    # are ordered from the top of the window: the period always sits
+    # above the table.
+    $found = @()
+
+    foreach ($element in (Get-Elements $root)) {
+
+        if (-not (Test-Visible $element)) { continue }
+
+        $type = Get-ControlType $element
+
+        if ($type -ne 'ControlType.Edit' -and
+            $type -ne 'ControlType.Document' -and
+            $type -ne 'ControlType.ComboBox') {
+            continue
+        }
+
+        $text = Get-ElementText $element
+
+        if ($text -notmatch '\d{1,2}\.\d{1,2}\.\d{4}') { continue }
+
+        $top = 0
+        $left = 0
+
+        try {
+            $rect = $element.Current.BoundingRectangle
+            $top = [int]$rect.Top
+            $left = [int]$rect.Left
+        }
+        catch { }
+
+        $found += [pscustomobject]@{
+            Element = $element
+            Top = $top
+            Left = $left
+        }
+    }
+
+    return @($found | Sort-Object Top, Left | ForEach-Object { $_.Element })
+}
+
+function Find-FormRoot($roots, [string]$text) {
+    # The window that holds the form button is also the window that
+    # holds the period, so the form is located by the button first.
+    # Searching every window at once would pick up date fields of an
+    # unrelated window of the same 1C session.
+    foreach ($root in $roots) {
+        $element = Find-ByText @($root) $text @(
+            'ControlType.Button',
+            'ControlType.Hyperlink',
+            'ControlType.MenuItem'
+        )
+
+        if ($element) { return $root }
+    }
+
+    return $null
+}
+
+function Set-DateValue($element, [string]$value) {
+    # SetValue is the shortest way, but 1C sometimes accepts the call
+    # without storing the value, so the field is read back and the
+    # keyboard path is used when the value did not stick.
+    $pattern = $null
+
+    try {
+        if ($element.TryGetCurrentPattern(
+                [System.Windows.Automation.ValuePattern]::Pattern,
+                [ref]$pattern)) {
+            ([System.Windows.Automation.ValuePattern]$pattern).SetValue($value)
+            Start-Sleep -Milliseconds 250
+
+            $current = Get-ElementText $element
+
+            if ($current -like ('*' + $value + '*')) { return 'value' }
+        }
+    }
+    catch { }
+
+    try {
+        $element.SetFocus()
+        Start-Sleep -Milliseconds 150
+
+        # Select the old value first: typing without selecting would
+        # insert digits into the existing date.
+        [System.Windows.Forms.SendKeys]::SendWait('^a')
+        Start-Sleep -Milliseconds 80
+        [System.Windows.Forms.SendKeys]::SendWait($value)
+        Start-Sleep -Milliseconds 80
+        [System.Windows.Forms.SendKeys]::SendWait('{TAB}')
+        Start-Sleep -Milliseconds 300
+
+        $current = Get-ElementText $element
+
+        if ($current -like ('*' + $value + '*')) { return 'keys' }
+
+        return ''
+    }
+    catch { }
+
+    return ''
+}
+
+function Fill-Period($root, [int]$processId, [string]$from, [string]$to) {
+    # Returns two items: an error code and its detail, both empty on
+    # success.
+    $fields = @(Get-PeriodFields $root)
+
+    if ($fields.Count -lt 2) {
+        return @('period_fields_missing', '')
+    }
+
+    $first = Set-DateValue $fields[0] $from
+
+    if (-not $first) {
+        return @('period_fill_failed', $from)
+    }
+
+    # The field list is refreshed: setting the start date can rebuild
+    # the header and the second field may become a new element.
+    $freshRoot = $root
+
+    if ($processId) {
+        $refreshed = @(Get-WindowRoots $processId)
+
+        if ($refreshed.Count -gt 0) { $freshRoot = $refreshed[0] }
+    }
+
+    $fields = @(Get-PeriodFields $freshRoot)
+
+    if ($fields.Count -lt 2) {
+        return @('period_fields_missing', '')
+    }
+
+    $second = Set-DateValue $fields[1] $to
+
+    if (-not $second) {
+        return @('period_fill_failed', $to)
+    }
+
+    return @('', '')
 }
 
 function Find-ReportWindow($windows, [string]$title) {
@@ -578,6 +824,123 @@ try {
 
         Start-Sleep -Milliseconds $FormWaitMs
         $roots = @(Get-WindowRoots $target.Pid)
+    }
+
+    # -----------------------------------------------------------------
+    # Saved setting: the universal report opens empty until a saved
+    # setting is chosen. Setup is "button|value", for example
+    # "<choose button>|ZNP".
+    # -----------------------------------------------------------------
+
+    if ($Setup) {
+
+        $setupParts = $Setup -split '\|', 2
+
+        $setupButton = $setupParts[0].Trim()
+        $setupValue = ''
+
+        if ($setupParts.Count -gt 1) {
+            $setupValue = $setupParts[1].Trim()
+        }
+
+        if (-not $setupButton) {
+            Write-Err 'setup_button_missing' $Setup
+            exit 0
+        }
+
+        $roots = @(Get-WindowRoots $target.Pid)
+
+        $setupElement = Wait-ForText $roots $setupButton @(
+            'ControlType.Button',
+            'ControlType.Hyperlink',
+            'ControlType.MenuItem'
+        ) $TimeoutMs
+
+        if (-not $setupElement) {
+            Write-Err 'setup_button_missing' $setupButton
+            exit 0
+        }
+
+        [void](Invoke-Element $setupElement)
+        Start-Sleep -Milliseconds 900
+
+        if ($setupValue) {
+
+            # The settings list is a separate window of the same
+            # process, so roots are refreshed after the button.
+            $roots = @(Get-WindowRoots $target.Pid)
+
+            $choice = Wait-ForText $roots $setupValue @(
+                'ControlType.DataItem',
+                'ControlType.ListItem',
+                'ControlType.TreeItem',
+                'ControlType.Custom'
+            ) $TimeoutMs
+
+            if (-not $choice) {
+                # Some 1C builds expose table rows without a control
+                # type; fall back to any element with that caption.
+                $choice = Wait-ForText $roots $setupValue @() $TimeoutMs
+            }
+
+            if (-not $choice) {
+                Write-Err 'setup_value_missing' $setupValue
+                exit 0
+            }
+
+            if (-not (Open-Element $choice)) {
+                Write-Err 'setup_value_missing' $setupValue
+                exit 0
+            }
+
+            Start-Sleep -Milliseconds $FormWaitMs
+            $roots = @(Get-WindowRoots $target.Pid)
+        }
+    }
+
+    # -----------------------------------------------------------------
+    # Period: the two date fields at the top left of the report form.
+    # The dates are already calculated by the server, so this step only
+    # writes them into the fields before the report is built.
+    # -----------------------------------------------------------------
+
+    if ($PeriodFrom -or $PeriodTo) {
+
+        if (-not $PeriodFrom -or -not $PeriodTo) {
+            Write-Err 'period_fields_missing' ''
+            exit 0
+        }
+
+        $roots = @(Get-WindowRoots $target.Pid)
+
+        $formRoot = $null
+
+        if ($Action) {
+            $formRoot = Find-FormRoot $roots $Action
+        }
+
+        if (-not $formRoot) {
+            # Without a known form button the fields are searched in
+            # every window of the session: the topmost date fields
+            # belong to the form that was opened last.
+            $formRoot = $roots | Select-Object -First 1
+        }
+
+        if (-not $formRoot) {
+            Write-Err 'period_fields_missing' ''
+            exit 0
+        }
+
+        $period = Fill-Period $formRoot $target.Pid $PeriodFrom $PeriodTo
+
+        if ($period[0]) {
+            Write-Err $period[0] $period[1]
+            exit 0
+        }
+
+        # The header is rebuilt after a date is entered, so the form
+        # gets a moment before the button is pressed.
+        Start-Sleep -Milliseconds 400
     }
 
     $buttonName = $Action

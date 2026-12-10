@@ -1881,3 +1881,408 @@ body {
 .dispatcher-navigation__group-icon {
     margin-right: 0;
 }
+
+
+/* ============================================================
+   ПАСПОРТ ЗАКАЗА: ШАПКА И КАРТОЧКИ ПОЗИЦИЙ
+   ============================================================ */
+
+/*
+ * Шапка карточки заказа. Раньше ЗП и ЗНП открывались набором
+ * полей и таблицей — заголовок, статус и ключевые числа тонули
+ * среди них. Паспортная шапка собирает самое важное в один блок:
+ * номер, контрагента, состояние и метрики выпуска.
+ */
+.order-passport {
+    position: relative;
+
+    display: flex;
+    flex-wrap: wrap;
+    align-items: stretch;
+    justify-content: space-between;
+    gap: 22px 32px;
+    overflow: hidden;
+
+    margin-bottom: 22px;
+    padding: 24px 26px;
+
+    color: #fff;
+    background: linear-gradient(
+        120deg,
+        #073e75 0%,
+        #0b5798 55%,
+        #0e6ba8 100%
+    );
+    border-radius: 16px;
+    box-shadow: 0 18px 38px rgba(7, 62, 117, 0.22);
+}
+
+/* Декоративное кольцо в углу: оживляет шапку, не мешая тексту. */
+.order-passport::after {
+    content: "";
+
+    position: absolute;
+    top: -70px;
+    right: -50px;
+
+    width: 220px;
+    height: 220px;
+
+    border: 26px solid rgba(255, 255, 255, 0.07);
+    border-radius: 50%;
+
+    pointer-events: none;
+}
+
+.order-passport__main {
+    position: relative;
+    z-index: 1;
+
+    display: flex;
+    flex: 1 1 340px;
+    flex-direction: column;
+    gap: 6px;
+
+    min-width: 0;
+}
+
+.order-passport__eyebrow {
+    color: #ffd7a8;
+    font-size: 10px;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.14em;
+}
+
+.order-passport__number {
+    margin: 0;
+
+    font-size: 28px;
+    font-weight: 800;
+    line-height: 1.15;
+    letter-spacing: 0.02em;
+}
+
+.order-passport__subtitle {
+    margin: 0;
+    color: #cfe2f4;
+    font-size: 13px;
+}
+
+.order-passport__badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+
+    margin-top: 6px;
+}
+
+.order-passport__chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 5px 10px;
+
+    color: #eaf4fd;
+    font-size: 11px;
+    font-weight: 700;
+
+    background: rgba(255, 255, 255, 0.14);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    border-radius: 99px;
+}
+
+.order-passport__metrics {
+    position: relative;
+    z-index: 1;
+
+    display: grid;
+    flex: 0 1 520px;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+}
+
+.order-passport__metric {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+
+    min-width: 0;
+    padding: 12px 14px;
+
+    background: rgba(255, 255, 255, 0.1);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 12px;
+}
+
+.order-passport__metric span {
+    color: #cfe2f4;
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    white-space: nowrap;
+}
+
+.order-passport__metric strong {
+    overflow: hidden;
+
+    color: #fff;
+    font-size: 19px;
+    font-weight: 800;
+    line-height: 1.2;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/*
+ * Позиции паспорта — карточки вместо широкой таблицы: на узком
+ * экране таблица уезжала в горизонтальную прокрутку, и часть
+ * колонок (примечание, серийники) не была видна.
+ */
+.passport-items {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
+    gap: 16px;
+}
+
+.passport-item {
+    position: relative;
+
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    overflow: hidden;
+
+    padding: 18px 18px 16px;
+
+    background: #fff;
+    border: 1px solid var(--line, #dce4eb);
+    border-radius: 14px;
+    box-shadow: 0 8px 22px rgba(16, 47, 75, 0.07);
+
+    transition:
+        transform 140ms ease,
+        box-shadow 140ms ease;
+}
+
+.passport-item:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 14px 30px rgba(16, 47, 75, 0.12);
+}
+
+/* Цветная полоса сверху кодирует состояние позиции. */
+.passport-item::before {
+    content: "";
+
+    position: absolute;
+    inset: 0 0 auto;
+
+    height: 4px;
+
+    background: #8fa3b8;
+}
+
+.passport-item--work::before {
+    background: #ef7d00;
+}
+
+.passport-item--done::before {
+    background: #198754;
+}
+
+.passport-item--cancelled::before {
+    background: #c73a43;
+}
+
+.passport-item__head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.passport-item__position {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+
+    min-width: 30px;
+    height: 30px;
+    padding: 0 8px;
+
+    color: #0b5798;
+    font-size: 13px;
+    font-weight: 800;
+
+    background: #eaf2fa;
+    border-radius: 9px;
+}
+
+.passport-item__number {
+    color: #073e75;
+    font-size: 21px;
+    font-weight: 800;
+    line-height: 1.2;
+    letter-spacing: 0.04em;
+    font-variant-numeric: tabular-nums;
+}
+
+.passport-item__title {
+    color: #172738;
+    font-size: 14px;
+    font-weight: 700;
+    line-height: 1.4;
+}
+
+.passport-item__meta {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 14px;
+}
+
+.passport-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+
+    min-width: 0;
+}
+
+.passport-meta__label {
+    color: #7b8b99;
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+}
+
+.passport-meta__value {
+    overflow: hidden;
+
+    color: #27394d;
+    font-size: 13px;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.passport-progress {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+
+.passport-progress__track {
+    height: 8px;
+    overflow: hidden;
+
+    background: #eef2f6;
+    border-radius: 99px;
+}
+
+.passport-progress__bar {
+    height: 100%;
+
+    background: linear-gradient(90deg, #ef7d00, #f5a623);
+    border-radius: inherit;
+
+    transition: width 300ms ease;
+}
+
+.passport-item--done .passport-progress__bar {
+    background: linear-gradient(90deg, #198754, #35a86f);
+}
+
+.passport-progress__caption {
+    display: flex;
+    justify-content: space-between;
+
+    color: #7b8b99;
+    font-size: 10px;
+    font-weight: 700;
+}
+
+.passport-item__serials {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.passport-serials {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.passport-serial {
+    padding: 4px 9px;
+
+    color: #0b5798;
+    font-size: 11px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+
+    background: #eef4fa;
+    border-radius: 8px;
+}
+
+.passport-item__note {
+    padding: 9px 11px;
+
+    color: #4a5568;
+    font-size: 12px;
+    line-height: 1.5;
+
+    background: #f7f9fb;
+    border-left: 3px solid #d4dbe3;
+    border-radius: 0 8px 8px 0;
+}
+
+.passport-item__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+
+    margin-top: auto;
+    padding-top: 2px;
+}
+
+.passport-item__actions .btn {
+    padding: 7px 11px;
+    font-size: 11px;
+}
+
+.passport-empty {
+    padding: 34px 20px;
+
+    color: #6c7b89;
+    text-align: center;
+
+    background: #fff;
+    border: 1px dashed #d4dbe3;
+    border-radius: 14px;
+}
+
+@media (max-width: 900px) {
+    .order-passport__metrics {
+        flex-basis: 100%;
+    }
+}
+
+@media (max-width: 560px) {
+    .order-passport {
+        padding: 20px;
+    }
+
+    .order-passport__number {
+        font-size: 23px;
+    }
+
+    .order-passport__metrics {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .passport-items {
+        grid-template-columns: 1fr;
+    }
+}

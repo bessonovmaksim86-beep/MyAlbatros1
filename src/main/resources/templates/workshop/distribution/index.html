@@ -287,11 +287,19 @@
 
                                                 <th:block th:each="item : ${op.items()}">
 
+                                                    <!--
+                                                        В очереди только нерешённое:
+                                                        назначенный датчик живёт в
+                                                        «Распределённых работах», и
+                                                        показывать его среди работ,
+                                                        ждущих исполнителя, значило бы
+                                                        заставлять мастера проматывать
+                                                        уже принятые решения.
+                                                    -->
                                                     <div class="item-card"
+                                                         th:if="${!item.assigned()}"
                                                          th:classappend="${item.scrapped()}
-                                                             ? ' is-scrapped'
-                                                             : (${item.assigned()}
-                                                                ? ' is-assigned' : '')">
+                                                             ? ' is-scrapped' : ''">
 
                                                         <div class="item-card__head">
 
@@ -306,10 +314,6 @@
                                                                       th:text="${item.itemNameLabel()}">
                                                                     ДУУ2М.1.1.00.00 датчик указательный уровня
                                                                 </span>
-
-                                                            </div>
-
-                                                            </span>
 
                                                             </div>
 
@@ -352,15 +356,9 @@
                                                                     Забраковано: трещина корпуса
                                                                 </span>
 
-                                                                <span class="badge badge--success"
-                                                                      th:if="${item.assigned()}"
-                                                                      th:text="${item.executorLabel()}">
-                                                                    Иванов И. И.
-                                                                </span>
-
                                                         </div>
 
-                                                        <form th:unless="${item.assigned() or item.scrapped()}"
+                                                        <form th:unless="${item.scrapped()}"
                                                               th:action="@{/workshop/distribution/assign}"
                                                               method="post"
                                                               class="group-assign-form"

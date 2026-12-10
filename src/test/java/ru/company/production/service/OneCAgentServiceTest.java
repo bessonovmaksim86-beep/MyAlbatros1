@@ -284,6 +284,70 @@ class OneCAgentServiceTest {
 
         assertTrue(!uri.contains("menu="), "пустой путь всё же ушёл: " + uri);
         assertTrue(!uri.contains("action="), "пустая кнопка всё же ушла: " + uri);
+        assertTrue(!uri.contains("setup="), "пустая настройка всё же ушла: " + uri);
+    }
+
+    @Test
+    @DisplayName("выбор настройки отчёта уходит агенту")
+    void sendsSetupChoice() {
+
+        new OneCAgentService(properties).fetchReport(
+                "Заказы на производство",
+                "Отчеты|Универсальные|Универсальный отчет",
+                "Сформировать",
+                "Выбрать|ZNP",
+                null,
+                null
+        );
+
+        String uri = receivedUri.get();
+
+        assertTrue(uri.contains("setup="), "нет выбора настройки: " + uri);
+        assertTrue(uri.contains("%7C"), "пара не закодирована: " + uri);
+        assertTrue(uri.contains("%D0%97"),
+                "значение настройки потерялось: " + uri);
+    }
+
+    @Test
+    @DisplayName("период отчёта уходит агенту готовыми датами")
+    void sendsPeriodDates() {
+
+        new OneCAgentService(properties).fetchReport(
+                "Заказы на производство",
+                "Отчеты|Универсальные|Универсальный отчет",
+                "Сформировать",
+                "Выбрать|ZNP",
+                "01.12.2026",
+                "10.12.2026"
+        );
+
+        String uri = receivedUri.get();
+
+        assertTrue(uri.contains("periodFrom=01.12.2026"),
+                "начало периода потерялось: " + uri);
+        assertTrue(uri.contains("periodTo=10.12.2026"),
+                "конец периода потерялся: " + uri);
+    }
+
+    @Test
+    @DisplayName("без правила периода даты агенту не отправляются")
+    void skipsEmptyPeriod() {
+
+        new OneCAgentService(properties).fetchReport(
+                "Заказы на производство",
+                null,
+                null,
+                null,
+                null,
+                null
+        );
+
+        String uri = receivedUri.get();
+
+        assertTrue(!uri.contains("periodFrom="),
+                "пустой период всё же ушёл: " + uri);
+        assertTrue(!uri.contains("periodTo="),
+                "пустой период всё же ушёл: " + uri);
     }
 
     @Test

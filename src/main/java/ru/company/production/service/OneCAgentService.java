@@ -41,25 +41,50 @@ public class OneCAgentService {
      *                               или вернул отказ
      */
     public String fetchReport(String title) {
-        return fetchReport(title, null, null);
+        return fetchReport(title, null, null, null, null, null);
     }
 
     /**
      * Просит агента открыть отчёт по меню 1С, нажать кнопку
      * формирования и вернуть текст.
      *
-     * Путь в меню и подпись кнопки живут в каталоге отчётов, а не в
-     * коде: в разных базах 1С отчёты лежат в разных группах, и
-     * пересобирать программу из-за переезда пункта меню нельзя.
+     * Путь в меню, подпись кнопки и выбор настройки живут в каталоге
+     * отчётов, а не в коде: в разных базах 1С отчёты лежат в разных
+     * группах, а универсальный отчёт открывается пустым, пока не
+     * выбрана сохранённая настройка.
      *
      * @param title  часть заголовка окна 1С
      * @param menu   пункты меню через {@code |}; пусто — открывать не
      *               нужно, копируется уже открытый отчёт
      * @param action подпись кнопки формирования; пусто — «Сформировать»
+     * @param setup  кнопка выбора настройки и значение через {@code |};
+     *               пусто — шага нет
      * @throws IllegalStateException если агент не настроен, недоступен
      *                               или вернул отказ
      */
     public String fetchReport(String title, String menu, String action) {
+        return fetchReport(title, menu, action, null, null, null);
+    }
+
+    /**
+     * Полный вызов: заголовок, путь меню, кнопка формирования, выбор
+     * настройки и период отчёта.
+     *
+     * @param title      часть заголовка окна 1С
+     * @param menu       пункты меню через {@code |}
+     * @param action     подпись кнопки формирования
+     * @param setup      кнопка выбора настройки и значение через {@code |}
+     * @param periodFrom начало периода в формате 1С {@code ДД.ММ.ГГГГ}
+     * @param periodTo   конец периода в формате 1С
+     */
+    public String fetchReport(
+            String title,
+            String menu,
+            String action,
+            String setup,
+            String periodFrom,
+            String periodTo
+    ) {
 
         requireReady();
 
@@ -68,19 +93,31 @@ public class OneCAgentService {
                 .append(URLEncoder.encode(title == null ? "" : title,
                         StandardCharsets.UTF_8));
 
-        if (menu != null && !menu.isBlank()) {
-            address.append("&menu=")
-                    .append(URLEncoder.encode(menu.trim(),
-                            StandardCharsets.UTF_8));
-        }
-
-        if (action != null && !action.isBlank()) {
-            address.append("&action=")
-                    .append(URLEncoder.encode(action.trim(),
-                            StandardCharsets.UTF_8));
-        }
+        appendParameter(address, "menu", menu);
+        appendParameter(address, "action", action);
+        appendParameter(address, "setup", setup);
+        appendParameter(address, "periodFrom", periodFrom);
+        appendParameter(address, "periodTo", periodTo);
 
         return request(address.toString(), "отчёт");
+    }
+
+    /** Добавляет параметр запроса, только если он задан. */
+    private static void appendParameter(
+            StringBuilder address,
+            String name,
+            String value
+    ) {
+
+        if (value == null || value.isBlank()) {
+            return;
+        }
+
+        address.append('&')
+                .append(name)
+                .append('=')
+                .append(URLEncoder.encode(value.trim(),
+                        StandardCharsets.UTF_8));
     }
 
     /**

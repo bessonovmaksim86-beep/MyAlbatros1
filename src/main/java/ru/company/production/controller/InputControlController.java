@@ -28,9 +28,7 @@ import ru.company.production.service.InputControlService;
 import ru.company.production.service.QuarantineTransferService;
 import ru.company.production.service.RepairKittingService;
 
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 
 /**
@@ -301,10 +299,6 @@ public class InputControlController {
     @PostMapping("/quarantine/transfer")
     public String transfer(
             @RequestParam(name = "cells", required = false) List<String> cells,
-            @RequestParam(name = "placeKeys", required = false)
-            List<String> placeKeys,
-            @RequestParam(name = "placeValues", required = false)
-            List<String> placeValues,
             @RequestParam(name = "reason", required = false) String reason,
             Authentication authentication,
             RedirectAttributes redirectAttributes
@@ -312,7 +306,6 @@ public class InputControlController {
         InputControlResult result =
                 quarantineTransferService.transfer(
                         cells,
-                        placesOf(placeKeys, placeValues),
                         reason,
                         currentUser(authentication)
                 );
@@ -699,37 +692,6 @@ public class InputControlController {
         }
 
         return query.toString();
-    }
-
-    /**
-     * Пары «ключ строки → номер места» из окна перемещения (V113).
-     *
-     * Форма передаёт два параллельных списка: ключи чекбоксов и
-     * введённые напротив них места. Сопоставление идёт по позиции в
-     * списке — окно строит их одним проходом. Расхождение длины
-     * безопасно: лишний ключ просто не получит места, а лишнее место
-     * без ключа отбрасывается.
-     */
-    private static Map<String, String> placesOf(List<String> keys,
-                                                List<String> values) {
-
-        Map<String, String> places = new LinkedHashMap<>();
-
-        if (keys == null || values == null) {
-            return places;
-        }
-
-        int size = Math.min(keys.size(), values.size());
-
-        for (int i = 0; i < size; i++) {
-            String key = keys.get(i);
-
-            if (key != null && !key.isBlank()) {
-                places.put(key.trim(), values.get(i));
-            }
-        }
-
-        return places;
     }
 
     /**

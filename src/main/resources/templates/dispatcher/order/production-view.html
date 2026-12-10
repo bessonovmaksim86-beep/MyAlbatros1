@@ -236,68 +236,134 @@
 
             <th:block th:if="${order != null}">
 
-                <div class="stats">
+                <!--
+                    Паспортная шапка заказа на производство: номер,
+                    привязка к заказу покупателя (или техпроцесс для
+                    группового), состояние и ключевые числа выпуска.
+                    Заменила четыре отдельные карточки-стата: цифры
+                    читались, но не связывались с номером и статусом.
+                -->
+                <section class="order-passport">
 
-                    <div class="stat">
-                        <small>Изделий выпущено</small>
+                    <div class="order-passport__main">
 
-                        <strong th:text="${itemCount ?: 0}">
-                            0
-                        </strong>
-
-                        <span class="trend">
-                            Экземпляров с серийным номером
+                        <span class="order-passport__eyebrow">
+                            Паспорт заказа на производство
                         </span>
-                    </div>
 
-                    <div class="stat">
-                        <small>Собрано</small>
+                        <h2 class="order-passport__number"
+                            th:text="${order.number}">
+                            ЗНП-2026-001
+                        </h2>
 
-                        <strong th:text="${doneItemCount ?: 0}">
-                            0
-                        </strong>
+                        <p class="order-passport__subtitle">
 
-                        <span class="trend">
-                            Позиций в статусе «Выполнена»
-                        </span>
-                    </div>
+                            <span th:if="${order.groupZnp}">
+                                Техпроцесс:
 
-                    <div class="stat">
-                        <small>Готовность</small>
-
-                        <strong th:text="${
-                            (itemCount != null and itemCount > 0)
-                                ? (doneItemCount ?: 0) + ' из ' + itemCount
-                                : '—'
-                        }">
-                            0 из 0
-                        </strong>
-
-                        <span class="trend attention">
-                            По позициям состава
-                        </span>
-                    </div>
-
-                    <div class="stat">
-                        <small>Срок исполнения</small>
-
-                        <strong th:text="${
-                            order.dueDate != null
-                                ? order.formattedDueDate
-                                : '—'
-                        }">
-                            01.01.2026
-                        </strong>
-
-                        <span class="trend">
-                            Дата открытия:
-
-                            <span th:text="${order.formattedOrderDate}">
-                                01.01.2026
+                                <span th:text="${
+                                    order.techProcessCode != null
+                                    and !#strings.isEmpty(order.techProcessCode)
+                                        ? order.techProcessCode
+                                        : 'не указан'
+                                }">
+                                    ТП-001
+                                </span>
                             </span>
-                        </span>
+
+                            <span th:unless="${order.groupZnp}">
+                                Заказ покупателя:
+
+                                <span th:text="${order.customerOrderNumber}">
+                                    ЗП-2026-001
+                                </span>
+                            </span>
+
+                            <span> · </span>
+
+                            <span th:text="${
+                                'открыт ' + order.formattedOrderDate
+                            }">
+                                открыт 01.01.2026
+                            </span>
+
+                        </p>
+
+                        <div class="order-passport__badges">
+
+                            <span class="status"
+                                  th:classappend="${order.statusBadgeClass}"
+                                  th:text="${order.statusDisplayName}">
+                                Новый
+                            </span>
+
+                            <span class="order-passport__chip"
+                                  th:text="${order.znpKindDisplayName}">
+                                Вид заказа
+                            </span>
+
+                            <span class="order-passport__chip"
+                                  th:if="${order.component}">
+                                Заказ-комплектующий
+                            </span>
+
+                            <span class="order-passport__chip"
+                                  th:text="${
+                                      'Автор: '
+                                      + order.createdByName
+                                  }">
+                                Автор: диспетчер
+                            </span>
+
+                        </div>
+
                     </div>
-                </div>
+
+                    <div class="order-passport__metrics">
+
+                        <div class="order-passport__metric">
+                            <span>Изделий</span>
+
+                            <strong th:text="${itemCount ?: 0}">
+                                0
+                            </strong>
+                        </div>
+
+                        <div class="order-passport__metric">
+                            <span>Собрано</span>
+
+                            <strong th:text="${doneItemCount ?: 0}">
+                                0
+                            </strong>
+                        </div>
+
+                        <div class="order-passport__metric">
+                            <span>Готовность</span>
+
+                            <strong th:text="${
+                                (itemCount != null and itemCount > 0)
+                                    ? (doneItemCount ?: 0) + ' из ' + itemCount
+                                    : '—'
+                            }">
+                                0 из 0
+                            </strong>
+                        </div>
+
+                        <div class="order-passport__metric">
+                            <span>Срок</span>
+
+                            <strong th:text="${
+                                order.dueDate != null
+                                    ? order.formattedDueDate
+                                    : '—'
+                            }">
+                                01.01.2026
+                            </strong>
+                        </div>
+
+                    </div>
+
+                </section>
 
                 <section class="card gap">
 
@@ -683,86 +749,158 @@
 
                     <div class="card-body">
 
-                        <div class="table-wrap">
+                        <div class="passport-empty"
+                             th:if="${
+                                 items == null
+                                 or #lists.isEmpty(items)
+                             }">
+                            В заказе нет выпущенных изделий
+                        </div>
 
-                            <table class="data-table">
+                        <!--
+                            Позиции выпуска — карточки. Таблица из семи
+                            колонок не помещалась на экране и скрывала
+                            номер ЗНП и примечание; в карточке каждая
+                            позиция показывает весь свой набор сведений.
+                        -->
+                        <div class="passport-items"
+                             th:unless="${
+                                 items == null
+                                 or #lists.isEmpty(items)
+                             }">
 
-                                <thead>
-                                <tr>
-                                    <th style="width: 56px;">№</th>
-                                    <th style="width: 150px;">Номер изделия</th>
-                                    <th>Изделие</th>
-                                    <th style="width: 140px;">Тип изделия</th>
-                                    <th style="width: 150px;">Позиция заказа</th>
-                                    <th style="width: 150px;">Статус</th>
-                                    <th style="width: 170px;">Номер ЗНП</th>
-                                </tr>
-                                </thead>
-
-                                <tbody>
-
-                                <tr th:if="${
-                                        items == null
-                                        or #lists.isEmpty(items)
+                            <article class="passport-item"
+                                     th:each="item : ${items}"
+                                     th:with="statusName=${
+                                         item.status != null
+                                             ? item.status.name()
+                                             : ''
+                                     }"
+                                     th:classappend="'passport-item--' + ${
+                                         statusName == 'DONE'
+                                             ? 'done'
+                                             : (statusName == 'CANCELLED'
+                                                 ? 'cancelled'
+                                                 : (statusName == 'NEW'
+                                                     ? 'draft'
+                                                     : 'work'))
                                      }">
 
-                                    <td colspan="7"
-                                        class="empty-table">
-                                        В заказе нет выпущенных изделий
-                                    </td>
+                                <header class="passport-item__head">
 
-                                </tr>
+                                    <span class="passport-item__position"
+                                          th:text="'№ ' + ${item.position}">
+                                        № 1
+                                    </span>
 
-                                <tr th:each="item : ${items}">
+                                    <span class="status"
+                                          th:classappend="${item.statusBadgeClass}"
+                                          th:text="${item.statusDisplayName}">
+                                        Новый
+                                    </span>
 
-                                    <td th:text="${item.position}">
-                                        1
-                                    </td>
+                                </header>
 
-                                    <td>
-                                        <strong th:text="${item.fullNumber}">
-                                            121200022
-                                        </strong>
-                                    </td>
+                                <div class="passport-item__number"
+                                     th:text="${item.fullNumber}">
+                                    121200022
+                                </div>
 
-                                    <td th:text="${item.productLabel}">
-                                        121200022 — Изделие
-                                    </td>
+                                <div class="passport-item__title"
+                                     th:text="${item.displayName}">
+                                    Изделие
+                                </div>
 
-                                    <td th:text="${item.productTypeDisplayName}">
-                                        Прибор
-                                    </td>
+                                <div class="passport-item__meta">
 
-                                    <td th:text="${
-                                        item.customerOrderItemPosition != null
-                                            ? 'Позиция '
-                                              + item.customerOrderItemPosition
-                                            : '—'
-                                    }">
-                                        Позиция 1
-                                    </td>
-
-                                    <td>
-                                        <span class="status"
-                                              th:classappend="${item.statusBadgeClass}"
-                                              th:text="${item.statusDisplayName}">
-                                            Статус
+                                    <div class="passport-meta">
+                                        <span class="passport-meta__label">
+                                            Тип изделия
                                         </span>
-                                    </td>
 
-                                    <td>
-                                        <span th:text="${
-                                            item.znpNumber != null
-                                            and !#strings.isEmpty(item.znpNumber)
-                                                ? item.znpNumber
-                                                : '—'
-                                        }">—</span>
-                                    </td>
+                                        <span class="passport-meta__value"
+                                              th:text="${
+                                                  item.productTypeDisplayName
+                                              }">
+                                            Прибор
+                                        </span>
+                                    </div>
 
-                                </tr>
+                                    <div class="passport-meta">
+                                        <span class="passport-meta__label">
+                                            Позиция заказа
+                                        </span>
 
-                                </tbody>
-                            </table>
+                                        <span class="passport-meta__value"
+                                              th:text="${
+                                                  item.customerOrderItemPosition
+                                                  != null
+                                                      ? 'Позиция '
+                                                        + item.customerOrderItemPosition
+                                                      : '—'
+                                              }">
+                                            Позиция 1
+                                        </span>
+                                    </div>
+
+                                    <div class="passport-meta">
+                                        <span class="passport-meta__label">
+                                            Серийный номер
+                                        </span>
+
+                                        <span class="passport-meta__value"
+                                              th:text="${
+                                                  item.formattedSerial
+                                              }">
+                                            00022
+                                        </span>
+                                    </div>
+
+                                    <div class="passport-meta">
+                                        <span class="passport-meta__label">
+                                            Номер ЗНП
+                                        </span>
+
+                                        <span class="passport-meta__value"
+                                              th:text="${
+                                                  item.znpNumber != null
+                                                  and !#strings.isEmpty(
+                                                      item.znpNumber
+                                                  )
+                                                      ? item.znpNumber
+                                                      : '—'
+                                              }">
+                                            —
+                                        </span>
+                                    </div>
+
+                                </div>
+
+                                <div class="passport-item__note"
+                                     th:if="${
+                                         item.note != null
+                                         and !#strings.isEmpty(item.note)
+                                     }"
+                                     th:text="${item.note}">
+                                    Примечание
+                                </div>
+
+                                <div class="passport-item__actions"
+                                     th:if="${
+                                         item.fullNumber != null
+                                         and item.fullNumber != '—'
+                                     }">
+
+                                    <a class="btn secondary"
+                                       th:href="@{/passport/{fullNumber}(
+                                           fullNumber=${item.fullNumber}
+                                       )}">
+                                        Паспорт изделия
+                                    </a>
+
+                                </div>
+
+                            </article>
 
                         </div>
                     </div>

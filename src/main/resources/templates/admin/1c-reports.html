@@ -52,6 +52,14 @@
             width: 150px;
         }
 
+        .report-edit .report-setup {
+            flex: 1 1 180px;
+        }
+
+        .report-edit .report-period {
+            flex: 1 1 170px;
+        }
+
         .report-code {
             font-family: "Consolas", "Courier New", monospace;
             font-size: 12px;
@@ -170,7 +178,7 @@
                             <thead>
                             <tr>
                                 <th>Метка</th>
-                                <th>Название в 1С, разбор и путь в меню</th>
+                                <th>Название в 1С, разбор, путь в меню и настройка</th>
                                 <th>Порядок</th>
                                 <th></th>
                             </tr>
@@ -248,6 +256,36 @@
                                                maxlength="100"
                                                placeholder="Сформировать"
                                                title="Кнопка, нажимает которую агент: по умолчанию Сформировать">
+
+                                        <!--
+                                            Универсальный отчёт 1С пуст,
+                                            пока не выбрана сохранённая
+                                            настройка. Пара «кнопка|строка»
+                                            повторяет этот шаг.
+                                        -->
+                                        <input type="text"
+                                               class="report-setup"
+                                               name="setupChoice"
+                                               th:value="${report.setupChoice}"
+                                               maxlength="200"
+                                               placeholder="Настройка: Выбрать|ZNP"
+                                               title="Кнопка выбора настройки и значение через черту; пусто — шага нет">
+
+                                        <!--
+                                            Период в шапке отчёта. В
+                                            каталоге хранится правило, а не
+                                            даты: даты устарели бы на
+                                            следующий день, и отчёт каждый
+                                            раз строился бы за записанную
+                                            в настройку 1С дату.
+                                        -->
+                                        <input type="text"
+                                               class="report-period"
+                                               name="periodRule"
+                                               th:value="${report.periodRule}"
+                                               maxlength="200"
+                                               placeholder="Период: месяц, -7д, сегодня"
+                                               title="месяц, неделя, квартал, год, прошлый месяц, прошлая неделя, -7д, сегодня, вчера или две даты через черту: 01.12.2026|10.12.2026">                                                                                                  
 
                                         <input type="text"
                                                name="sortNo"
@@ -455,6 +493,58 @@
 
                         <div class="form-group">
 
+                            <label for="setupChoice">
+                                Выбор настройки отчёта (для универсальных)
+                            </label>
+
+                            <input id="setupChoice"
+                                   type="text"
+                                   name="setupChoice"
+                                   maxlength="200"
+                                   placeholder="Выбрать|ZNP">
+
+                            <small>
+                                Нужно универсальному отчёту: он открывается
+                                пустым, пока не выбрана сохранённая
+                                настройка. Сначала подпись кнопки, затем
+                                через черту — название настройки в списке.
+                                Пусто — шага нет.
+                            </small>
+                        </div>
+
+                        <div class="form-group">
+
+                            <label for="periodRule">
+                                Период отчёта (даты в шапке формы)
+                            </label>
+
+                            <input id="periodRule"
+                                   type="text"
+                                   name="periodRule"
+                                   maxlength="200"
+                                   placeholder="месяц">
+
+                            <small>
+                                Даты в верхнем левом углу формы отчёта
+                                («Период с: … по: …»). В каталоге хранится
+                                правило, а не даты: программа считает их в
+                                момент нажатия кнопки, поэтому отчёт всегда
+                                строится за нужный период.<br>
+                                Правила: <code>сегодня</code>,
+                                <code>вчера</code>, <code>-7д</code>
+                                (столько дней назад), <code>неделя</code>,
+                                <code>месяц</code>, <code>квартал</code>,
+                                <code>год</code>, <code>прошлый месяц</code>,
+                                <code>прошлая неделя</code>.<br>
+                                Точные даты задаются через черту:
+                                <code>01.12.2026|10.12.2026</code>.<br>
+                                Пусто — период не трогаем, отчёт строится
+                                за период из своей настройки 1С.
+                            </small>
+                        </div>
+
+                        <div class="form-group">
+
                             <label for="sortNo">Порядок в списке</label>
 
                             <input id="sortNo"
@@ -550,6 +640,16 @@
                                 Пусто — агент снимет первое окно 1С.
                             </small>
                         </div>
+
+                        <!--
+                            Форма отправляется POST-ом, поэтому без
+                            CSRF-токена Spring ответил бы 403, и кнопка
+                            молча не работала бы.
+                        -->
+                        <input th:if="${_csrf != null}"
+                               type="hidden"
+                               th:name="${_csrf.parameterName}"
+                               th:value="${_csrf.token}">
 
                         <button type="submit" class="btn secondary">
                             Снять дерево окна 1С

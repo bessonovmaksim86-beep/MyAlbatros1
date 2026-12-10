@@ -777,18 +777,6 @@
                         состав, и висящее над перечнем поле спорело бы вид
                         реестра.
                     -->
-                    <!--
-                        Места позиций (V113): окно перемещения лежит вне
-                        формы, и его поля на сервер не уезжают. Скрипт
-                        переносит их сюда двумя параллельными списками —
-                        ключом строки перечня и введённым местом, —
-                        поэтому сервер сопоставляет место с той же
-                        парой «группа | номер», что и чекбокс.
-                    -->
-                    <div class="visually-hidden"
-                         id="bvkTransferPlaceFields"
-                         aria-hidden="true"></div>
-
                     <textarea class="visually-hidden"
                               id="bvkTransferReasonField"
                               name="reason"
@@ -991,34 +979,6 @@
             <span class="bvk-transfer-dialog__numbers-title">
                 Состав перемещения
             </span>
-
-            <!--
-                Панель «всем одно место» (V113): место вводят по каждой
-                позиции, но разгружают ячейки обычно на одну полку —
-                кнопка заполняет все поля разом, а дальше их можно
-                поправить поштучно.
-            -->
-            <div class="bvk-transfer-dialog__bulk">
-
-                <label for="bvkTransferPlaceAll">
-                    Место для всех позиций
-                </label>
-
-                <div class="bvk-transfer-dialog__bulk-row">
-
-                    <input type="text"
-                           id="bvkTransferPlaceAll"
-                           maxlength="50"
-                           autocomplete="off"
-                           placeholder="Например: стеллаж 3, полка 2">
-
-                    <button type="button"
-                            class="btn secondary compact"
-                            id="bvkTransferPlaceApply">
-                        Переместить все в одно место
-                    </button>
-                </div>
-            </div>
 
             <ul class="bvk-transfer-dialog__list"
                 id="bvkTransferDialogList"></ul>

@@ -18,9 +18,11 @@ import ru.company.production.entity.OneCReportKind;
 import ru.company.production.entity.ZnpImportKind;
 import ru.company.production.repository.UserRepository;
 import ru.company.production.service.OneCAgentService;
+import ru.company.production.service.OneCReportPeriod;
 import ru.company.production.service.OneCReportService;
 import ru.company.production.service.ZnpImportService;
 
+import java.time.LocalDate;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -123,10 +125,21 @@ public class DispatcherZnpImportController {
         String reportTitle = report.getTitle().trim();
 
         try {
+            /*
+             * Период считается здесь, а не хранится в каталоге: даты
+             * устарели бы на следующий день, и отчёт строился бы за
+             * дату, записанную в настройку 1С.
+             */
+            String[] period = OneCReportPeriod.resolve(
+                    report.getPeriodRule(), LocalDate.now());
+
             String text = agentService.fetchReport(
                     reportTitle,
                     report.getMenuPath(),
-                    report.getFormAction()
+                    report.getFormAction(),
+                    report.getSetupChoice(),
+                    period == null ? null : period[0],
+                    period == null ? null : period[1]
             );
 
             ZnpImportService.ImportSummary summary =

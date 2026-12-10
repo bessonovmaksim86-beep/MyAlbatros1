@@ -3,10 +3,12 @@ package ru.company.production.service;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import ru.company.production.dto.OneCReportForm;
 import ru.company.production.entity.OneCReport;
 import ru.company.production.entity.OneCReportKind;
-import ru.company.production.repository.OneCReportRepository;
+import ru.company.production.repository.OneCReportRepository;   
 
+import java.time.LocalDate;
 import java.util.List;
 
 /**
@@ -89,19 +91,11 @@ public class OneCReportService {
      * метке, а название к тому времени уже менялось.
      */
     @Transactional
-    public OneCReport create(
-            String code,
-            String title,
-            String kind,
-            String hint,
-            String menuPath,
-            String formAction,
-            String sortNo,
-            boolean enabled
-    ) {
-        String name = requireTitle(title);
-        OneCReportKind parserKind = OneCReportKind.of(kind);
-        String stableCode = normalizeCode(code);
+    public OneCReport create(OneCReportForm form) {
+
+        String name = requireTitle(form.title());
+        OneCReportKind parserKind = OneCReportKind.of(form.parserKind());
+        String stableCode = normalizeCode(form.code());
 
         if (reportRepository.existsByCodeIgnoreCase(stableCode)) {
             throw new IllegalArgumentException(
@@ -115,41 +109,38 @@ public class OneCReportService {
         report.setCode(stableCode);
         report.setTitle(name);
         report.setParserKind(parserKind);
-        report.setHint(trimToNull(hint));
-        report.setMenuPath(normalizeMenuPath(menuPath));
-        report.setFormAction(normalizeFormAction(formAction));
-        report.setEnabled(enabled);
-        report.setSortNo(parseSort(sortNo));
+        report.setHint(trimToNull(form.hint()));
+        report.setMenuPath(normalizeMenuPath(form.menuPath()));
+        report.setFormAction(normalizeFormAction(form.formAction()));
+        report.setSetupChoice(normalizeSetupChoice(form.setupChoice()));
+        report.setPeriodRule(normalizePeriodRule(form.periodRule()));
+        report.setEnabled(form.enabled());
+        report.setSortNo(parseSort(form.sortNo()));
 
         return reportRepository.save(report);
     }
 
     /**
-     * Правка отчёта: название, разбор, пояснение, порядок и видимость.
+     * Правка отчёта: название, разбор, пояснение, шаги открытия,
+     * период, порядок и видимость.
      *
      * Метку не меняют: по ней партии связываются с отчётом, и правка
      * метки разорвала бы уже оформленные загрузки.
      */
     @Transactional
-    public OneCReport update(
-            Long id,
-            String title,
-            String kind,
-            String hint,
-            String menuPath,
-            String formAction,
-            String sortNo,
-            boolean enabled
-    ) {
+    public OneCReport update(Long id, OneCReportForm form) {
+
         OneCReport report = require(id);
 
-        report.setTitle(requireTitle(title));
-        report.setParserKind(OneCReportKind.of(kind));
-        report.setHint(trimToNull(hint));
-        report.setMenuPath(normalizeMenuPath(menuPath));
-        report.setFormAction(normalizeFormAction(formAction));
-        report.setSortNo(parseSort(sortNo));
-        report.setEnabled(enabled);
+        report.setTitle(requireTitle(form.title()));
+        report.setParserKind(OneCReportKind.of(form.parserKind()));
+        report.setHint(trimToNull(form.hint()));
+        report.setMenuPath(normalizeMenuPath(form.menuPath()));
+        report.setFormAction(normalizeFormAction(form.formAction()));
+        report.setSetupChoice(normalizeSetupChoice(form.setupChoice()));
+        report.setPeriodRule(normalizePeriodRule(form.periodRule()));
+        report.setSortNo(parseSort(form.sortNo()));
+        report.setEnabled(form.enabled());
 
         return reportRepository.save(report);
     }
@@ -316,6 +307,57 @@ public class OneCReportService {
         }
 
         return value.length() <= 100 ? value : value.substring(0, 100);
+    }
+
+    /**
+     * Выбор сохранённой настройки: «кнопка|значение».
+     *
+     * Пустая строка, одно слово или пустое значение после черты
+     * означают «шага нет»: без пары шаг выполнить нечем, и лучше не
+     * обещать его агенту, чем отправить его нажимать кнопку в пустоту.
+     */
+    private static String normalizeSetupChoice(String setupChoice) {
+
+        String value = trimToNull(setupChoice);
+
+        if (value == null) {
+            return null;
+        }
+
+        String[] parts = value.split("\\|", 2);
+
+        String button = parts[0].trim();
+        String choice = parts.length > 1 ? parts[1].trim() : "";
+
+        if (button.isEmpty() || choice.isEmpty()) {
+            return null;
+        }
+
+        String normalized = button + "|" + choice;
+
+        return normalized.length() <= 200
+                ? normalized
+                : normalized.substring(0, 200);
+    }
+
+    /**
+     * Правило периода: проверяется сразу при сохранении.
+     *
+     * Опечатка в слове («мест») иначе всплыла бы только тогда, когда
+     * диспетчер нажал кнопку, — то есть не у того человека и не в тот
+     * момент, когда её легко исправить.
+     */
+    private static String normalizePeriodRule(String periodRule) {
+
+        String value = trimToNull(periodRule);
+
+        if (value == null) {
+            return null;
+        }
+
+        OneCReportPeriod.validate(value, LocalDate.now());
+
+        return value.length() <= 200 ? value : value.substring(0, 200);
     }
 
     private static String trimToNull(String value) {

@@ -88,6 +88,26 @@
         }
 
         /*
+         * Кнопка загрузки стоит рядом с полем ссылки: диспетчер
+         * вставил адрес и нажимает её, не ища кнопку в конце формы.
+         */
+        .b24-url-row {
+            display: flex;
+            gap: 10px;
+            align-items: center;
+            flex-wrap: wrap;
+        }
+
+        .b24-url-row input[type="text"] {
+            flex: 1 1 320px;
+        }
+
+        .b24-url-row .btn {
+            flex: 0 0 auto;
+            white-space: nowrap;
+        }
+
+        /*
          * Кнопка вставки появляется только там, где браузер разрешает
          * читать буфер обмена; без разрешения она остаётся скрытой,
          * и ручной Ctrl+C продолжает работать.
@@ -138,6 +158,11 @@
                 </div>
             </div>
 
+            <div class="alert success"
+                 th:if="${successMessage}"
+                 th:text="${successMessage}">
+            </div>
+
             <div class="alert danger"
                  th:if="${errorMessage}"
                  th:text="${errorMessage}">
@@ -186,12 +211,14 @@
                             для объекта «Таблицы» у Битрикс24 нет.
                         -->
                         <p>
-                            Ссылку на таблицу можно вставить в поле ниже
-                            — она сохранится в карточку заказа, чтобы
-                            потом открыть источник. По одной ссылке
-                            программа таблицу не читает: Битрикс24
-                            выдаёт её только вошедшему на портал
-                            сотруднику.
+                            Ссылку можно вставить в поле ниже — она
+                            сохранится в карточку заказа как адрес
+                            источника. Саму таблицу программа по ссылке
+                            не читает: Битрикс24 открывает её только
+                            вошедшему на портал сотруднику. Поэтому
+                            данные переносятся двумя способами —
+                            скачанным файлом (форма ниже) или вставкой
+                            из буфера обмена.
                         </p>
 
                     </div>
@@ -211,15 +238,24 @@
                                 Ссылка на чек-лист Б24
                             </label>
 
-                            <input id="b24ChecklistUrl"
-                                   type="text"
-                                   name="b24ChecklistUrl"
-                                   maxlength="500"
-                                   placeholder="https://b24-iq3ggy.bitrix24.ru/sheet/zGE5xChR71GuvvAyJpUy">
+                            <div class="b24-url-row">
+
+                                <input id="b24ChecklistUrl"
+                                       type="text"
+                                       name="b24ChecklistUrl"
+                                       maxlength="500"
+                                       th:value="${b24ChecklistUrl}"
+                                       placeholder="https://b24-iq3ggy.bitrix24.ru/sheet/zGE5xChR71GuvvAyJpUy">
+
+                            </div>
 
                             <span class="b24-hint">
                                 Необязательно: сохранится в карточку
-                                как адрес источника
+                                как адрес источника. По одной ссылке
+                                программа таблицу не читает: Битрикс24
+                                отдаёт её только вошедшему на портал
+                                сотруднику. Сами данные скачайте из
+                                таблицы файлом — форма ниже.
                             </span>
 
                         </div>
@@ -233,6 +269,7 @@
                             <textarea id="tsv"
                                       name="tsv"
                                       required
+                                      th:text="${b24FetchedText}"
                                       placeholder="Вставьте сюда скопированные строки таблицы…"></textarea>
 
                             <span class="b24-hint">
@@ -261,6 +298,57 @@
 
                     </form>
 
+                    <!--
+                        Основной путь для закрытой таблицы: диспетчер
+                        скачивает её в браузере (там он уже вошёл на
+                        портал) и отдаёт файл программе. Серверу
+                        авторизация не нужна — он читает книгу, а не
+                        ссылку.
+                    -->
+                    <form method="post"
+                          th:action="@{/dispatcher/customer-order/import-b24/file}"
+                          enctype="multipart/form-data"
+                          class="b24-file-form">
+
+                        <input th:if="${_csrf != null}"
+                               type="hidden"
+                               th:name="${_csrf.parameterName}"
+                               th:value="${_csrf.token}">
+
+                        <div class="field">
+
+                            <label for="b24File">
+                                Или файл, скачанный из таблицы
+                            </label>
+
+                            <div class="b24-url-row">
+
+                                <input id="b24File"
+                                       type="file"
+                                       name="file"
+                                       accept=".xls,.xlsx,.csv,.txt,.html,.htm"
+                                       required>
+
+                                <button type="submit"
+                                        class="btn primary">
+                                    Разобрать файл
+                                </button>
+
+                            </div>
+
+                            <span class="b24-hint">
+                                В таблице Битрикс24 откройте меню
+                                «Ещё» (⋮) и выберите «Скачать» или
+                                «Экспорт в Excel». Полученный файл
+                                читается здесь: книга Excel, CSV или
+                                сохранённая страница — всё приводится
+                                к тем же строкам, что и вставка.
+                            </span>
+
+                        </div>
+
+                    </form>
+
                 </div>
 
             </section>
@@ -275,8 +363,9 @@
     (function () {
         'use strict';
 
-        var paste = document.getElementById('b24PasteBtn');
         var area = document.getElementById('tsv');
+
+        var paste = document.getElementById('b24PasteBtn');
 
         if (!paste || !area) {
             return;

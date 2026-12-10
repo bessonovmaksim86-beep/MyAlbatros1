@@ -672,12 +672,16 @@
                 Пакетное назначение. Когда всю операцию ведёт один
                 человек, мастер не хочет нажимать «Назначить» в каждой
                 ячейке: он отмечает нужные ячейки — или все сразу — и
-                закрепляет операцию одним решением. Уже закреплённые
-                ячейки сняты с отметки быть не могут: их перекладывают
-                только через «Снять назначение».
+                закрепляет операцию одним решением.
+
+                Перечень — только нерешённое. Уже закреплённые ячейки
+                живут в «Распределённых групповых ЗНП», и показывать их
+                здесь значило бы держать принятое решение среди
+                нерешённых. Операция, закреплённая целиком, из блока
+                исчезает.
             -->
             <section class="card"
-                     th:if="${!#lists.isEmpty(orders)}">
+                     th:if="${!#lists.isEmpty(orders.?[hasUnassigned()])}">
 
                 <div class="card-head">
 
@@ -688,7 +692,9 @@
                         <small>
                             Отметьте изделия операции — или все сразу — и
                             выберите исполнителя: работа закрепится ровно
-                            за отмеченными изделиями.
+                            за отмеченными изделиями. Закреплённые
+                            изделия переносятся в «Распределённые
+                            групповые ЗНП» и из этого перечня уходят.
                         </small>
 
                     </div>
@@ -699,9 +705,10 @@
 
                     <th:block th:each="order, orderStat : ${orders}">
 
-                        <th:block th:if="${!#lists.isEmpty(order.batchRows())}">
+                        <th:block th:if="${order.hasUnassigned()}">
 
-                            <div class="group-znp-order">
+                            <div class="group-znp-order"
+                                 th:attr="data-assigned=${order.assignedCount()}, data-total=${order.totalCount()}">
 
                                 <div class="group-znp-order__head">
 
@@ -729,7 +736,18 @@
 
                                 <th:block th:each="batch, batchStat : ${order.batchRows()}">
 
-                                    <div class="group-znp-batch__op">
+                                    <!--
+                                        В пакетном назначении только то,
+                                        что ещё ждёт решения. Операция,
+                                        все ячейки которой уже закреплены,
+                                        живёт в «Распределённых групповых
+                                        ЗНП»: держать её здесь значило бы
+                                        показывать мастеру уже принятое
+                                        решение среди нерешённых.
+                                    -->
+                                    <div class="group-znp-batch__op"
+                                         th:if="${batch.hasUnassigned()}"
+                                         th:attr="data-assigned=${batch.assignedCount()}, data-total=${batch.totalCount()}">
 
                                         <div class="group-znp-batch__head">
 
@@ -812,13 +830,11 @@
 
                                                 <label class="group-znp-check"
                                                        th:each="assign : ${batch.assignRows()}"
-                                                       th:classappend="${assign.assigned()}
-                                                           ? ' is-assigned'">
+                                                       th:if="${!assign.assigned()}">
 
                                                     <input type="checkbox"
                                                            name="rowId"
-                                                           th:value="${assign.rowId()}"
-                                                           th:disabled="${assign.assigned()}">
+                                                           th:value="${assign.rowId()}">
 
                                                     <span class="group-znp-check__serial"
                                                           th:text="${assign.cellLabel()}">
@@ -835,12 +851,6 @@
                                                           th:unless="${assign.attached()}"
                                                           th:text="${assign.nameLabel()}">
                                                         Датчик ДУУ2М
-                                                    </span>
-
-                                                    <span class="group-znp-check__executor"
-                                                          th:if="${assign.assigned()}"
-                                                          th:text="${assign.executorName()}">
-                                                        Иванов И. И.
                                                     </span>
 
                                                 </label>
@@ -1018,9 +1028,8 @@ function toggleCell(panelId, caretId) {
 }
 
 /*
- * «Выделить все» блока пакетного назначения. Уже закреплённые ячейки
- * недоступны и остаются неотмеченными: их перекладывают только через
- * «Снять назначение».
+ * «Выделить все» блока пакетного назначения. В перечне только
+ * незакреплённые ячейки, поэтому отметка ставится всем.
  */
 function toggleAllForBatch(master) {
     var container = document.getElementById('znp-checks-' + master.dataset.target);
@@ -1030,7 +1039,7 @@ function toggleAllForBatch(master) {
     }
 
     var boxes = container.querySelectorAll(
-        'input[type="checkbox"][name="rowId"]:not(:disabled)');
+        'input[type="checkbox"][name="rowId"]');
 
     for (var i = 0; i < boxes.length; i++) {
         boxes[i].checked = master.checked;
@@ -1121,7 +1130,7 @@ document.addEventListener('submit', function (event) {
             }
 
             if (batch) {
-                markBatchAssigned(batch, form, boxes, data.executorLabel);
+                markBatchAssigned(batch, form, boxes);
             }
         })
         .catch(function () {
@@ -1175,43 +1184,20 @@ function markOperationAssigned(block, executorLabel) {
 }
 
 /*
- * Пакетное назначение оставляет форму живой: следующей группой ячеек
- * мастер распорядится сразу. Закреплённые ячейки снимаются с отметки и
- * блокируются — их перекладывают только через «Снять назначение», — и
- * бейдж операции пересчитывается по оставшимся отметкам.
+ * Пакетное назначение убирает отмеченные ячейки из перечня: они уже
+ * закреплены и живут в «Распределённых групповых ЗНП». Форма остаётся
+ * на экране для следующей группы ячеек, а когда решать больше нечего,
+ * блок операции исчезает целиком — на перезагрузке сервер его всё
+ * равно не вернёт.
  */
-function markBatchAssigned(batch, form, boxes, executorLabel) {
+function markBatchAssigned(batch, form, boxes) {
     var checks = form.querySelector('.group-znp-checks');
 
     for (var i = 0; i < boxes.length; i++) {
-        var box = boxes[i];
+        var label = boxes[i].closest('label');
 
-        box.checked = false;
-        box.disabled = true;
-
-        var label = box.closest('label');
-
-        if (!label) {
-            continue;
-        }
-
-        label.classList.add('is-assigned');
-
-        if (!label.querySelector('.group-znp-check__executor')) {
-            var name = document.createElement('span');
-            name.className = 'group-znp-check__executor';
-            name.textContent = executorLabel || 'назначено';
-            label.appendChild(name);
-        }
-
-        /*
-         * Закреплённая ячейка уезжает в конец списка — она уже не
-         * отмечается, и держать её среди нерешённых означало бы искать
-         * нужную среди готовых. Отметка «выделить все» остаётся первой:
-         * она не ячейка, а управление.
-         */
-        if (checks) {
-            checks.appendChild(label);
+        if (label) {
+            label.remove();
         }
     }
 
@@ -1221,8 +1207,71 @@ function markBatchAssigned(batch, form, boxes, executorLabel) {
         master.checked = false;
     }
 
-    refreshBatchBadge(batch);
-    flash(batch);
+    /*
+     * Итог операции считается по числам серверной разметки: удалённые
+     * строки уже не расскажут, сколько ячеек было закреплено раньше.
+     */
+    var total = parseInt(batch.getAttribute('data-total') || '0', 10);
+    var assigned = parseInt(batch.getAttribute('data-assigned') || '0', 10)
+        + boxes.length;
+
+    batch.setAttribute('data-assigned', assigned);
+
+    var order = batch.closest('.group-znp-order');
+
+    if (order) {
+        var orderAssigned = parseInt(
+            order.getAttribute('data-assigned') || '0', 10);
+
+        order.setAttribute('data-assigned', orderAssigned + boxes.length);
+    }
+
+    if (checks && !checks.querySelector('label')) {
+        batch.remove();
+
+        /*
+         * Заказ без единой нерешённой операции из перечня уходит
+         * целиком: его работы уже в «Распределённых групповых ЗНП»,
+         * и пустой заголовок заказа выглядел бы сломанным экраном.
+         */
+        if (order && !order.querySelector('.group-znp-batch__op')) {
+            order.remove();
+            return;
+        }
+    } else {
+        refreshBatchBadge(batch, assigned, total);
+        flash(batch);
+    }
+
+    if (order) {
+        refreshOrderBadge(order);
+    }
+}
+
+/*
+ * Бейдж заказа считается тем же правилом, что и на сервере: по всем его
+ * операциям, включая уже закреплённые и ушедшие из перечня.
+ */
+function refreshOrderBadge(order) {
+    var badge = order.querySelector('.group-znp-order__head .group-znp-status');
+
+    if (!badge) {
+        return;
+    }
+
+    var total = parseInt(order.getAttribute('data-total') || '0', 10);
+    var assigned = parseInt(order.getAttribute('data-assigned') || '0', 10);
+
+    var label = 'нет работ';
+
+    if (total > 0) {
+        label = assigned === 0
+            ? 'распределить'
+            : (assigned >= total ? 'распределено' : 'частично');
+    }
+
+    badge.textContent = label;
+    badge.className = 'group-znp-status ' + badgeModifier(label);
 }
 
 /*
@@ -1231,23 +1280,11 @@ function markBatchAssigned(batch, form, boxes, executorLabel) {
  * иначе «частично». Расхождение мастер прочитал бы как два разных смысла
  * одного слова в одном бейдже.
  */
-function refreshBatchBadge(batch) {
+function refreshBatchBadge(batch, assigned, total) {
     var badge = batch.querySelector('.group-znp-batch__head .group-znp-status');
 
     if (!badge) {
         return;
-    }
-
-    var boxes = batch.querySelectorAll(
-        'input[type="checkbox"][name="rowId"]');
-
-    var total = boxes.length;
-    var assigned = 0;
-
-    for (var i = 0; i < boxes.length; i++) {
-        if (boxes[i].disabled) {
-            assigned++;
-        }
     }
 
     var label = 'нет ячеек';
@@ -1255,7 +1292,7 @@ function refreshBatchBadge(batch) {
     if (total > 0) {
         label = assigned === 0
             ? 'распределить'
-            : (assigned === total ? 'распределено' : 'частично');
+            : (assigned >= total ? 'распределено' : 'частично');
     }
 
     badge.textContent = label;

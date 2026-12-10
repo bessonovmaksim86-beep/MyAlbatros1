@@ -52,6 +52,49 @@ public interface CustomerOrderItemView {
         return getItemPosition();
     }
 
+    /*
+     * CSS-класс бейджа статуса позиции — тот же набор, что у позиций
+     * выпуска (draft/work/done), плюс deleted для отменённой строки.
+     */
+    default String getStatusBadgeClass() {
+        CustomerOrderItemStatus status = getStatus();
+
+        if (status == null) {
+            return "draft";
+        }
+
+        return switch (status) {
+            case NEW -> "draft";
+            case IN_WORK, PARTIALLY_DONE -> "work";
+            case DONE -> "done";
+            case CANCELLED -> "deleted";
+        };
+    }
+
+    /*
+     * Процент выполнения позиции для полосы прогресса в паспорте.
+     * Считается от планового количества: у дробных единиц (кг, м)
+     * округление до целого процента достаточно, полоса — не отчёт.
+     */
+    default int getCompletionPercent() {
+        BigDecimal planned = getQuantity();
+
+        if (planned == null || planned.signum() <= 0) {
+            return 0;
+        }
+
+        BigDecimal done = getDoneQuantity() == null
+                ? BigDecimal.ZERO
+                : getDoneQuantity();
+
+        int percent = done
+                .multiply(BigDecimal.valueOf(100))
+                .divide(planned, 0, java.math.RoundingMode.HALF_UP)
+                .intValue();
+
+        return Math.max(0, Math.min(100, percent));
+    }
+
     default String getFormattedDueDate() {
         return CustomerOrderDateFormatter.format(getDueDate());
     }

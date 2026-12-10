@@ -108,6 +108,15 @@ public class DispatcherController {
      * заказа заполняется из обоих одинаково.
      */
     private final B24TableParser b24TableParser;
+
+    /*
+     * Приведение скачанной таблицы к строкам: браузер диспетчера уже
+     * авторизован на портале, поэтому файл, скачанный им, читается
+     * без всякой сессии — ссылку же сервер открыть не может.
+     */
+    private final ru.company.production.service.checklist.B24SheetFetcher
+            b24SheetFetcher;
+
     private final ru.company.production.service.checklist.SystemSheetMatcher
             systemSheetMatcher;
 
@@ -457,6 +466,50 @@ public class DispatcherController {
         }
 
         return "redirect:/dispatcher/customer-order/create";
+    }
+
+    /**
+     * Разбор файла, скачанного из таблицы Битрикс24.
+     *
+     * Приватную таблицу сервер прочитать не может: ссылка требует
+     * сессии портала. Зато браузер диспетчера эту сессию имеет, и
+     * скачанный им файл — обычная книга Excel, которую программа
+     * разбирает без всякой авторизации. Это основной путь, когда
+     * таблица закрыта, а копировать её текст не хочется.
+     */
+    @PostMapping("/customer-order/import-b24/file")
+    public String uploadB24Checklist(
+            @RequestParam("file") MultipartFile file,
+            RedirectAttributes redirectAttributes
+    ) {
+        try {
+            if (file == null || file.isEmpty()) {
+                throw new IllegalArgumentException(
+                        "Выберите файл, скачанный из таблицы Битрикс24.");
+            }
+
+            redirectAttributes.addFlashAttribute(
+                    "b24FetchedText",
+                    b24SheetFetcher.fromFile(
+                            file.getOriginalFilename(),
+                            file.getBytes())
+            );
+
+            redirectAttributes.addFlashAttribute(
+                    "successMessage",
+                    "Файл разобран: проверьте строки в поле и нажмите "
+                            + "«Заполнить заказ»."
+            );
+        } catch (IllegalArgumentException exception) {
+            redirectAttributes.addFlashAttribute(
+                    "errorMessage", exception.getMessage());
+        } catch (java.io.IOException exception) {
+            redirectAttributes.addFlashAttribute(
+                    "errorMessage",
+                    "Не удалось прочитать файл: " + exception.getMessage());
+        }
+
+        return "redirect:/dispatcher/customer-order/import-b24";
     }
 
     /**

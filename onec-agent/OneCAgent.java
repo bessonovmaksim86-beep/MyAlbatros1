@@ -269,8 +269,12 @@ public final class OneCAgent {
 
         String menu = queryParameter(exchange, "menu");
         String action = queryParameter(exchange, "action");
+        String setup = queryParameter(exchange, "setup");
+        String periodFrom = queryParameter(exchange, "periodFrom");
+        String periodTo = queryParameter(exchange, "periodTo");
 
-        Result result = copyReport(config, title, menu, action);
+        Result result = copyReport(
+                config, title, menu, action, setup, periodFrom, periodTo);
 
         if (result.error() != null) {
             respond(exchange, 502, "text/plain; charset=UTF-8",
@@ -360,7 +364,10 @@ public final class OneCAgent {
             Config config,
             String title,
             String menu,
-            String action
+            String action,
+            String setup,
+            String periodFrom,
+            String periodTo
     ) {
 
         List<String> command = new ArrayList<>();
@@ -383,9 +390,9 @@ public final class OneCAgent {
         }
 
         /*
-         * Путь в меню и кнопка формирования необязательны: без них
-         * агент копирует уже открытый отчёт, как раньше. С ними он
-         * сначала открывает отчёт сам.
+         * Путь в меню, кнопка формирования, выбор настройки и период
+         * необязательны: без них агент копирует уже открытый отчёт,
+         * как раньше. С ними он проходит шаги сам.
          */
         if (menu != null && !menu.isBlank()) {
             command.add("-Menu");
@@ -395,6 +402,26 @@ public final class OneCAgent {
         if (action != null && !action.isBlank()) {
             command.add("-Action");
             command.add(action);
+        }
+
+        if (setup != null && !setup.isBlank()) {
+            command.add("-Setup");
+            command.add(setup);
+        }
+
+        /*
+         * Даты приходят уже готовыми (ДД.ММ.ГГГГ): правило периода
+         * считает сервер, потому что у него есть тесты, а у скрипта
+         * нет. Скрипту остаётся вписать две строки в поля периода.
+         */
+        if (periodFrom != null && !periodFrom.isBlank()) {
+            command.add("-PeriodFrom");
+            command.add(periodFrom);
+        }
+
+        if (periodTo != null && !periodTo.isBlank()) {
+            command.add("-PeriodTo");
+            command.add(periodTo);
         }
 
         return runScript(command, config.timeoutSeconds(), true);
@@ -662,6 +689,30 @@ public final class OneCAgent {
                         + "есть в 1С (например, «Сформировать»), либо "
                         + "очистите поле — агент нажмёт «Сформировать» по "
                         + "умолчанию.";
+
+            case "setup_button_missing":
+                return "В окне отчёта нет кнопки выбора настройки «"
+                        + detail + "». Универсальный отчёт 1С открывается "
+                        + "пустым: впишите в каталоге кнопку, которая "
+                        + "открывает список настроек (обычно «Выбрать»).";
+
+            case "setup_value_missing":
+                return "В списке настроек нет строки «" + detail + "». "
+                        + "Сверьте название настройки с тем, что видно в "
+                        + "окне 1С, и поправьте поле «Выбор настройки "
+                        + "отчёта» в каталоге.";
+
+            case "period_fields_missing":
+                return "В окне отчёта не найдены поля периода. Период "
+                        + "задаётся в каталоге отчётов, но вписать его "
+                        + "некуда: откройте отчёт вручную и проверьте, "
+                        + "что поля «Период с:» и «по:» видны на форме, "
+                        + "либо очистите поле периода в каталоге.";
+
+            case "period_fill_failed":
+                return "Не удалось вписать период «" + detail + "» в поле "
+                        + "отчёта. Откройте форму вручную и проверьте, что "
+                        + "поле периода доступно для ввода.";
 
             case "window_lost":
                 return "Окно 1С закрылось во время работы агента. "

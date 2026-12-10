@@ -7,6 +7,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import ru.company.production.dto.OneCReportForm;
 import ru.company.production.entity.OneCReport;
 import ru.company.production.entity.OneCReportKind;
 import ru.company.production.repository.OneCReportRepository;
@@ -36,6 +37,10 @@ import static org.mockito.Mockito.when;
  * <p>Второй смысл — метка. Она переживает переименование отчёта, и две
  * строки с одной меткой означали бы два разных разбора для одного
  * имени в подписи партии.
+ *
+ * <p>Третий — период. В каталоге хранится правило, а не даты: даты
+ * устарели бы на следующий день. Поэтому правило проверяется при
+ * сохранении, а не в момент нажатия кнопки диспетчером.
  */
 @ExtendWith(MockitoExtension.class)
 class OneCReportServiceTest {
@@ -65,6 +70,23 @@ class OneCReportServiceTest {
         return report;
     }
 
+    /** Форма с заполненными только нужными полями. */
+    private static OneCReportForm form(
+            String code,
+            String title,
+            String kind,
+            String hint,
+            String menu,
+            String action,
+            String setup,
+            String period,
+            String sort,
+            boolean enabled
+    ) {
+        return new OneCReportForm(code, title, kind, hint, menu, action,
+                setup, period, sort, enabled);
+    }
+
     @Test
     @DisplayName("Новый отчёт берёт название и разбор из формы")
     void createsReportWithTitleAndKind() {
@@ -72,8 +94,9 @@ class OneCReportServiceTest {
         when(reportRepository.existsByCodeIgnoreCase(anyString()))
                 .thenReturn(false);
 
-        service.create("znp-month", "1 znp", "znp", "заказы цеха",
-                "Отчеты|1 znp", "Сформировать", "5", true);
+        service.create(form("znp-month", "1 znp", "znp", "заказы цеха",
+                "Отчеты|1 znp", "Сформировать", "Выбрать|ZNP", null,
+                "5", true));
 
         ArgumentCaptor<OneCReport> saved =
                 ArgumentCaptor.forClass(OneCReport.class);
@@ -85,6 +108,7 @@ class OneCReportServiceTest {
         assertEquals("заказы цеха", saved.getValue().getHint());
         assertEquals("Отчеты|1 znp", saved.getValue().getMenuPath());
         assertEquals("Сформировать", saved.getValue().getFormAction());
+        assertEquals("Выбрать|ZNP", saved.getValue().getSetupChoice());
         assertEquals(5, saved.getValue().getSortNo());
         assertTrue(saved.getValue().isEnabled());
     }
@@ -96,8 +120,8 @@ class OneCReportServiceTest {
         when(reportRepository.existsByCodeIgnoreCase(anyString()))
                 .thenReturn(false);
 
-        service.create("znp", "1 znp", "ZNP", null,
-                "  Отчеты →  1 znp  ", "   ", null, true);
+        service.create(form("znp", "1 znp", "ZNP", null,
+                "  Отчеты →  1 znp  ", "   ", null, null, null, true));
 
         ArgumentCaptor<OneCReport> saved =
                 ArgumentCaptor.forClass(OneCReport.class);
@@ -115,7 +139,8 @@ class OneCReportServiceTest {
 
         when(reportRepository.existsByCodeIgnoreCase("1-znp")).thenReturn(false);
 
-        service.create("  1 ZNP ", "1 znp", "ZNP", null, null, null, null, true);
+        service.create(form("  1 ZNP ", "1 znp", "ZNP", null,
+                null, null, null, null, null, true));
 
         ArgumentCaptor<OneCReport> saved =
                 ArgumentCaptor.forClass(OneCReport.class);
@@ -135,7 +160,8 @@ class OneCReportServiceTest {
         when(reportRepository.existsByCodeIgnoreCase("report-4"))
                 .thenReturn(false);
 
-        service.create(null, "приход", "ORDER", null, null, null, null, true);
+        service.create(form(null, "приход", "ORDER", null,
+                null, null, null, null, null, true));
 
         ArgumentCaptor<OneCReport> saved =
                 ArgumentCaptor.forClass(OneCReport.class);
@@ -153,8 +179,8 @@ class OneCReportServiceTest {
 
         IllegalArgumentException exception = assertThrows(
                 IllegalArgumentException.class,
-                () -> service.create("znp", "другой отчёт", "ZNP",
-                        null, null, null, null, true)
+                () -> service.create(form("znp", "другой отчёт", "ZNP",
+                        null, null, null, null, null, null, true))
         );
 
         assertTrue(exception.getMessage().contains("уже есть"),
@@ -169,8 +195,8 @@ class OneCReportServiceTest {
     void refusesReportWithoutTitle() {
 
         assertThrows(IllegalArgumentException.class,
-                () -> service.create("x", "   ", "ZNP", null, null, null,
-                        null, true));
+                () -> service.create(form("x", "   ", "ZNP", null,
+                        null, null, null, null, null, true)));
 
         verify(reportRepository, never()).save(any());
     }
@@ -180,8 +206,8 @@ class OneCReportServiceTest {
     void refusesUnknownKind() {
 
         assertThrows(IllegalArgumentException.class,
-                () -> service.create("x", "отчёт", "СОВЕРШЕННО_ДРУГОЙ",
-                        null, null, null, null, true));
+                () -> service.create(form("x", "отчёт", "СОВЕРШЕННО_ДРУГОЙ",
+                        null, null, null, null, null, null, true)));
 
         verify(reportRepository, never()).save(any());
     }
@@ -194,11 +220,14 @@ class OneCReportServiceTest {
 
         when(reportRepository.findById(1L)).thenReturn(Optional.of(report));
 
-        service.update(1L, "ЗНП за месяц", "ZNP", null, null, null, "30", true);
+        service.update(1L, form(null, "ЗНП за месяц", "ZNP", null,
+                "Отчеты|Универсальные|Универсальный отчет", "Сформировать",
+                "Выбрать|ZNP", null, "30", true));
 
         assertEquals("ЗНП за месяц", report.getTitle());
         assertEquals(30, report.getSortNo());
         assertEquals("znp", report.getCode());
+        assertEquals("Выбрать|ZNP", report.getSetupChoice());
     }
 
     @Test
@@ -223,8 +252,111 @@ class OneCReportServiceTest {
         when(reportRepository.findById(99L)).thenReturn(Optional.empty());
 
         assertThrows(IllegalArgumentException.class,
-                () -> service.update(99L, "название", "ZNP",
-                        null, null, null, null, true));
+                () -> service.update(99L, form(null, "название", "ZNP",
+                        null, null, null, null, null, null, true)));
+    }
+
+    @Test
+    @DisplayName("Выбор настройки без значения не превращается в шаг")
+    void dropsIncompleteSetupChoice() {
+
+        when(reportRepository.existsByCodeIgnoreCase(anyString()))
+                .thenReturn(false);
+
+        service.create(form("znp", "1 znp", "ZNP", null,
+                "Отчеты|Универсальные|Универсальный отчет", "Сформировать",
+                "  Выбрать|   ", null, null, true));
+
+        ArgumentCaptor<OneCReport> saved =
+                ArgumentCaptor.forClass(OneCReport.class);
+
+        verify(reportRepository).save(saved.capture());
+
+        assertNull(saved.getValue().getSetupChoice(),
+                "половина пары «кнопка|значение» — это не шаг, а опечатка");
+    }
+
+    @Test
+    @DisplayName("Выбор настройки приводится к «кнопка|значение»")
+    void normalizesSetupChoice() {
+
+        when(reportRepository.existsByCodeIgnoreCase(anyString()))
+                .thenReturn(false);
+
+        service.create(form("znp", "1 znp", "ZNP", null, null, null,
+                "  Выбрать |  ZNP  ", null, null, true));
+
+        ArgumentCaptor<OneCReport> saved =
+                ArgumentCaptor.forClass(OneCReport.class);
+
+        verify(reportRepository).save(saved.capture());
+
+        assertEquals("Выбрать|ZNP", saved.getValue().getSetupChoice());
+    }
+
+    @Test
+    @DisplayName("Правило периода сохраняется как введено")
+    void keepsPeriodRule() {
+
+        when(reportRepository.existsByCodeIgnoreCase(anyString()))
+                .thenReturn(false);
+
+        service.create(form("znp", "1 znp", "ZNP", null, null, null, null,
+                "  прошлый месяц  ", null, true));
+
+        ArgumentCaptor<OneCReport> saved =
+                ArgumentCaptor.forClass(OneCReport.class);
+
+        verify(reportRepository).save(saved.capture());
+
+        assertEquals("прошлый месяц", saved.getValue().getPeriodRule());
+    }
+
+    @Test
+    @DisplayName("Пустой период — это «не трогать», а не пустая строка")
+    void dropsBlankPeriodRule() {
+
+        when(reportRepository.existsByCodeIgnoreCase(anyString()))
+                .thenReturn(false);
+
+        service.create(form("znp", "1 znp", "ZNP", null, null, null, null,
+                "   ", null, true));
+
+        ArgumentCaptor<OneCReport> saved =
+                ArgumentCaptor.forClass(OneCReport.class);
+
+        verify(reportRepository).save(saved.capture());
+
+        assertNull(saved.getValue().getPeriodRule());
+    }
+
+    @Test
+    @DisplayName("Непонятное правило периода отклоняется при сохранении")
+    void refusesUnknownPeriodRule() {
+
+        IllegalArgumentException exception = assertThrows(
+                IllegalArgumentException.class,
+                () -> service.create(form("znp", "1 znp", "ZNP", null,
+                        null, null, null, "позавчера", null, true))
+        );
+
+        assertTrue(exception.getMessage().contains("Можно"),
+                "отказ обязан перечислять допустимые правила: "
+                        + exception.getMessage());
+
+        verify(reportRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Перевёрнутый период отклоняется при сохранении")
+    void refusesReversedPeriod() {
+
+        assertThrows(IllegalArgumentException.class,
+                () -> service.create(form("znp", "1 znp", "ZNP", null,
+                        null, null, null, "10.12.2026|01.12.2026",
+                        null, true)));
+
+        verify(reportRepository, never()).save(any());
     }
 
     @Test
@@ -234,10 +366,14 @@ class OneCReportServiceTest {
         OneCReport report = stored(3L, "znp", "1 znp");
 
         report.setMenuPath("Отчеты|1 znp");
+        report.setSetupChoice("Выбрать|ZNP");
+        report.setPeriodRule("месяц");
 
         when(reportRepository.findById(3L)).thenReturn(Optional.of(report));
 
         assertEquals("Отчеты|1 znp", service.reportOf(3L).getMenuPath());
+        assertEquals("Выбрать|ZNP", service.reportOf(3L).getSetupChoice());
+        assertEquals("месяц", service.reportOf(3L).getPeriodRule());
         assertNull(service.reportOf(null), "без выбора нет и строки");
     }
 }

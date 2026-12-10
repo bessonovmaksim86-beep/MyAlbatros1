@@ -80,17 +80,27 @@ public record GroupZnpView(
         return unassignedCount() > 0;
     }
 
-    /** Подпись статуса строки: «распределить», «частично», «распределено». */
-    public String distributionLabel() {
-        long total = batchRows == null
+    /** Сколько всего работ у заказа — сумма по операциям. */
+    public long totalCount() {
+        return batchRows == null
                 ? 0L
                 : batchRows.stream().mapToLong(GroupZnpBatchRow::totalCount).sum();
+    }
+
+    /** Сколько работ заказа уже закреплено за людьми. */
+    public long assignedCount() {
+        return totalCount() - unassignedCount();
+    }
+
+    /** Подпись статуса строки: «распределить», «частично», «распределено». */
+    public String distributionLabel() {
+        long total = totalCount();
 
         if (total == 0) {
             return "нет работ";
         }
 
-        long assigned = total - unassignedCount();
+        long assigned = assignedCount();
 
         if (assigned == 0) {
             return "распределить";
