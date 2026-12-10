@@ -14,11 +14,13 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 import ru.company.production.dto.OrderImportManualForm;
+import ru.company.production.config.OneCAgentProperties;
 import ru.company.production.entity.AppUser;
 import ru.company.production.entity.OneCReportKind;
 import ru.company.production.entity.OrderImportDestination;
 import ru.company.production.entity.OrderImportRow;
 import ru.company.production.repository.UserRepository;
+import ru.company.production.service.OneCAgentService;
 import ru.company.production.service.OneCReportService;
 import ru.company.production.service.OrderImportService;
 
@@ -56,6 +58,12 @@ public class DispatcherOrderImportController {
     /** Каталог отчётов 1С: названия выбора и подписи партий. */
     private final OneCReportService reportService;
 
+    /** Агент 1С на рабочем месте: копирует отчёт без участия человека. */
+    private final OneCAgentService agentService;
+
+    /** Настройки агента: кнопка показывается только когда он включён. */
+    private final OneCAgentProperties agentProperties;
+
     /**
      * Ручная позиция: показать пустую форму.
      *
@@ -72,6 +80,7 @@ public class DispatcherOrderImportController {
                 new OrderImportManualForm());
         model.addAttribute("reports",
                 reportService.enabledOf(OneCReportKind.ORDER));
+        model.addAttribute("oneCAgentEnabled", agentProperties.isReady());
 
         return "dispatcher/order-import/upload";
     }
@@ -121,6 +130,7 @@ public class DispatcherOrderImportController {
         model.addAttribute("activePage", "orderImport");
         model.addAttribute("reports",
                 reportService.enabledOf(OneCReportKind.ORDER));
+        model.addAttribute("oneCAgentEnabled", agentProperties.isReady());
 
         return "dispatcher/order-import/upload";
     }
@@ -168,12 +178,56 @@ public class DispatcherOrderImportController {
     }
 
     /**
-     * Загрузка файла и разбор его в буфер.
+     * Загрузка отчёта через агент 1С: без копирования и вставки.
      *
-     * Ошибка возвращает на страницу загрузки: причина относится к
-     * файлу, а не к очереди, и диспетчер обязан иметь возможность
-     * выбрать другой файл тем же выбором.
+     * Агент на компьютере диспетчера сам находит окно отчёта, копирует
+     * табличный документ и возвращает текст. Диспетчеру остаётся
+     * выбрать отчёт в списке и нажать одну кнопку.
+     *
+     * Название отчёта обязательно: агент ищет окно 1С по заголовку, и
+     * без названия он не знает, какую из открытых таблиц копировать.
+     * Пустой выбор — отказ с подсказкой, а не догадка.
      */
+    @PostMapping("/paste-from-1c")
+    public String pasteFromOneC(
+            @RequestParam(name = "reportId", required = false) Long reportId,
+            RedirectAttributes redirectAttributes
+    ) {
+        String reportTitle = reportService.titleOf(reportId);
+
+        if (reportTitle == null || reportTitle.isBlank()) {
+            redirectAttributes.addFlashAttribute(
+                    "errorMessage",
+                    "Выберите отчёт в списке: агент ищет окно 1С по его "
+                            + "названию. Названия задаёт администратор в "
+                            + "разделе «Отчёты 1С»."
+            );
+
+            return "redirect:/dispatcher/order-import";
+        }
+
+        try {
+            String text = agentService.fetchReport(reportTitle);
+
+            OrderImportService.ImportSummary summary =
+                    importService.importText(text, reportTitle);
+
+            redirectAttributes.addFlashAttribute(
+                    "successMessage", summary.message()
+            );
+        } catch (
+                IllegalArgumentException
+                | IllegalStateException exception
+        ) {
+            redirectAttributes.addFlashAttribute(
+                    "errorMessage", exception.getMessage()
+            );
+
+            return "redirect:/dispatcher/order-import";
+        }
+
+        return "redirect:/dispatcher/order-import/buffer";
+    }
     @PostMapping("/upload")
     public String upload(
             @RequestParam("file") MultipartFile file,

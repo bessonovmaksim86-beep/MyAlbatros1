@@ -188,6 +188,86 @@
             </section>
 
             <!--
+                Загрузка через агент 1С: один нажатый кнопкой путь.
+                Агент на компьютере диспетчера сам находит окно отчёта,
+                копирует табличный документ и отдаёт текст серверу, а
+                сервер разбирает его так же, как вставку. Показывается
+                только когда агент включён в настройках.
+            -->
+            <section class="card onec-paste" th:if="${oneCAgentEnabled}">
+
+                <div class="card-head">
+
+                    <div>
+
+                        <h2>Загрузка из 1С: открыть отчёт и забрать данные</h2>
+
+                        <small>
+                            Откройте отчёт в 1С и нажмите кнопку. Агент
+                            на этом компьютере сам выделит таблицу,
+                            скопирует её и отправит в систему. Разбор,
+                            восстановление подчинённости и занесение в
+                            очередь — те же, что при вставке из буфера.
+                        </small>
+
+                    </div>
+
+                </div>
+
+                <div class="card-body">
+
+                    <form th:action="@{/dispatcher/znp-import/paste-from-1c}"
+                          method="post">
+
+                        <input th:if="${_csrf != null}"
+                               type="hidden"
+                               th:name="${_csrf.parameterName}"
+                               th:value="${_csrf.token}">
+
+                        <div class="field">
+
+                            <label for="agentReportId">
+                                Отчёт, который нужно забрать из 1С
+                            </label>
+
+                            <select id="agentReportId" name="reportId">
+
+                                <option th:each="report : ${reports}"
+                                        th:value="${report.id}"
+                                        th:text="${report.hint != null}
+                                                 ? ${report.title} + ' — ' + ${report.hint}
+                                                 : ${report.title}">
+                                    1 znp
+                                </option>
+
+                                <option th:if="${#lists.isEmpty(reports)}"
+                                        value="">
+                                    каталог пуст
+                                </option>
+                            </select>
+
+                            <small class="field-hint">
+                                Название подсказывает агенту, в каком окне
+                                1С лежит таблица: оно должно совпадать с
+                                заголовком окна отчёта.
+                            </small>
+
+                        </div>
+
+                        <div class="form-actions">
+
+                            <button type="submit" class="btn primary">
+                                Загрузить из 1С
+                            </button>
+
+                        </div>
+
+                    </form>
+
+                </div>
+            </section>
+
+            <!--
                 Вставка из буфера обмена: второй путь тех же данных.
                 Отчёт в 1С удобнее скопировать, чем сохранять книгой, —
                 и разбор тогда обязан принимать то, что отдаёт буфер, а

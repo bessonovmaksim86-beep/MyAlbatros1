@@ -1,0 +1,242 @@
+package ru.company.production.service;
+
+import com.sun.net.httpserver.HttpServer;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import ru.company.production.config.OneCAgentProperties;
+
+import java.io.IOException;
+import java.io.OutputStream;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Клиент агента 1С: что сервер делает с ответами агента.
+ *
+ * <p>Смысл теста в том, что агент — чужой процесс на чужой машине, и
+ * его ответы бывают какими угодно: отчёт есть, отчёта нет, токен не
+ * тот, порт закрыт. Все эти случаи обязаны доходить до диспетчера
+ * понятной фразой: человек нажимает кнопку перед открытым отчётом и
+ * должен понимать, почему данные не пришли.
+ *
+ * <p>Заглушка поднимается настоящим {@link HttpServer} на свободном
+ * порту loopback: так проверяется и путь запроса (метод, заголовок
+ * токена, кодирование названия), а не только разбор строки.
+ */
+class OneCAgentServiceTest {
+
+    private HttpServer server;
+
+    private OneCAgentProperties properties;
+
+    /** Что вернёт заглушка: код и тело. */
+    private final AtomicReference<Integer> responseCode =
+            new AtomicReference<>(200);
+
+    private final AtomicReference<String> responseBody =
+            new AtomicReference<>("Номер\tКоличество");
+
+    /** Последний полученный заголовок токена. */
+    private final AtomicReference<String> receivedToken =
+            new AtomicReference<>();
+
+    /** Последний полученный путь с параметрами. */
+    private final AtomicReference<String> receivedUri =
+            new AtomicReference<>();
+
+    /** Последний полученный метод. */
+    private final AtomicReference<String> receivedMethod =
+            new AtomicReference<>();
+
+    @BeforeEach
+    void startStub() throws IOException {
+
+        server = HttpServer.create(
+                new InetSocketAddress(InetAddress.getLoopbackAddress(), 0),
+                0
+        );
+
+        server.createContext("/copy", exchange -> {
+
+            receivedToken.set(
+                    exchange.getRequestHeaders().getFirst("X-Onec-Token"));
+            receivedUri.set(exchange.getRequestURI().toString());
+            receivedMethod.set(exchange.getRequestMethod());
+
+            byte[] bytes = responseBody.get()
+                    .getBytes(StandardCharsets.UTF_8);
+
+            exchange.sendResponseHeaders(
+                    responseCode.get(), bytes.length);
+
+            try (OutputStream output = exchange.getResponseBody()) {
+                output.write(bytes);
+            }
+        });
+
+        server.start();
+
+        properties = new OneCAgentProperties();
+        properties.setEnabled(true);
+        properties.setUrl("http://127.0.0.1:" + server.getAddress().getPort());
+        properties.setTimeoutSeconds(5);
+    }
+
+    @AfterEach
+    void stopStub() {
+
+        if (server != null) {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    @DisplayName("успешный ответ агента возвращается как текст отчёта")
+    void returnsReportText() {
+
+        responseBody.set("Номер\tКоличество\n0000007710\t2");
+
+        String text = new OneCAgentService(properties)
+                .fetchReport("1 znp");
+
+        assertEquals("Номер\tКоличество\n0000007710\t2", text);
+    }
+
+    @Test
+    @DisplayName("название отчёта уходит в адресе и кодируется")
+    void sendsTitleInQuery() {
+
+        new OneCAgentService(properties).fetchReport("приход за месяц");
+
+        assertTrue(receivedUri.get().contains("title="),
+                "в адресе нет параметра title: " + receivedUri.get());
+
+        /*
+         * Кириллица обязана быть percent-encoded: сырые байты в URI
+         * недопустимы, и агент получил бы мусор вместо названия.
+         */
+        assertTrue(receivedUri.get().matches(".*title=%[0-9A-F]{2}.*"),
+                "название не закодировано: " + receivedUri.get());
+    }
+
+    @Test
+    @DisplayName("запрос идёт методом POST с токеном агента")
+    void sendsPostWithToken() {
+
+        properties.setToken("K7m2Qp9x");
+
+        new OneCAgentService(properties).fetchReport("1 znp");
+
+        assertEquals("POST", receivedMethod.get());
+        assertEquals("K7m2Qp9x", receivedToken.get());
+    }
+
+    @Test
+    @DisplayName("без токена заголовок не отправляется")
+    void omitsTokenWhenEmpty() {
+
+        properties.setToken("");
+
+        new OneCAgentService(properties).fetchReport("1 znp");
+
+        assertEquals(null, receivedToken.get());
+    }
+
+    @Test
+    @DisplayName("неверный токен объясняется парой настроек")
+    void explainsRejectedToken() {
+
+        responseCode.set(401);
+        responseBody.set("Неверный токен агента 1С");
+
+        IllegalStateException exception = assertThrows(
+                IllegalStateException.class,
+                () -> new OneCAgentService(properties).fetchReport("1 znp")
+        );
+
+        assertTrue(exception.getMessage().contains(
+                        "application.onec-agent.token"),
+                "нет подсказки про настройку токена: "
+                        + exception.getMessage());
+    }
+
+    @Test
+    @DisplayName("отказ агента передаётся человеку его текстом")
+    void passesAgentReasonThrough() {
+
+        responseCode.set(502);
+        responseBody.set("Окно 1С не найдено. Откройте отчёт в 1С.");
+
+        IllegalStateException exception = assertThrows(
+                IllegalStateException.class,
+                () -> new OneCAgentService(properties).fetchReport("1 znp")
+        );
+
+        assertEquals("Окно 1С не найдено. Откройте отчёт в 1С.",
+                exception.getMessage());
+    }
+
+    @Test
+    @DisplayName("пустой ответ агента не выдаётся за пустой отчёт")
+    void rejectsEmptyBody() {
+
+        responseBody.set("   ");
+
+        IllegalStateException exception = assertThrows(
+                IllegalStateException.class,
+                () -> new OneCAgentService(properties).fetchReport("1 znp")
+        );
+
+        assertTrue(exception.getMessage().contains("пустой"),
+                "нет объяснения про пустой отчёт: "
+                        + exception.getMessage());
+    }
+
+    @Test
+    @DisplayName("недоступный агент объясняется запуском на машине с 1С")
+    void explainsUnreachableAgent() {
+
+        /*
+         * Порт закрыт: заглушку останавливаем до вызова. Адрес при этом
+         * остаётся корректным — проверяется именно недоступность.
+         */
+        server.stop(0);
+        server = null;
+
+        IllegalStateException exception = assertThrows(
+                IllegalStateException.class,
+                () -> new OneCAgentService(properties).fetchReport("1 znp")
+        );
+
+        assertTrue(exception.getMessage().contains("run-agent.bat"),
+                "нет подсказки запустить агент: "
+                        + exception.getMessage());
+    }
+
+    @Test
+    @DisplayName("выключенный агент не ходит в сеть")
+    void rejectsWhenDisabled() {
+
+        properties.setEnabled(false);
+
+        IllegalStateException exception = assertThrows(
+                IllegalStateException.class,
+                () -> new OneCAgentService(properties).fetchReport("1 znp")
+        );
+
+        assertTrue(exception.getMessage().contains("не настроен"),
+                "нет объяснения про настройку агента: "
+                        + exception.getMessage());
+
+        assertEquals(null, receivedMethod.get(),
+                "запрос ушёл при выключенном агенте");
+    }
+}

@@ -11,10 +11,12 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
+import ru.company.production.config.OneCAgentProperties;
 import ru.company.production.entity.AppUser;
 import ru.company.production.entity.OneCReportKind;
 import ru.company.production.entity.ZnpImportKind;
 import ru.company.production.repository.UserRepository;
+import ru.company.production.service.OneCAgentService;
 import ru.company.production.service.OneCReportService;
 import ru.company.production.service.ZnpImportService;
 
@@ -54,6 +56,12 @@ public class DispatcherZnpImportController {
     /** Каталог отчётов 1С: названия выбора и подписи партий. */
     private final OneCReportService reportService;
 
+    /** Агент 1С на рабочем месте: копирует отчёт без участия человека. */
+    private final OneCAgentService agentService;
+
+    /** Настройки агента: кнопка показывается только когда он включён. */
+    private final OneCAgentProperties agentProperties;
+
     /**
      * Страница загрузки выгрузки.
      *
@@ -71,8 +79,60 @@ public class DispatcherZnpImportController {
         model.addAttribute("activePage", "znpImport");
         model.addAttribute("reports",
                 reportService.enabledOf(OneCReportKind.ZNP));
+        model.addAttribute("oneCAgentEnabled", agentProperties.isReady());
 
         return "dispatcher/znp-import/upload";
+    }
+
+    /**
+     * Загрузка отчёта через агент 1С: без копирования и вставки.
+     *
+     * Агент на компьютере диспетчера сам находит окно отчёта, копирует
+     * табличный документ и возвращает текст. Разбор, восстановление
+     * подчинённости и занесение в очередь — те же, что у вставки.
+     *
+     * Название обязательно: агент ищет окно 1С по заголовку, и без
+     * названия он не знает, какую из открытых таблиц копировать.
+     */
+    @PostMapping("/paste-from-1c")
+    public String pasteFromOneC(
+            @RequestParam(name = "reportId", required = false) Long reportId,
+            RedirectAttributes redirectAttributes
+    ) {
+        String reportTitle = reportService.titleOf(reportId);
+
+        if (reportTitle == null || reportTitle.isBlank()) {
+            redirectAttributes.addFlashAttribute(
+                    "errorMessage",
+                    "Выберите отчёт в списке: агент ищет окно 1С по его "
+                            + "названию. Названия задаёт администратор в "
+                            + "разделе «Отчёты 1С»."
+            );
+
+            return "redirect:/dispatcher/znp-import";
+        }
+
+        try {
+            String text = agentService.fetchReport(reportTitle);
+
+            ZnpImportService.ImportSummary summary =
+                    importService.importText(text, reportTitle);
+
+            redirectAttributes.addFlashAttribute(
+                    "successMessage", summary.message()
+            );
+        } catch (
+                IllegalArgumentException
+                | IllegalStateException exception
+        ) {
+            redirectAttributes.addFlashAttribute(
+                    "errorMessage", exception.getMessage()
+            );
+
+            return "redirect:/dispatcher/znp-import";
+        }
+
+        return "redirect:/dispatcher/znp-import/buffer";
     }
 
     /**
