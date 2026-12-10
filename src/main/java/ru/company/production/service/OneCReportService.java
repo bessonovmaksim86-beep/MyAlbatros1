@@ -64,6 +64,24 @@ public class OneCReportService {
     }
 
     /**
+     * Строка каталога по идентификатору выбора; {@code null}, если её
+     * нет.
+     *
+     * Нужна страницам импорта: из одной строки берутся и название для
+     * подписи партии, и путь в меню 1С, и кнопка формирования, чтобы
+     * агент открыл отчёт сам.
+     */
+    @Transactional(readOnly = true)
+    public OneCReport reportOf(Long id) {
+
+        if (id == null) {
+            return null;
+        }
+
+        return reportRepository.findById(id).orElse(null);
+    }
+
+    /**
      * Завести отчёт.
      *
      * Метку (code) можно не задавать: тогда она берётся автоматически.
@@ -76,6 +94,8 @@ public class OneCReportService {
             String title,
             String kind,
             String hint,
+            String menuPath,
+            String formAction,
             String sortNo,
             boolean enabled
     ) {
@@ -96,6 +116,8 @@ public class OneCReportService {
         report.setTitle(name);
         report.setParserKind(parserKind);
         report.setHint(trimToNull(hint));
+        report.setMenuPath(normalizeMenuPath(menuPath));
+        report.setFormAction(normalizeFormAction(formAction));
         report.setEnabled(enabled);
         report.setSortNo(parseSort(sortNo));
 
@@ -114,6 +136,8 @@ public class OneCReportService {
             String title,
             String kind,
             String hint,
+            String menuPath,
+            String formAction,
             String sortNo,
             boolean enabled
     ) {
@@ -122,6 +146,8 @@ public class OneCReportService {
         report.setTitle(requireTitle(title));
         report.setParserKind(OneCReportKind.of(kind));
         report.setHint(trimToNull(hint));
+        report.setMenuPath(normalizeMenuPath(menuPath));
+        report.setFormAction(normalizeFormAction(formAction));
         report.setSortNo(parseSort(sortNo));
         report.setEnabled(enabled);
 
@@ -231,6 +257,65 @@ public class OneCReportService {
         } catch (NumberFormatException ignored) {
             return 0;
         }
+    }
+
+    /**
+     * Путь меню: пункты через вертикальную черту.
+     *
+     * Администратор может набрать путь стрелками («Отчеты → 1 znp») или
+     * в стиле проводника — разделители приводятся к одному виду, чтобы
+     * агент получал стабильный формат и не зависел от того, как человек
+     * привык записывать путь.
+     */
+    private static String normalizeMenuPath(String menuPath) {
+
+        String value = trimToNull(menuPath);
+
+        if (value == null) {
+            return null;
+        }
+
+        String[] segments = value
+                .replace("→", "|")
+                .replace("->", "|")
+                .split("\\|");
+
+        StringBuilder normalized = new StringBuilder();
+
+        for (String segment : segments) {
+
+            String trimmed = segment.trim();
+
+            if (trimmed.isEmpty()) {
+                continue;
+            }
+
+            if (normalized.length() > 0) {
+                normalized.append('|');
+            }
+
+            normalized.append(trimmed);
+        }
+
+        if (normalized.length() == 0) {
+            return null;
+        }
+
+        return normalized.length() <= 500
+                ? normalized.toString()
+                : normalized.substring(0, 500);
+    }
+
+    /** Кнопка формирования: пусто — агент возьмёт «Сформировать». */
+    private static String normalizeFormAction(String formAction) {
+
+        String value = trimToNull(formAction);
+
+        if (value == null) {
+            return null;
+        }
+
+        return value.length() <= 100 ? value : value.substring(0, 100);
     }
 
     private static String trimToNull(String value) {

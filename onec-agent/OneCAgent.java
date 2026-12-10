@@ -166,6 +166,17 @@ public final class OneCAgent {
             }
         });
 
+        server.createContext("/ui", exchange -> {
+            try {
+                handleUi(exchange, config);
+            } catch (RuntimeException exception) {
+                log("Ошибка /ui: " + exception);
+                respond(exchange, 500, "application/json; charset=UTF-8",
+                        "{\"ok\":false,\"message\":\""
+                                + escape(exception.toString()) + "\"}");
+            }
+        });
+
         server.setExecutor(Executors.newFixedThreadPool(4));
         server.start();
 
@@ -227,10 +238,11 @@ public final class OneCAgent {
     }
 
     /**
-     * Копирование отчёта: сервер присылает часть заголовка окна, агент
-     * возвращает текст табличного документа.
+     * Копирование отчёта: сервер присылает название отчёта, а при
+     * необходимости ещё и путь в меню 1С и подпись кнопки
+     * формирования; агент возвращает текст табличного документа.
      *
-     * Заголовок приходит в query, а не в теле: кириллица в URL
+     * Параметры приходят в query, а не в теле: кириллица в URL
      * кодируется процентами, и это единственный способ передать её без
      * зависимости от кодировки тела запроса.
      */
@@ -255,7 +267,61 @@ public final class OneCAgent {
             title = config.defaultTitle();
         }
 
-        Result result = copyReport(config, title);
+        String menu = queryParameter(exchange, "menu");
+        String action = queryParameter(exchange, "action");
+
+        Result result = copyReport(config, title, menu, action);
+
+        if (result.error() != null) {
+            respond(exchange, 502, "text/plain; charset=UTF-8",
+                    result.error());
+            return;
+        }
+
+        respond(exchange, 200, "text/plain; charset=UTF-8", result.text());
+    }
+
+    /**
+     * Диагностика: дерево элементов окна 1С.
+     *
+     * Нужна, чтобы настроить путь в меню. Названия пунктов меню в
+     * разных базах 1С отличаются, и угадывать их бессмысленно — этот
+     * режим печатает то, что видит UI Automation, а администратор
+     * переносит названия в каталог отчётов.
+     */
+    private static void handleUi(HttpExchange exchange, Config config)
+            throws IOException {
+
+        if (!authorized(exchange, config)) {
+            respond(exchange, 401, "text/plain; charset=UTF-8",
+                    "Неверный токен агента 1С");
+            return;
+        }
+
+        String title = queryParameter(exchange, "title");
+
+        if (title == null || title.isBlank()) {
+            title = config.defaultTitle();
+        }
+
+        List<String> command = new ArrayList<>();
+
+        command.add(config.powershellPath());
+        command.add("-NoProfile");
+        command.add("-NonInteractive");
+        command.add("-ExecutionPolicy");
+        command.add("Bypass");
+        command.add("-File");
+        command.add(config.scriptPath());
+        command.add("-Mode");
+        command.add("dump");
+
+        if (title != null && !title.isBlank()) {
+            command.add("-TitleContains");
+            command.add(title);
+        }
+
+        Result result = runScript(command, config.timeoutSeconds(), true);
 
         if (result.error() != null) {
             respond(exchange, 502, "text/plain; charset=UTF-8",
@@ -290,7 +356,12 @@ public final class OneCAgent {
      * содержит табуляции, переводы строк и кириллицу, а вывод
      * дочернего процесса в Windows легко портится кодировкой консоли.
      */
-    private static Result copyReport(Config config, String title) {
+    private static Result copyReport(
+            Config config,
+            String title,
+            String menu,
+            String action
+    ) {
 
         List<String> command = new ArrayList<>();
 
@@ -309,6 +380,21 @@ public final class OneCAgent {
         if (title != null && !title.isBlank()) {
             command.add("-TitleContains");
             command.add(title);
+        }
+
+        /*
+         * Путь в меню и кнопка формирования необязательны: без них
+         * агент копирует уже открытый отчёт, как раньше. С ними он
+         * сначала открывает отчёт сам.
+         */
+        if (menu != null && !menu.isBlank()) {
+            command.add("-Menu");
+            command.add(menu);
+        }
+
+        if (action != null && !action.isBlank()) {
+            command.add("-Action");
+            command.add(action);
         }
 
         return runScript(command, config.timeoutSeconds(), true);
@@ -408,7 +494,7 @@ public final class OneCAgent {
                     + "или зависло.");
         }
 
-        String line = firstMeaningfulLine(output);
+        String line = firstResultLine(output);
 
         if (line == null) {
             return Result.fail("Скрипт ничего не вернул. Вывод: "
@@ -419,18 +505,36 @@ public final class OneCAgent {
             return Result.fail(translate(line.substring(4).trim()));
         }
 
-        if (!line.startsWith("OK:")) {
+        /*
+         * Список окон печатается несколькими строками WIN:, поэтому его
+         * нельзя искать как одну строку результата.
+         */
+        List<String> windows = windowLines(output);
+
+        if (!windows.isEmpty()) {
+            return Result.ok(String.join("\n", windows));
+        }
+
+        boolean payload = line.startsWith("OK:") || line.startsWith("UI:");
+
+        if (!payload) {
             return Result.fail("Неожиданный ответ скрипта: "
                     + abbreviate(line));
         }
 
-        if (!decodeBase64) {
-            return Result.ok(line.substring(3));
+        String value = line.substring(3).trim();
+
+        /*
+         * Дерево элементов (UI:) раскодывается всегда: оно нужно
+         * диагностике как текст. Данные отчёта (OK:) раскодываются,
+         * только если вызывающий ждёт именно текст.
+         */
+        if (!decodeBase64 && line.startsWith("OK:")) {
+            return Result.ok(value);
         }
 
         try {
-            byte[] decoded = Base64.getDecoder()
-                    .decode(line.substring(3).trim());
+            byte[] decoded = Base64.getDecoder().decode(value);
 
             return Result.ok(new String(decoded, StandardCharsets.UTF_8));
         } catch (IllegalArgumentException exception) {
@@ -440,23 +544,59 @@ public final class OneCAgent {
     }
 
     /**
-     * Первая строка ответа, которая несёт результат.
+     * Первая строка ответа, которая несёт результат или отказ.
      *
      * PowerShell при загрузке профиля или модулей может напечатать
-     * предупреждения, поэтому ищется именно строка OK:/ERR:, а не
-     * первая непустая.
+     * предупреждения, поэтому ищется именно строка результата, а не
+     * первая непустая. Отказ важнее данных: скрипт может напечатать
+     * ERR: после служебного вывода.
      */
-    private static String firstMeaningfulLine(String output) {
+    private static String firstResultLine(String output) {
 
-        for (String line : output.split("\\R")) {
-            String trimmed = line.trim();
+        String fallback = null;
 
-            if (trimmed.startsWith("OK:") || trimmed.startsWith("ERR:")) {
-                return trimmed;
+        for (String raw : output.split("\\R")) {
+            String line = raw.trim();
+
+            if (line.startsWith("ERR:")) {
+                return line;
+            }
+
+            if (fallback == null
+                    && (line.startsWith("OK:") || line.startsWith("UI:"))) {
+                fallback = line;
+            }
+        }
+
+        if (fallback != null) {
+            return fallback;
+        }
+
+        for (String raw : output.split("\\R")) {
+            String line = raw.trim();
+
+            if (line.startsWith("WIN:")) {
+                return line;
             }
         }
 
         return null;
+    }
+
+    /** Все строки WIN: — список окон 1С. */
+    private static List<String> windowLines(String output) {
+
+        List<String> lines = new ArrayList<>();
+
+        for (String raw : output.split("\\R")) {
+            String line = raw.trim();
+
+            if (line.startsWith("WIN:")) {
+                lines.add(line);
+            }
+        }
+
+        return lines;
     }
 
     /**
@@ -464,27 +604,89 @@ public final class OneCAgent {
      *
      * Скрипт намеренно написан в ASCII: Windows PowerShell 5.1 читает
      * .ps1 без BOM как ANSI, и кириллица в нём превратилась бы в
-     * мусор. Понятный текст собирается здесь.
+     * мусор. Код ошибки стабилен, понятный текст собирается здесь.
      */
     private static String translate(String message) {
 
+        String code = message;
+        String detail = "";
+
+        int separator = message.indexOf(':');
+
+        if (separator > 0) {
+            code = message.substring(0, separator).trim();
+            detail = message.substring(separator + 1).trim();
+        }
+
+        switch (code) {
+
+            case "no_window":
+                return "Окно 1С не найдено. Запустите 1С и войдите в базу, "
+                        + "затем повторите.";
+
+            case "no_titled_window":
+                return "Окно 1С найдено, но ни одно не подходит по "
+                        + "названию. Открытые окна: "
+                        + (detail.isEmpty() ? "без названий" : detail)
+                        + ". Сверьте название отчёта в каталоге "
+                        + "«Администрирование → Отчёты 1С» с заголовком "
+                        + "окна или задайте путь в меню, чтобы агент "
+                        + "открыл отчёт сам.";
+
+            case "several_windows":
+                return "Открыто несколько окон 1С, и агент не угадывает, "
+                        + "какое из них отчёт: "
+                        + (detail.isEmpty() ? "без названий" : detail)
+                        + ". Укажите название отчёта в каталоге.";
+
+            case "no_uia_root":
+                return "Окно 1С не отвечает на запросы элементов "
+                        + "интерфейса. Возможно, 1С занята (идёт отчёт или "
+                        + "проводка) — дождитесь окончания и повторите.";
+
+            case "menu_item_missing":
+                return "В меню 1С не найден пункт «" + detail + "». "
+                        + "Сверьте путь в меню в каталоге отчётов с тем, "
+                        + "что видно в 1С, либо снимите дерево элементов "
+                        + "диагностикой /ui.";
+
+            case "menu_item_stuck":
+                return "Пункт меню «" + detail + "» найден, но не "
+                        + "открывается: у элемента нет действия, а "
+                        + "координаты для щелчка недоступны. Откройте "
+                        + "пункт вручную и повторите.";
+
+            case "form_button_missing":
+                return "В окне отчёта нет кнопки «" + detail + "». "
+                        + "Впишите в каталоге отчётов ту подпись, которая "
+                        + "есть в 1С (например, «Сформировать»), либо "
+                        + "очистите поле — агент нажмёт «Сформировать» по "
+                        + "умолчанию.";
+
+            case "window_lost":
+                return "Окно 1С закрылось во время работы агента. "
+                        + "Откройте 1С и повторите.";
+
+            case "clipboard_empty":
+                return "После Ctrl+A и Ctrl+C буфер пуст: фокус попал не "
+                        + "в таблицу отчёта. Сформируйте отчёт так, чтобы "
+                        + "таблица была на переднем плане, и повторите.";
+
+            case "dump_failed":
+                return "Не удалось снять дерево элементов окна 1С: "
+                        + detail;
+
+            case "unexpected":
+                return "Сбой агента при работе с окном 1С: " + detail;
+
+            default:
+                break;
+        }
+
+        // Старый формат скрипта: свободный текст без кода.
         if (message.startsWith("no 1C window found")) {
             return "Окно 1С не найдено. Откройте отчёт в 1С и оставьте "
                     + "окно открытым, затем повторите.";
-        }
-
-        if (message.startsWith("no 1C window with")) {
-            return "Не найдено окно 1С с таким заголовком. " + message
-                    .substring("no 1C window with".length()).trim()
-                    + ". Сверьте название отчёта в каталоге "
-                    + "«Администрирование → Отчёты 1С» с заголовком окна.";
-        }
-
-        if (message.startsWith("several 1C windows open")) {
-            return "Открыто несколько окон 1С, и агент не угадывает, "
-                    + "какое из них отчёт. Укажите название отчёта в "
-                    + "каталоге. " + message
-                    .substring("several 1C windows open".length()).trim();
         }
 
         if (message.startsWith("clipboard is empty")) {

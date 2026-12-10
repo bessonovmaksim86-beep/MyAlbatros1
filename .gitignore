@@ -76,6 +76,10 @@ presentation.mp4
 print-agent/print-agent.log
 print-agent/run.log
 
+### Журнал агента 1С на рабочем месте ###
+onec-agent/onec-agent.log
+onec-agent/run.log
+
 ### Дампы сбоев: JVM (нехватка памяти) и падений утилит Git Bash ###
 hs_err_pid*.log
 *.stackdump

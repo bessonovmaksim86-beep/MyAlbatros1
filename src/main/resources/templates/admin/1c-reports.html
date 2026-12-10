@@ -44,10 +44,50 @@
             flex: 1 1 260px;
         }
 
+        .report-edit .report-menu {
+            flex: 1 1 220px;
+        }
+
+        .report-edit input[name="formAction"] {
+            width: 150px;
+        }
+
         .report-code {
             font-family: "Consolas", "Courier New", monospace;
             font-size: 12px;
             color: #64748b;
+        }
+
+        .agent-tree-form {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: flex-end;
+            gap: 14px;
+        }
+
+        .agent-tree {
+            margin-top: 18px;
+        }
+
+        /*
+         * Дерево элементов длинное: оно прокручивается на месте и не
+         * растягивает страницу каталога.
+         */
+        .agent-tree-text {
+            max-height: 420px;
+            overflow: auto;
+            padding: 12px 14px;
+            border: 1px solid #d8dee9;
+            border-radius: 6px;
+            background: #f7f9fb;
+            font-family: "Consolas", "Courier New", monospace;
+            font-size: 12px;
+            line-height: 1.45;
+            white-space: pre;
+        }
+
+        .agent-tree-manual {
+            margin: 14px 0;
         }
     </style>
 </head>
@@ -130,7 +170,7 @@
                             <thead>
                             <tr>
                                 <th>Метка</th>
-                                <th>Название в 1С и разбор</th>
+                                <th>Название в 1С, разбор и путь в меню</th>
                                 <th>Порядок</th>
                                 <th></th>
                             </tr>
@@ -186,6 +226,28 @@
                                                th:value="${report.hint}"
                                                maxlength="500"
                                                placeholder="Чем отличается от соседнего отчёта">
+
+                                        <!--
+                                            Путь меню нужен автозагрузке:
+                                            по нему агент проходит по меню
+                                            1С и открывает отчёт сам.
+                                            Пусто — копирование только из
+                                            уже открытого окна.
+                                        -->
+                                        <input type="text"
+                                               class="report-menu"
+                                               name="menuPath"
+                                               th:value="${report.menuPath}"
+                                               maxlength="500"
+                                               placeholder="Путь в меню 1С: Отчеты|1 znp"
+                                               title="Пункты меню через вертикальную черту, как их видит человек">
+
+                                        <input type="text"
+                                               name="formAction"
+                                               th:value="${report.formAction}"
+                                               maxlength="100"
+                                               placeholder="Сформировать"
+                                               title="Кнопка, нажимает которую агент: по умолчанию Сформировать">
 
                                         <input type="text"
                                                name="sortNo"
@@ -352,6 +414,47 @@
 
                         <div class="form-group">
 
+                            <label for="menuPath">
+                                Путь в меню 1С (для автозагрузки)
+                            </label>
+
+                            <input id="menuPath"
+                                   type="text"
+                                   name="menuPath"
+                                   maxlength="500"
+                                   placeholder="например: Отчеты|1 znp">
+
+                            <small>
+                                Пункты меню через вертикальную черту, как
+                                их видит человек. По этому пути агент
+                                открывает отчёт сам. Пусто — данные
+                                берутся только из уже открытого окна.
+                                Точные названия показывает диагностика
+                                агента (см. ниже).
+                            </small>
+                        </div>
+
+                        <div class="form-group">
+
+                            <label for="formAction">
+                                Кнопка формирования отчёта
+                            </label>
+
+                            <input id="formAction"
+                                   type="text"
+                                   name="formAction"
+                                   maxlength="100"
+                                   placeholder="Сформировать">
+
+                            <small>
+                                Подпись кнопки в окне отчёта. Пусто —
+                                «Сформировать», так она называется в
+                                типовых отчётах.
+                            </small>
+                        </div>
+
+                        <div class="form-group">
+
                             <label for="sortNo">Порядок в списке</label>
 
                             <input id="sortNo"
@@ -396,6 +499,110 @@
                             </button>
                         </div>
                     </form>
+
+                </div>
+            </section>
+
+            <section class="card">
+
+                <div class="card-head">
+
+                    <div>
+
+                        <h2>Как узнать путь в меню</h2>
+
+                        <small>
+                            Диагностика показывает то, что агент видит в
+                            окне 1С: по этому списку заполняется путь в
+                            меню.
+                        </small>
+
+                    </div>
+                </div>
+
+                <div class="card-body">
+
+                    <p>
+                        Названия пунктов меню в 1С не угадывают: их снимают
+                        диагностикой агента. Агент стоит на компьютере с
+                        1С, поэтому кнопка ниже работает только при
+                        настроенном соединении с агентом.
+                    </p>
+
+                    <form method="post"
+                          th:action="@{/admin/1c/reports/ui}"
+                          class="agent-tree-form"
+                          th:if="${oneCAgentEnabled}">
+
+                        <div class="form-group">
+
+                            <label for="treeTitle">
+                                Название отчёта или часть заголовка окна
+                            </label>
+
+                            <input id="treeTitle"
+                                   type="text"
+                                   name="title"
+                                   maxlength="200"
+                                   placeholder="например: 1 znp">
+
+                            <small>
+                                Пусто — агент снимет первое окно 1С.
+                            </small>
+                        </div>
+
+                        <button type="submit" class="btn secondary">
+                            Снять дерево окна 1С
+                        </button>
+                    </form>
+
+                    <p th:unless="${oneCAgentEnabled}" class="muted">
+                        Агент 1С не настроен на сервере
+                        (<code>application.onec-agent.enabled</code> и
+                        <code>url</code>), поэтому диагностика доступна
+                        только командой на машине с 1С — см. ниже.
+                    </p>
+
+                    <div th:if="${agentTree}" class="agent-tree">
+
+                        <h3>
+                            Элементы окна
+                            <span th:if="${agentTreeTitle}"
+                                  th:text="'«' + ${agentTreeTitle} + '»'"></span>
+                        </h3>
+
+                        <p class="muted">
+                            Строки вида
+                            <code>глубина|тип|название|идентификатор</code>.
+                            Пункты <code>MenuItem</code> и составят путь
+                            через вертикальную черту; кнопка
+                            формирования — <code>Button</code>.
+                        </p>
+
+                        <pre class="agent-tree-text" th:text="${agentTree}"></pre>
+                    </div>
+
+                    <details class="agent-tree-manual">
+
+                        <summary>
+                            Если кнопка недоступна: команда на машине с 1С
+                        </summary>
+
+                        <pre><code>curl -s -H "X-Onec-Token: ВАШ_ТОКЕН" ^
+  "http://127.0.0.1:7790/ui?title=1%20znp"</code></pre>
+
+                        <p>
+                            Порт 7790 — из <code>agent.properties</code>.
+                            Ответ — тот же список элементов окна.
+                        </p>
+                    </details>
+
+                    <p>
+                        Если отчёт открывается в новом окне, сначала
+                        нажмите пункт меню вручную и снимите диагностику
+                        ещё раз — заголовок нового окна подскажет, что
+                        вписать в название отчёта.
+                    </p>
 
                 </div>
             </section>

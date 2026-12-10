@@ -82,6 +82,24 @@ class OneCAgentServiceTest {
             }
         });
 
+        server.createContext("/ui", exchange -> {
+
+            receivedToken.set(
+                    exchange.getRequestHeaders().getFirst("X-Onec-Token"));
+            receivedUri.set(exchange.getRequestURI().toString());
+            receivedMethod.set(exchange.getRequestMethod());
+
+            byte[] bytes = responseBody.get()
+                    .getBytes(StandardCharsets.UTF_8);
+
+            exchange.sendResponseHeaders(
+                    responseCode.get(), bytes.length);
+
+            try (OutputStream output = exchange.getResponseBody()) {
+                output.write(bytes);
+            }
+        });
+
         server.start();
 
         properties = new OneCAgentProperties();
@@ -238,5 +256,47 @@ class OneCAgentServiceTest {
 
         assertEquals(null, receivedMethod.get(),
                 "запрос ушёл при выключенном агенте");
+    }
+
+    @Test
+    @DisplayName("путь в меню и кнопка уходят агенту в запросе")
+    void sendsMenuPathAndFormAction() {
+
+        new OneCAgentService(properties)
+                .fetchReport("1 znp", "Отчеты|1 znp", "Сформировать");
+
+        String uri = receivedUri.get();
+
+        assertTrue(uri.contains("menu="), "нет пути в меню: " + uri);
+        assertTrue(uri.contains("action="), "нет кнопки: " + uri);
+        assertTrue(uri.contains("%7C"), "разделитель пути не закодирован: " + uri);
+        assertTrue(uri.contains("%D0%9E"),
+                "кириллица должна идти процентами: " + uri);
+    }
+
+    @Test
+    @DisplayName("без пути в меню агент не получает пустых параметров")
+    void omitsEmptyMenuAndAction() {
+
+        new OneCAgentService(properties).fetchReport("1 znp", "  ", null);
+
+        String uri = receivedUri.get();
+
+        assertTrue(!uri.contains("menu="), "пустой путь всё же ушёл: " + uri);
+        assertTrue(!uri.contains("action="), "пустая кнопка всё же ушла: " + uri);
+    }
+
+    @Test
+    @DisplayName("дерево элементов окна 1С запрашивается отдельным адресом")
+    void fetchesElementTree() {
+
+        responseBody.set("0|Window|1 znp|\n1|MenuItem|Отчеты|");
+
+        String tree = new OneCAgentService(properties).fetchTree("1 znp");
+
+        assertTrue(receivedUri.get().startsWith("/ui"),
+                "дерево запрошено не с /ui: " + receivedUri.get());
+        assertTrue(tree.contains("MenuItem"),
+                "дерево потерялось: " + tree);
     }
 }

@@ -1,21 +1,32 @@
 # ---------------------------------------------------------------------
-# Copies the report table from an open 1C window into the clipboard.
+# 1C agent helper: opens a report through the 1C menu and copies it.
 #
 # This file is intentionally ASCII-only: Windows PowerShell 5.1 reads
 # .ps1 files without a BOM as ANSI, so Cyrillic literals would be
-# garbled. All user-visible text comes from the Java agent.
+# garbled. All user-visible text comes from the Java agent, which
+# translates the ERR: codes below.
 #
 # Protocol with the Java agent (stdout, one line per result):
 #   WIN:<pid>|<window title>   - list mode, one line per 1C window
 #   OK:<base64 of UTF-8 text>  - copied report data
-#   ERR:<message>              - failure, message is ASCII
+#   UI:<base64 of UTF-8 text>  - element dump for diagnostics
+#   ERR:<code>:<detail>        - failure, code is stable and ASCII
+#
+# Modes:
+#   list  - print 1C windows
+#   copy  - copy the open report (optionally after opening the menu)
+#   dump  - print the element tree of a 1C window (diagnostics)
 # ---------------------------------------------------------------------
 
 param(
     [string]$Mode = 'copy',
     [string]$TitleContains = '',
+    [string]$Menu = '',
+    [string]$Action = '',
     [string]$ProcessMatch = '^1cv8',
     [int]$WaitMs = 1200,
+    [int]$FormWaitMs = 2500,
+    [int]$TimeoutMs = 15000,
     [switch]$NoClick
 )
 
@@ -24,6 +35,13 @@ $ErrorActionPreference = 'Stop'
 $OutputEncoding = [System.Text.Encoding]::UTF8
 
 Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
+
+$AE = [System.Windows.Automation.AutomationElement]
+$TS = [System.Windows.Automation.TreeScope]
+$CT = [System.Windows.Automation.ControlType]
+$TRUE_COND = [System.Windows.Automation.Condition]::TrueCondition
 
 if (-not ('OneCAgentWin32' -as [type])) {
     Add-Type -TypeDefinition @'
@@ -66,27 +84,343 @@ public static class OneCAgentWin32
 '@
 }
 
-function Get-OneCWindows {
-    # 1C processes: 1cv8, 1cv8c (thin client), 1cv8s (server).
-    Get-Process |
-        Where-Object {
-            $_.MainWindowHandle -ne 0 -and
-            $_.ProcessName -match $ProcessMatch
-        } |
-        ForEach-Object {
-            [pscustomobject]@{
-                Pid = $_.Id
-                Handle = $_.MainWindowHandle
-                Title = $_.MainWindowTitle
-            }
-        }
+# ---------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------
+
+function Write-Err([string]$code, [string]$detail) {
+    if ($detail) {
+        Write-Output ('ERR:' + $code + ':' + $detail)
+    }
+    else {
+        Write-Output ('ERR:' + $code)
+    }
 }
 
-$windows = @(Get-OneCWindows)
+function Format-Titles($items) {
+    ($items | ForEach-Object { $_.Title }) -join ' | '
+}
+
+function Get-OneCWindows {
+    # Every top level window of every 1C process, not just the process
+    # main window: a report opened from the menu becomes a separate
+    # window of the same process, and Get-Process would not show it.
+    $processIds = @(Get-Process |
+        Where-Object { $_.ProcessName -match $ProcessMatch } |
+        ForEach-Object { $_.Id })
+
+    $result = @()
+
+    foreach ($processId in $processIds) {
+
+        $condition = New-Object System.Windows.Automation.PropertyCondition(
+            $AE::ProcessIdProperty, $processId)
+
+        $found = $AE::RootElement.FindAll($TS::Children, $condition)
+
+        for ($i = 0; $i -lt $found.Count; $i++) {
+
+            $element = $found.Item($i)
+            $type = Get-ControlType $element
+
+            if ($type -ne 'ControlType.Window' -and $type -ne 'ControlType.Pane') {
+                continue
+            }
+
+            $handle = [IntPtr]::Zero
+
+            try { $handle = [IntPtr]$element.Current.NativeWindowHandle } catch { }
+
+            if ($handle -eq [IntPtr]::Zero) { continue }
+
+            $result += [pscustomobject]@{
+                Pid = $processId
+                Handle = $handle
+                Title = (Get-ElementName $element)
+                Element = $element
+            }
+        }
+    }
+
+    return $result
+}
+
+function Get-WindowRoots([int]$processId) {
+    # Every top level window of the 1C process. Menus and report forms
+    # may live in separate windows, so searching one window is not
+    # enough.
+    $condition = New-Object System.Windows.Automation.PropertyCondition(
+        $AE::ProcessIdProperty, $processId)
+
+    $found = $AE::RootElement.FindAll($TS::Children, $condition)
+
+    $roots = @()
+
+    for ($i = 0; $i -lt $found.Count; $i++) {
+        $roots += $found.Item($i)
+    }
+
+    return $roots
+}
+
+function Get-Elements($root) {
+    $found = $root.FindAll($TS::Descendants, $TRUE_COND)
+
+    $items = @()
+
+    for ($i = 0; $i -lt $found.Count; $i++) {
+        $items += $found.Item($i)
+    }
+
+    return $items
+}
+
+function Get-ElementName($element) {
+    try {
+        $name = $element.Current.Name
+
+        if ($null -eq $name) {
+            return ''
+        }
+
+        return [string]$name
+    }
+    catch {
+        return ''
+    }
+}
+
+function Get-ControlType($element) {
+    try {
+        return [string]$element.Current.ControlType.ProgrammaticName
+    }
+    catch {
+        return ''
+    }
+}
+
+function Test-Visible($element) {
+    try {
+        return -not $element.Current.IsOffscreen
+    }
+    catch {
+        return $false
+    }
+}
+
+function Invoke-Element($element) {
+    $pattern = $null
+
+    # Menu items in 1C expand submenus; buttons invoke. Try in order of
+    # what the element actually supports instead of guessing by type.
+    try {
+        if ($element.TryGetCurrentPattern(
+                [System.Windows.Automation.ExpandCollapsePattern]::Pattern,
+                [ref]$pattern)) {
+            ([System.Windows.Automation.ExpandCollapsePattern]$pattern).Expand()
+            return 'expand'
+        }
+    }
+    catch { }
+
+    $pattern = $null
+
+    try {
+        if ($element.TryGetCurrentPattern(
+                [System.Windows.Automation.InvokePattern]::Pattern,
+                [ref]$pattern)) {
+            ([System.Windows.Automation.InvokePattern]$pattern).Invoke()
+            return 'invoke'
+        }
+    }
+    catch { }
+
+    $pattern = $null
+
+    try {
+        if ($element.TryGetCurrentPattern(
+                [System.Windows.Automation.SelectionItemPattern]::Pattern,
+                [ref]$pattern)) {
+            ([System.Windows.Automation.SelectionItemPattern]$pattern).Select()
+            return 'select'
+        }
+    }
+    catch { }
+
+    $pattern = $null
+
+    try {
+        if ($element.TryGetCurrentPattern(
+                [System.Windows.Automation.LegacyIAccessiblePattern]::Pattern,
+                [ref]$pattern)) {
+            ([System.Windows.Automation.LegacyIAccessiblePattern]$pattern).DoDefaultAction()
+            return 'legacy'
+        }
+    }
+    catch { }
+
+    # Last resort: a real click in the middle of the element.
+    try {
+        $rect = $element.Current.BoundingRectangle
+
+        if ($rect.Width -gt 0 -and $rect.Height -gt 0) {
+            $x = [int]($rect.Left + $rect.Width / 2)
+            $y = [int]($rect.Top + $rect.Height / 2)
+
+            [void][OneCAgentWin32]::SetCursorPos($x, $y)
+            Start-Sleep -Milliseconds 80
+            [OneCAgentWin32]::mouse_event(
+                [OneCAgentWin32]::MOUSEEVENTF_LEFTDOWN, 0, 0, 0, [UIntPtr]::Zero)
+            [OneCAgentWin32]::mouse_event(
+                [OneCAgentWin32]::MOUSEEVENTF_LEFTUP, 0, 0, 0, [UIntPtr]::Zero)
+
+            return 'click'
+        }
+    }
+    catch { }
+
+    return ''
+}
+
+function Find-ByText($roots, [string]$text, [string[]]$types) {
+    # Exact match first, then prefix, then substring: 1C often appends
+    # an ellipsis or a shortcut to a menu caption.
+    $candidates = @()
+
+    foreach ($root in $roots) {
+        foreach ($element in (Get-Elements $root)) {
+            $name = Get-ElementName $element
+
+            if (-not $name) { continue }
+
+            $type = Get-ControlType $element
+
+            if ($types -and $types.Count -gt 0) {
+                $typeOk = $false
+
+                foreach ($wanted in $types) {
+                    if ($type -eq $wanted) { $typeOk = $true; break }
+                }
+
+                if (-not $typeOk) { continue }
+            }
+
+            $candidates += [pscustomobject]@{
+                Element = $element
+                Name = $name
+                Visible = (Test-Visible $element)
+            }
+        }
+    }
+
+    if ($candidates.Count -eq 0) { return $null }
+
+    $exact = $candidates | Where-Object { $_.Name -eq $text } | Select-Object -First 1
+    if ($exact) { return $exact.Element }
+
+    $prefix = $candidates | Where-Object {
+        $_.Name.StartsWith($text, [StringComparison]::CurrentCultureIgnoreCase)
+    } | Sort-Object { $_.Name.Length } | Select-Object -First 1
+    if ($prefix) { return $prefix.Element }
+
+    $partial = $candidates | Where-Object {
+        $_.Name.IndexOf($text, [StringComparison]::CurrentCultureIgnoreCase) -ge 0
+    } | Where-Object { $_.Visible } | Select-Object -First 1
+    if ($partial) { return $partial.Element }
+
+    $partialHidden = $candidates | Where-Object {
+        $_.Name.IndexOf($text, [StringComparison]::CurrentCultureIgnoreCase) -ge 0
+    } | Select-Object -First 1
+
+    if ($partialHidden) { return $partialHidden.Element }
+
+    return $null
+}
+
+function Wait-ForText($roots, [string]$text, [string[]]$types, [int]$timeoutMs) {
+    $deadline = (Get-Date).AddMilliseconds($timeoutMs)
+
+    while ((Get-Date) -lt $deadline) {
+        $element = Find-ByText $roots $text $types
+
+        if ($element) { return $element }
+
+        Start-Sleep -Milliseconds 250
+    }
+
+    return $null
+}
+
+function Focus-Window([IntPtr]$handle) {
+    if ([OneCAgentWin32]::IsIconic($handle)) {
+        [void][OneCAgentWin32]::ShowWindow($handle, 9)
+        Start-Sleep -Milliseconds 300
+    }
+
+    [void][OneCAgentWin32]::SetForegroundWindow($handle)
+    Start-Sleep -Milliseconds 250
+}
+
+function Click-WindowCenter([IntPtr]$handle) {
+    $rect = New-Object OneCAgentWin32+RECT
+
+    if (-not [OneCAgentWin32]::GetWindowRect($handle, [ref]$rect)) {
+        return
+    }
+
+    $x = [int](($rect.Left + $rect.Right) / 2)
+    $y = [int](($rect.Top + $rect.Bottom) / 2)
+
+    [void][OneCAgentWin32]::SetCursorPos($x, $y)
+    Start-Sleep -Milliseconds 120
+    [OneCAgentWin32]::mouse_event(
+        [OneCAgentWin32]::MOUSEEVENTF_LEFTDOWN, 0, 0, 0, [UIntPtr]::Zero)
+    [OneCAgentWin32]::mouse_event(
+        [OneCAgentWin32]::MOUSEEVENTF_LEFTUP, 0, 0, 0, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 250
+}
+
+function Copy-FromWindow([IntPtr]$handle, [int]$waitMs) {
+    Focus-Window $handle
+
+    if (-not $NoClick) {
+        Click-WindowCenter $handle
+    }
+
+    # The clipboard is cleared first: without this an old clipboard
+    # content would be returned as report data whenever Ctrl+C does not
+    # reach the table, and the caller could not tell the two apart.
+    Set-Clipboard -Value ''
+
+    [System.Windows.Forms.SendKeys]::SendWait('^a')
+    Start-Sleep -Milliseconds 250
+    [System.Windows.Forms.SendKeys]::SendWait('^c')
+    Start-Sleep -Milliseconds $waitMs
+
+    return (Get-Clipboard -Raw)
+}
+
+function Find-ReportWindow($windows, [string]$title) {
+    if ($title) {
+        $match = $windows | Where-Object {
+            $_.Title -like ('*' + $title + '*')
+        } | Select-Object -First 1
+
+        if ($match) { return $match }
+    }
+
+    return ($windows | Select-Object -First 1)
+}
+
+# ---------------------------------------------------------------------
+# Main
+# ---------------------------------------------------------------------
+
+$windows = Get-OneCWindows
 
 if ($Mode -eq 'list') {
     if ($windows.Count -eq 0) {
-        Write-Output 'ERR:no 1C window found'
+        Write-Err 'no_window'
         exit 0
     }
 
@@ -98,79 +432,215 @@ if ($Mode -eq 'list') {
 }
 
 if ($windows.Count -eq 0) {
-    Write-Output 'ERR:no 1C window found'
+    Write-Err 'no_window'
     exit 0
-}
-
-function Format-Windows($items) {
-    ($items | ForEach-Object { $_.Title }) -join ' | '
 }
 
 $target = $null
 
 if ($TitleContains) {
-    $target = $windows |
-        Where-Object { $_.Title -like ('*' + $TitleContains + '*') } |
-        Select-Object -First 1
+    $target = $windows | Where-Object {
+        $_.Title -like ('*' + $TitleContains + '*')
+    } | Select-Object -First 1
+}
 
-    if (-not $target) {
-        Write-Output ('ERR:no 1C window with "' + $TitleContains +
-            '" in title; open windows: ' + (Format-Windows $windows))
+if (-not $target) {
+
+    # The report is not open yet: with a menu path the agent opens it
+    # itself, so it starts from the main 1C window. The same fallback
+    # serves diagnostics, where the tree is needed before any report
+    # exists.
+    if ($Menu -or $Mode -eq 'dump') {
+        $target = $windows | Select-Object -First 1
+    }
+    elseif ($TitleContains) {
+        Write-Err 'no_titled_window' (Format-Titles $windows)
+        exit 0
+    }
+    elseif ($windows.Count -gt 1) {
+        # Guessing here would silently read the wrong report.
+        Write-Err 'several_windows' (Format-Titles $windows)
+        exit 0
+    }
+    else {
+        $target = $windows | Select-Object -First 1
+    }
+}
+
+# ---------------------------------------------------------------------
+# Dump mode: element tree for diagnostics
+# ---------------------------------------------------------------------
+
+if ($Mode -eq 'dump') {
+
+    try {
+        $roots = @(Get-WindowRoots $target.Pid)
+
+        $lines = New-Object System.Collections.Generic.List[string]
+
+        $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+
+        function Walk($element, [int]$depth) {
+
+            if ($lines.Count -ge 3000) { return }
+            if ($depth -gt 14) { return }
+
+            $name = Get-ElementName $element
+            $type = (Get-ControlType $element) -replace '^ControlType\.', ''
+            $autoId = ''
+
+            try { $autoId = [string]$element.Current.AutomationId } catch { }
+
+            $offscreen = ''
+
+            try {
+                if ($element.Current.IsOffscreen) { $offscreen = ' offscreen' }
+            }
+            catch { }
+
+            $lines.Add(('{0}|{1}|{2}|{3}{4}' -f $depth, $type, $name, $autoId, $offscreen))
+
+            $child = $walker.GetFirstChild($element)
+
+            while ($child) {
+                Walk $child ($depth + 1)
+                $child = $walker.GetNextSibling($child)
+            }
+        }
+
+        foreach ($root in $roots) {
+            Walk $root 0
+        }
+
+        $text = ($lines -join "`n")
+
+        $base64 = [Convert]::ToBase64String(
+            [System.Text.Encoding]::UTF8.GetBytes($text))
+
+        Write-Output ('UI:' + $base64)
+        exit 0
+    }
+    catch {
+        Write-Err 'dump_failed' ($_.Exception.Message -replace '[\r\n]+', ' ')
         exit 0
     }
 }
-elseif ($windows.Count -gt 1) {
-    # Guessing here would silently read the wrong report, which is worse
-    # than asking the operator to name the window.
-    Write-Output ('ERR:several 1C windows open, name one of them: ' +
-        (Format-Windows $windows))
-    exit 0
-}
-else {
-    $target = $windows | Select-Object -First 1
-}
+
+# ---------------------------------------------------------------------
+# Copy mode: optionally open the menu, press the form button, copy
+# ---------------------------------------------------------------------
 
 try {
-    if ([OneCAgentWin32]::IsIconic($target.Handle)) {
-        [void][OneCAgentWin32]::ShowWindow($target.Handle, 9)
-        Start-Sleep -Milliseconds 300
-    }
+    if ($Menu) {
 
-    [void][OneCAgentWin32]::SetForegroundWindow($target.Handle)
-    Start-Sleep -Milliseconds 250
+        $roots = @(Get-WindowRoots $target.Pid)
 
-    if (-not $NoClick) {
-        $rect = New-Object OneCAgentWin32+RECT
-        if ([OneCAgentWin32]::GetWindowRect($target.Handle, [ref]$rect)) {
-            $x = [int](($rect.Left + $rect.Right) / 2)
-            $y = [int](($rect.Top + $rect.Bottom) / 2)
-            [void][OneCAgentWin32]::SetCursorPos($x, $y)
-            Start-Sleep -Milliseconds 120
-            [OneCAgentWin32]::mouse_event(
-                [OneCAgentWin32]::MOUSEEVENTF_LEFTDOWN, 0, 0, 0, [UIntPtr]::Zero)
-            [OneCAgentWin32]::mouse_event(
-                [OneCAgentWin32]::MOUSEEVENTF_LEFTUP, 0, 0, 0, [UIntPtr]::Zero)
-            Start-Sleep -Milliseconds 250
+        if ($roots.Count -eq 0) {
+            Write-Err 'no_uia_root'
+            exit 0
         }
+
+        Focus-Window $target.Handle
+
+        $segments = $Menu -split '\|'
+
+        foreach ($segment in $segments) {
+
+            $text = $segment.Trim()
+
+            if (-not $text) { continue }
+
+            $element = Wait-ForText $roots $text @(
+                'ControlType.MenuItem',
+                'ControlType.Button',
+                'ControlType.TabItem',
+                'ControlType.ListItem',
+                'ControlType.TreeItem'
+            ) $TimeoutMs
+
+            if (-not $element) {
+                Write-Err 'menu_item_missing' $text
+                exit 0
+            }
+
+            $action = Invoke-Element $element
+
+            if (-not $action) {
+                Write-Err 'menu_item_stuck' $text
+                exit 0
+            }
+
+            # A submenu is a separate popup window of the same process,
+            # so the root list is refreshed after every step.
+            Start-Sleep -Milliseconds 450
+            $roots = @(Get-WindowRoots $target.Pid)
+        }
+
+        Start-Sleep -Milliseconds $FormWaitMs
+        $roots = @(Get-WindowRoots $target.Pid)
     }
 
-    # Table documents in 1C copy as tab separated text, exactly what the
-    # parser expects.
-    #
-    # The clipboard is cleared first: without this an old clipboard
-    # content would be returned as report data whenever Ctrl+C does not
-    # reach the table, and the caller could not tell the two apart.
-    Set-Clipboard -Value ''
+    $buttonName = $Action
 
-    [System.Windows.Forms.SendKeys]::SendWait('^a')
-    Start-Sleep -Milliseconds 250
-    [System.Windows.Forms.SendKeys]::SendWait('^c')
-    Start-Sleep -Milliseconds $WaitMs
+    $roots = @(Get-WindowRoots $target.Pid)
 
-    $text = Get-Clipboard -Raw
+    $button = $null
+
+    if ($buttonName) {
+        $button = Wait-ForText $roots $buttonName @(
+            'ControlType.Button',
+            'ControlType.Hyperlink',
+            'ControlType.MenuItem'
+        ) 4000
+    }
+
+    if ($button) {
+        [void](Invoke-Element $button)
+
+        # A report is not built instantly: the table has to be filled
+        # before Ctrl+A can select anything.
+        Start-Sleep -Milliseconds $FormWaitMs
+    }
+    elseif ($Action) {
+        # An explicitly configured button that is not found is a
+        # configuration error worth reporting.
+        Write-Err 'form_button_missing' $Action
+        exit 0
+    }
+
+    # The report may have opened in a new window: prefer the window
+    # whose title matches, otherwise the one holding the form button.
+    $fresh = Get-OneCWindows
+
+    $reportWindow = $null
+
+    if ($TitleContains) {
+        $reportWindow = $fresh | Where-Object {
+            $_.Title -like ('*' + $TitleContains + '*')
+        } | Select-Object -First 1
+    }
+
+    if (-not $reportWindow) {
+        # A window that was not there before the menu walk is the report
+        # opened separately from the main window.
+        $reportWindow = $fresh | Where-Object {
+            $_.Handle.ToInt64() -ne $target.Handle.ToInt64()
+        } | Select-Object -First 1
+    }
+
+    if (-not $reportWindow) {
+        $reportWindow = $target
+    }
+
+    if (-not $reportWindow) {
+        Write-Err 'window_lost'
+        exit 0
+    }
+
+    $text = Copy-FromWindow $reportWindow.Handle $WaitMs
 
     if ([string]::IsNullOrWhiteSpace($text)) {
-        Write-Output 'ERR:clipboard is empty after Ctrl+A, Ctrl+C'
+        Write-Err 'clipboard_empty'
         exit 0
     }
 
@@ -181,5 +651,5 @@ try {
 }
 catch {
     $message = $_.Exception.Message -replace '[\r\n]+', ' '
-    Write-Output ('ERR:' + $message)
+    Write-Err 'unexpected' $message
 }

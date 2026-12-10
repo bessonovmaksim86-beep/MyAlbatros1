@@ -41,6 +41,74 @@ public class OneCAgentService {
      *                               или вернул отказ
      */
     public String fetchReport(String title) {
+        return fetchReport(title, null, null);
+    }
+
+    /**
+     * Просит агента открыть отчёт по меню 1С, нажать кнопку
+     * формирования и вернуть текст.
+     *
+     * Путь в меню и подпись кнопки живут в каталоге отчётов, а не в
+     * коде: в разных базах 1С отчёты лежат в разных группах, и
+     * пересобирать программу из-за переезда пункта меню нельзя.
+     *
+     * @param title  часть заголовка окна 1С
+     * @param menu   пункты меню через {@code |}; пусто — открывать не
+     *               нужно, копируется уже открытый отчёт
+     * @param action подпись кнопки формирования; пусто — «Сформировать»
+     * @throws IllegalStateException если агент не настроен, недоступен
+     *                               или вернул отказ
+     */
+    public String fetchReport(String title, String menu, String action) {
+
+        requireReady();
+
+        StringBuilder address = new StringBuilder(properties.baseUrl())
+                .append("/copy?title=")
+                .append(URLEncoder.encode(title == null ? "" : title,
+                        StandardCharsets.UTF_8));
+
+        if (menu != null && !menu.isBlank()) {
+            address.append("&menu=")
+                    .append(URLEncoder.encode(menu.trim(),
+                            StandardCharsets.UTF_8));
+        }
+
+        if (action != null && !action.isBlank()) {
+            address.append("&action=")
+                    .append(URLEncoder.encode(action.trim(),
+                            StandardCharsets.UTF_8));
+        }
+
+        return request(address.toString(), "отчёт");
+    }
+
+    /**
+     * Дерево элементов окна 1С для настройки пути в меню.
+     *
+     * Администратор снимает дерево на машине с 1С и переносит названия
+     * пунктов в каталог отчётов. Без этого путь пришлось бы угадывать.
+     *
+     * @param title часть заголовка окна 1С; пусто — первое окно
+     * @throws IllegalStateException если агент не настроен или недоступен
+     */
+    public String fetchTree(String title) {
+
+        requireReady();
+
+        String address = properties.baseUrl() + "/ui?title="
+                + URLEncoder.encode(title == null ? "" : title,
+                        StandardCharsets.UTF_8);
+
+        return request(address, "дерево элементов");
+    }
+
+    /**
+     * Агент обязан быть настроен до сборки адреса: пустой url дал бы
+     * относительный адрес и ошибку разбора URI вместо понятной
+     * причины.
+     */
+    private void requireReady() {
 
         if (!properties.isReady()) {
             throw new IllegalStateException(
@@ -48,10 +116,17 @@ public class OneCAgentService {
                             + "и включите application.onec-agent.enabled."
             );
         }
+    }
 
-        String address = properties.baseUrl() + "/copy?title="
-                + URLEncoder.encode(title == null ? "" : title,
-                        StandardCharsets.UTF_8);
+    /**
+     * Общий вызов агента: проверка настроек, токен, разбор отказа.
+     *
+     * @param address полный адрес запроса вместе с параметрами
+     * @param what    что просили — для текста ошибки
+     */
+    private String request(String address, String what) {
+
+        requireReady();
 
         HttpRequest.Builder request = HttpRequest.newBuilder()
                 .uri(URI.create(address))
@@ -97,9 +172,9 @@ public class OneCAgentService {
 
             if (body == null || body.isBlank()) {
                 throw new IllegalStateException(
-                        "Агент 1С вернул пустой отчёт: окно 1С открыто, "
-                                + "но данные не скопировались. Откройте "
-                                + "таблицу отчёта и повторите."
+                        "Агент 1С вернул пустой " + what + ": окно 1С "
+                                + "открыто, но данные не скопировались. "
+                                + "Откройте таблицу отчёта и повторите."
                 );
             }
 

@@ -15,6 +15,7 @@ import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -71,7 +72,8 @@ class OneCReportServiceTest {
         when(reportRepository.existsByCodeIgnoreCase(anyString()))
                 .thenReturn(false);
 
-        service.create("znp-month", "1 znp", "znp", "заказы цеха", "5", true);
+        service.create("znp-month", "1 znp", "znp", "заказы цеха",
+                "Отчеты|1 znp", "Сформировать", "5", true);
 
         ArgumentCaptor<OneCReport> saved =
                 ArgumentCaptor.forClass(OneCReport.class);
@@ -81,8 +83,30 @@ class OneCReportServiceTest {
         assertEquals("1 znp", saved.getValue().getTitle());
         assertEquals(OneCReportKind.ZNP, saved.getValue().getParserKind());
         assertEquals("заказы цеха", saved.getValue().getHint());
+        assertEquals("Отчеты|1 znp", saved.getValue().getMenuPath());
+        assertEquals("Сформировать", saved.getValue().getFormAction());
         assertEquals(5, saved.getValue().getSortNo());
         assertTrue(saved.getValue().isEnabled());
+    }
+
+    @Test
+    @DisplayName("Путь в меню приводится к одному разделителю")
+    void normalizesMenuPath() {
+
+        when(reportRepository.existsByCodeIgnoreCase(anyString()))
+                .thenReturn(false);
+
+        service.create("znp", "1 znp", "ZNP", null,
+                "  Отчеты →  1 znp  ", "   ", null, true);
+
+        ArgumentCaptor<OneCReport> saved =
+                ArgumentCaptor.forClass(OneCReport.class);
+
+        verify(reportRepository).save(saved.capture());
+
+        assertEquals("Отчеты|1 znp", saved.getValue().getMenuPath());
+        assertNull(saved.getValue().getFormAction(),
+                "пустая кнопка — не текст, а «по умолчанию»");
     }
 
     @Test
@@ -91,7 +115,7 @@ class OneCReportServiceTest {
 
         when(reportRepository.existsByCodeIgnoreCase("1-znp")).thenReturn(false);
 
-        service.create("  1 ZNP ", "1 znp", "ZNP", null, null, true);
+        service.create("  1 ZNP ", "1 znp", "ZNP", null, null, null, null, true);
 
         ArgumentCaptor<OneCReport> saved =
                 ArgumentCaptor.forClass(OneCReport.class);
@@ -111,7 +135,7 @@ class OneCReportServiceTest {
         when(reportRepository.existsByCodeIgnoreCase("report-4"))
                 .thenReturn(false);
 
-        service.create(null, "приход", "ORDER", null, null, true);
+        service.create(null, "приход", "ORDER", null, null, null, null, true);
 
         ArgumentCaptor<OneCReport> saved =
                 ArgumentCaptor.forClass(OneCReport.class);
@@ -130,7 +154,7 @@ class OneCReportServiceTest {
         IllegalArgumentException exception = assertThrows(
                 IllegalArgumentException.class,
                 () -> service.create("znp", "другой отчёт", "ZNP",
-                        null, null, true)
+                        null, null, null, null, true)
         );
 
         assertTrue(exception.getMessage().contains("уже есть"),
@@ -145,7 +169,8 @@ class OneCReportServiceTest {
     void refusesReportWithoutTitle() {
 
         assertThrows(IllegalArgumentException.class,
-                () -> service.create("x", "   ", "ZNP", null, null, true));
+                () -> service.create("x", "   ", "ZNP", null, null, null,
+                        null, true));
 
         verify(reportRepository, never()).save(any());
     }
@@ -156,7 +181,7 @@ class OneCReportServiceTest {
 
         assertThrows(IllegalArgumentException.class,
                 () -> service.create("x", "отчёт", "СОВЕРШЕННО_ДРУГОЙ",
-                        null, null, true));
+                        null, null, null, null, true));
 
         verify(reportRepository, never()).save(any());
     }
@@ -169,7 +194,7 @@ class OneCReportServiceTest {
 
         when(reportRepository.findById(1L)).thenReturn(Optional.of(report));
 
-        service.update(1L, "ЗНП за месяц", "ZNP", null, "30", true);
+        service.update(1L, "ЗНП за месяц", "ZNP", null, null, null, "30", true);
 
         assertEquals("ЗНП за месяц", report.getTitle());
         assertEquals(30, report.getSortNo());
@@ -199,6 +224,20 @@ class OneCReportServiceTest {
 
         assertThrows(IllegalArgumentException.class,
                 () -> service.update(99L, "название", "ZNP",
-                        null, null, true));
+                        null, null, null, null, true));
+    }
+
+    @Test
+    @DisplayName("Строка каталога для агента отдаётся целиком")
+    void reportOfReturnsMenuPath() {
+
+        OneCReport report = stored(3L, "znp", "1 znp");
+
+        report.setMenuPath("Отчеты|1 znp");
+
+        when(reportRepository.findById(3L)).thenReturn(Optional.of(report));
+
+        assertEquals("Отчеты|1 znp", service.reportOf(3L).getMenuPath());
+        assertNull(service.reportOf(null), "без выбора нет и строки");
     }
 }

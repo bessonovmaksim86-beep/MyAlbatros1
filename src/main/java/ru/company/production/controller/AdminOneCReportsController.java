@@ -9,7 +9,9 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
+import ru.company.production.config.OneCAgentProperties;
 import ru.company.production.entity.OneCReportKind;
+import ru.company.production.service.OneCAgentService;
 import ru.company.production.service.OneCReportService;
 
 /**
@@ -32,6 +34,10 @@ public class AdminOneCReportsController {
 
     private final OneCReportService reportService;
 
+    private final OneCAgentService agentService;
+
+    private final OneCAgentProperties agentProperties;
+
     /** Список каталога и форма нового отчёта. */
     @GetMapping({"", "/"})
     public String index(Model model) {
@@ -39,25 +45,54 @@ public class AdminOneCReportsController {
         model.addAttribute("activePage", "oneCReports");
         model.addAttribute("reports", reportService.all());
         model.addAttribute("kinds", OneCReportKind.values());
+        model.addAttribute("oneCAgentEnabled", agentProperties.isReady());
 
         return "admin/1c-reports";
     }
 
-    /** Новый отчёт: название, разбор, пояснение и порядок. */
+    /**
+     * Дерево элементов окна 1С для настройки пути в меню.
+     *
+     * Названия пунктов меню в разных базах 1С не совпадают, и угадывать
+     * их бессмысленно. Администратор снимает дерево прямо отсюда и
+     * переносит названия в поле пути, не заходя в консоль.
+     */
+    @PostMapping("/ui")
+    public String tree(
+            @RequestParam(name = "title", required = false) String title,
+            RedirectAttributes redirectAttributes
+    ) {
+        try {
+            String tree = agentService.fetchTree(title);
+
+            redirectAttributes.addFlashAttribute("agentTree", tree);
+            redirectAttributes.addFlashAttribute("agentTreeTitle", title);
+        } catch (IllegalArgumentException | IllegalStateException exception) {
+            redirectAttributes.addFlashAttribute(
+                    "errorMessage", exception.getMessage());
+        }
+
+        return "redirect:/admin/1c/reports";
+    }
+
+    /** Новый отчёт: название, разбор, пояснение, путь в меню и порядок. */
     @PostMapping
     public String create(
             @RequestParam(name = "code", required = false) String code,
             @RequestParam(name = "title") String title,
             @RequestParam(name = "parserKind") String parserKind,
             @RequestParam(name = "hint", required = false) String hint,
+            @RequestParam(name = "menuPath", required = false) String menuPath,
+            @RequestParam(name = "formAction", required = false)
+            String formAction,
             @RequestParam(name = "sortNo", required = false) String sortNo,
             @RequestParam(name = "enabled", required = false)
             String enabledFlag,
             RedirectAttributes redirectAttributes
     ) {
         try {
-            reportService.create(code, title, parserKind, hint, sortNo,
-                    enabledFlag != null);
+            reportService.create(code, title, parserKind, hint, menuPath,
+                    formAction, sortNo, enabledFlag != null);
 
             redirectAttributes.addFlashAttribute("successMessage",
                     "Отчёт «" + title.trim() + "» добавлен в каталог");
@@ -69,21 +104,24 @@ public class AdminOneCReportsController {
         return "redirect:/admin/1c/reports";
     }
 
-    /** Правка строки каталога: название и видимость. */
+    /** Правка строки каталога: название, путь в меню и видимость. */
     @PostMapping("/{id}")
     public String update(
             @PathVariable("id") Long id,
             @RequestParam(name = "title") String title,
             @RequestParam(name = "parserKind") String parserKind,
             @RequestParam(name = "hint", required = false) String hint,
+            @RequestParam(name = "menuPath", required = false) String menuPath,
+            @RequestParam(name = "formAction", required = false)
+            String formAction,
             @RequestParam(name = "sortNo", required = false) String sortNo,
             @RequestParam(name = "enabled", required = false)
             String enabledFlag,
             RedirectAttributes redirectAttributes
     ) {
         try {
-            reportService.update(id, title, parserKind, hint, sortNo,
-                    enabledFlag != null);
+            reportService.update(id, title, parserKind, hint, menuPath,
+                    formAction, sortNo, enabledFlag != null);
 
             redirectAttributes.addFlashAttribute("successMessage",
                     "Строка каталога обновлена");

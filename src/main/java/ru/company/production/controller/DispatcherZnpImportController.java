@@ -13,6 +13,7 @@ import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 import ru.company.production.config.OneCAgentProperties;
 import ru.company.production.entity.AppUser;
+import ru.company.production.entity.OneCReport;
 import ru.company.production.entity.OneCReportKind;
 import ru.company.production.entity.ZnpImportKind;
 import ru.company.production.repository.UserRepository;
@@ -93,15 +94,22 @@ public class DispatcherZnpImportController {
      *
      * Название обязательно: агент ищет окно 1С по заголовку, и без
      * названия он не знает, какую из открытых таблиц копировать.
+     *
+     * Если у отчёта задан путь в меню, агент сначала открывает отчёт
+     * сам: проходит пункты меню, нажимает кнопку формирования и только
+     * потом копирует таблицу. Путь и кнопка живут в каталоге отчётов,
+     * поэтому новый отчёт 1С подключается без пересборки программы.
      */
     @PostMapping("/paste-from-1c")
     public String pasteFromOneC(
             @RequestParam(name = "reportId", required = false) Long reportId,
             RedirectAttributes redirectAttributes
     ) {
-        String reportTitle = reportService.titleOf(reportId);
+        OneCReport report = reportService.reportOf(reportId);
 
-        if (reportTitle == null || reportTitle.isBlank()) {
+        if (report == null
+                || report.getTitle() == null
+                || report.getTitle().isBlank()) {
             redirectAttributes.addFlashAttribute(
                     "errorMessage",
                     "Выберите отчёт в списке: агент ищет окно 1С по его "
@@ -112,8 +120,14 @@ public class DispatcherZnpImportController {
             return "redirect:/dispatcher/znp-import";
         }
 
+        String reportTitle = report.getTitle().trim();
+
         try {
-            String text = agentService.fetchReport(reportTitle);
+            String text = agentService.fetchReport(
+                    reportTitle,
+                    report.getMenuPath(),
+                    report.getFormAction()
+            );
 
             ZnpImportService.ImportSummary summary =
                     importService.importText(text, reportTitle);
