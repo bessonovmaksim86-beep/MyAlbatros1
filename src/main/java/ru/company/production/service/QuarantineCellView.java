@@ -85,6 +85,17 @@ public record QuarantineCellView(
         return record.getFinalScrapNote();
     }
 
+    /**
+     * Место, указанное группе при проверке (V117).
+     *
+     * Колонка «Место» в перечне одна: у ячейки, которую из изолятора
+     * ещё не выносили, места перемещения нет, и строка показывает адрес
+     * из группы брака — тот, по которому её положили.
+     */
+    public String getGroupPlaceLabel() {
+        return record.getPlaceLabel();
+    }
+
     /** Цвет плашки исхода — тот же, что в реестре брака. */
     public String getDecisionBadgeClass() {
         return record.group().getDecisionBadgeClass();

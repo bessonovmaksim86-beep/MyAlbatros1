@@ -30,6 +30,13 @@ import java.util.List;
 @RequiredArgsConstructor
 public class PendingDefectService {
 
+    /*
+     * Длина места хранения: та же колонка VARCHAR(50), что у
+     * перемещения из изолятора (V113) и у группы брака (V117) — адрес
+     * хранения один и тот же реквизит во всех трёх местах.
+     */
+    private static final int PLACE_MAX_LENGTH = 50;
+
     private final PendingDefectRepository pendingDefectRepository;
     private final ProductSerialRepository serialRepository;
     private final QuarantineTransferRepository transferRepository;
@@ -208,6 +215,32 @@ public class PendingDefectService {
                                              DefectConfirmed decision,
                                              String comment,
                                              AppUser user) {
+
+        /*
+         * Вердикт без адреса: им пользуются автоматические решения
+         * (возврат с контроля кладёт позицию в изолятор сам), где
+         * конкретного стеллажа контролёр не называл. Человек обязан
+         * указать место — для него есть перегрузка с place.
+         */
+        return applyDefectDecision(defectId, decision, comment, null, user);
+    }
+
+    /**
+     * То же решение, но с местом хранения (V117).
+     *
+     * Адрес спрашивают у контролёра вместе с вердиктом: вердикт и есть
+     * тот момент, когда позицию несут в изолятор, — позже вспомнить,
+     * куда её положили, уже некому.
+     *
+     * @param place стеллаж и полка, куда ложат позицию; пусто — только
+     *              у автоматических вердиктов
+     */
+    @Transactional
+    public PendingDefect applyDefectDecision(Long defectId,
+                                             DefectConfirmed decision,
+                                             String comment,
+                                             String place,
+                                             AppUser user) {
         PendingDefect defect = pendingDefectRepository.findById(defectId)
                 .orElseThrow(() -> new IllegalStateException(
                         "Заявка на отбраковку не найдена: " + defectId
@@ -216,6 +249,17 @@ public class PendingDefectService {
         if (!defect.isPending()) {
             throw new IllegalStateException(
                     "Заявка уже решена: " + defect.getFullNumber()
+            );
+        }
+
+        String placeText = place == null || place.isBlank()
+                ? null
+                : place.trim();
+
+        if (placeText != null && placeText.length() > PLACE_MAX_LENGTH) {
+            throw new IllegalStateException(
+                    "Место длиннее " + PLACE_MAX_LENGTH + " символов — "
+                            + "укажите короче, например «А-3/2»"
             );
         }
 
@@ -231,7 +275,7 @@ public class PendingDefectService {
 
         PendingDefect saved = pendingDefectRepository.save(defect);
 
-        moveToQuarantine(saved, user, now);
+        moveToQuarantine(saved, user, now, placeText);
 
         /*
          * Снятие ЗНП — домен цеха и склада, поэтому живёт в
@@ -250,10 +294,16 @@ public class PendingDefectService {
      * несёт и дефект, и вывод контроллера: паспорт ячейки обязан показать
      * оба, иначе решение «дефект не подтверждён» выглядело бы как
      * перемещение без основания.
+     *
+     * Место (V117) ложится на строку перемещения тем же реквизитом, что
+     * и у выноса из изолятора на склад (V113): у позиции, принятой
+     * складом, адрес уже не спрашивают — его указали, когда её сюда
+     * клали.
      */
     private void moveToQuarantine(PendingDefect defect,
                                   AppUser user,
-                                  LocalDateTime moment) {
+                                  LocalDateTime moment,
+                                  String place) {
 
         String reason = defectReasonLabel(defect);
 
@@ -263,6 +313,7 @@ public class PendingDefectService {
         transfer.setProductClassifier(defect.getProductClassifier());
         transfer.setReceivingBatch(defect.getReceivingBatch());
         transfer.setReason(reason);
+        transfer.setPlace(place);
         transfer.setTransferredBy(user);
         transfer.setTransferredAt(moment);
         transfer.setAccepted(false);
@@ -277,8 +328,26 @@ public class PendingDefectService {
                 defect.getReceivingBatch(),
                 user,
                 moment,
-                reason
+                quarantineNote(reason, place)
         );
+    }
+
+    /**
+     * Строка паспорта: причина и место (V117).
+     *
+     * Место дописывают в ту же строку, что и причину: отдельной колонки
+     * у события нет, а событие перемещения в изолятор без адреса не
+     * отвечает на главный вопрос — где позицию искать.
+     */
+    private static String quarantineNote(String reason, String place) {
+
+        if (place == null) {
+            return reason;
+        }
+
+        return reason == null || reason.isBlank()
+                ? "место: " + place
+                : reason + " · место: " + place;
     }
 
     /**

@@ -570,6 +570,7 @@ public class InputControlController {
 
             group.setDefectCellsText(String.join("\n", saved.numbers()));
             group.setDefectAll(saved.group().isDefectAll());
+            group.setPlace(saved.group().getPlace());
             group.setDecision(saved.group().getDecision() == null
                     ? null
                     : saved.group().getDecision().name());

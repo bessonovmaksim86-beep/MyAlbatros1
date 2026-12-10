@@ -138,13 +138,21 @@ public class PendingDefectsController {
      * подписи для анализа брака, поэтому направление сервер не спрашивает.
      * Комментарий обязателен по смыслу раздела, но не по базе: паспорт
      * обязан объяснить, почему ячейку признали годной или нет.
+     *
+     * Место хранения обязательно (V117): вердикт и есть то перемещение
+     * в изолятор, которое обязано быть с адресом.
      */
     @PostMapping("/decide")
     public String decide(@RequestParam("defectId") Long defectId,
                          @RequestParam("decision") String decision,
                          @RequestParam(name = "comment", required = false) String comment,
+                         @RequestParam(name = "place", required = false) String place,
                          Authentication authentication,
                          RedirectAttributes redirectAttributes) {
+
+        String placeText = place == null || place.isBlank()
+                ? null
+                : place.trim();
 
         DefectConfirmed chosen;
 
@@ -159,11 +167,27 @@ public class PendingDefectsController {
             return "redirect:/pending-defects/list?tab=" + TAB_PENDING;
         }
 
+        /*
+         * Пустое место отклоняют до обращения к сервису: иначе заявка
+         * оказалась бы решённой без реквизита хранения, а повторный
+         * вердикт той же заявки уже невозможен.
+         */
+        if (placeText == null) {
+            redirectAttributes.addFlashAttribute(
+                    "errorMessage",
+                    "Укажите место в изоляторе брака — стеллаж и полку, "
+                            + "куда ляжет эта позиция"
+            );
+
+            return "redirect:/pending-defects/list?tab=" + TAB_PENDING;
+        }
+
         try {
             PendingDefect defect = pendingDefectService.applyDefectDecision(
                     defectId,
                     chosen,
                     comment,
+                    placeText,
                     currentUser(authentication));
 
             redirectAttributes.addFlashAttribute(
@@ -171,6 +195,7 @@ public class PendingDefectsController {
                     defect.getFullNumber() + ": "
                             + chosen.getDisplayName().toLowerCase()
                             + ", ячейка передана складу изолятора"
+                            + " · место: " + placeText
             );
         } catch (IllegalStateException e) {
             redirectAttributes.addFlashAttribute("errorMessage",

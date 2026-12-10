@@ -685,17 +685,20 @@
                                         </td>
 
                                         <!--
-                                            Место заполняется при
+                                            Место заполняют при
                                             перемещении на склад (V113).
                                             У ячейки, которая ещё лежит
-                                            в изоляторе, места нет — её
-                                            показывают прочерком.
+                                            в изоляторе, своего адреса
+                                            нет — показывают место,
+                                            указанное группе при
+                                            проверке (V117); если и его
+                                            нет, прочерк.
                                         -->
                                         <td class="mono"
                                             th:text="${transferPlaces != null
                                                 and transferPlaces.containsKey(cell.fullNumber)
                                                 ? transferPlaces.get(cell.fullNumber)
-                                                : '—'}">
+                                                : cell.groupPlaceLabel}">
                                             —
                                         </td>
 

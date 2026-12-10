@@ -252,10 +252,58 @@ public class OneCOrderImportParser {
      */
     private ParsedOrderImport parseText(byte[] bytes) {
 
+        return parseLines(
+                textLines(decode(bytes).split("\r\n|\n|\r")), "выгрузка");
+    }
+
+    /**
+     * Разбирает данные, вставленные из буфера обмена.
+     *
+     * Оператор копирует табличный документ отчёта прямо из окна 1С, и
+     * буфер отдаёт те же строки с табуляцией, что и текстовая выгрузка,
+     * — поэтому разбор общий. Отличается только то, что кодировку
+     * угадывать не нужно: браузер принёс текст уже декодированным.
+     */
+    public ParsedOrderImport parseText(String text) {
+
+        if (text == null || text.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Поле пустое: скопируйте данные отчёта из 1С и вставьте "
+                            + "их сюда (Ctrl+V)"
+            );
+        }
+
+        List<Line> lines = textLines(
+                text.replace("\r\n", "\n").replace('\r', '\n')
+                        .split("\n", -1));
+
+        ParsedOrderImport parsed = parseLines(lines, PASTED_SOURCE);
+
+        if (parsed.rows().isEmpty()) {
+            throw new IllegalArgumentException(
+                    "В вставленных данных не найдено ни одной позиции. "
+                            + "Позиция — строка «Поступление товаров и услуг "
+                            + "… от …» с напечатанными под ней наименованиями: "
+                            + "проверьте, что скопирован отчёт по поступлениям, "
+                            + "а не «ЗНП»."
+            );
+        }
+
+        return parsed;
+    }
+
+    /** Подпись источника вставки: в буфере нет имён листов. */
+    private static final String PASTED_SOURCE = "вставка из буфера обмена";
+
+    /**
+     * Строки текстовой выгрузки или вставки: текст строки и количество.
+     */
+    private static List<Line> textLines(String[] rawLines) {
+
         List<Line> lines = new ArrayList<>();
         int number = 0;
 
-        for (String line : decode(bytes).split("\r\n|\n|\r")) {
+        for (String line : rawLines) {
 
             number++;
 
@@ -300,7 +348,7 @@ public class OneCOrderImportParser {
             lines.add(new Line(number, normalize(text), quantity));
         }
 
-        return parseLines(lines, "выгрузка");
+        return lines;
     }
 
     /**

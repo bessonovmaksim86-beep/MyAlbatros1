@@ -118,6 +118,270 @@
                 </div>
             </section>
 
+            <!--
+                РАЗБОР ПОЗИЦИИ ПО НАПРАВЛЕНИЯМ ПЕРЕМЕЩЕНИЯ.
+
+                Отдельная форма, а не поля внутри основной: основная
+                пишет строку журнала, эта — распределяет её количество
+                и готовит документы в 1С. Вложенные формы HTML не
+                допускает, поэтому блок стоит под формой, а не внутри.
+
+                Направления брака (изолятор, возврат поставщику,
+                окончательный) в 1С едут одним документом: у
+                перемещения один склад-получатель, и весь брак лежит
+                в изоляторе. Годное идёт вторым документом — на склад.
+                Отсюда и два документа из одной заявки.
+            -->
+            <section class="card">
+
+                <div class="card-head">
+
+                    <div>
+
+                        <h2>Разбор позиции и перемещение в 1С</h2>
+
+                        <small>
+                            Сколько из количества по документу годно и
+                            сколько в брак. Годное оформляется
+                            перемещением на склад, весь брак —
+                            перемещением в изолятор брака
+                        </small>
+
+                    </div>
+                </div>
+
+                <div class="card-body">
+
+                    <form th:action="@{/input-control/components/onec/{id}/moves(id=${editing.id})}"
+                          method="post"
+                          class="bvk-journal-form">
+
+                        <input th:if="${_csrf != null}"
+                               type="hidden"
+                               th:name="${_csrf.parameterName}"
+                               th:value="${_csrf.token}">
+
+                        <div class="bvk-journal-form__grid">
+
+                            <div class="bvk-journal-form__field">
+
+                                <label for="moveGood">
+                                    На склад (годное)
+                                </label>
+
+                                <input type="number"
+                                       id="moveGood"
+                                       name="GOOD"
+                                       min="0"
+                                       step="1"
+                                       th:value="${moveGood}"
+                                       placeholder="0">
+                            </div>
+
+                            <div class="bvk-journal-form__field">
+
+                                <label for="moveIsolator">
+                                    В изолятор брака
+                                </label>
+
+                                <input type="number"
+                                       id="moveIsolator"
+                                       name="ISOLATOR"
+                                       min="0"
+                                       step="1"
+                                       th:value="${moveIsolator}"
+                                       placeholder="0">
+                            </div>
+
+                            <div class="bvk-journal-form__field">
+
+                                <label for="moveReturn">
+                                    Возврат поставщику
+                                </label>
+
+                                <input type="number"
+                                       id="moveReturn"
+                                       name="SUPPLIER_RETURN"
+                                       min="0"
+                                       step="1"
+                                       th:value="${moveReturn}"
+                                       placeholder="0">
+                            </div>
+
+                            <div class="bvk-journal-form__field">
+
+                                <label for="moveFinalScrap">
+                                    Окончательный брак
+                                </label>
+
+                                <input type="number"
+                                       id="moveFinalScrap"
+                                       name="FINAL_SCRAP"
+                                       min="0"
+                                       step="1"
+                                       th:value="${moveFinalScrap}"
+                                       placeholder="0">
+                            </div>
+                        </div>
+
+                        <p class="bvk-journal-form__hint">
+                            Сумма разбора не должна превышать количество
+                            по сопроводительному документу:
+                            <span th:text="${editing.totalQuantity != null
+                                    ? editing.totalQuantity : 'не указано'}">
+                                9
+                            </span>
+                        </p>
+
+                        <div class="page-head-actions">
+
+                            <button type="submit"
+                                    class="btn secondary">
+                                Сохранить разбор
+                            </button>
+                        </div>
+                    </form>
+
+                    <!--
+                        История распределения и оформленных документов.
+                        Она нужна, чтобы контролёр отличал «я это уже
+                        оформлял» от «надо оформить»: повторный
+                        документ перемещения в 1С замечают не сразу,
+                        а при расхождении остатков.
+                    -->
+                    <div th:if="${!#lists.isEmpty(moves)}"
+                         style="margin-top: 18px;">
+
+                        <table class="table">
+
+                            <thead>
+                            <tr>
+                                <th>Направление</th>
+                                <th>Количество</th>
+                                <th>Внесён</th>
+                            </tr>
+                            </thead>
+
+                            <tbody>
+                            <tr th:each="move : ${moves}">
+                                <td th:text="${move.destinationName}">
+                                    В изолятор брака
+                                </td>
+                                <td th:text="${move.quantity}">3</td>
+                                <td th:text="${move.creatorName}">
+                                    Иванов И. И.
+                                </td>
+                            </tr>
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <div class="alert danger"
+                         th:if="${#lists.isEmpty(moveTasks) and editing.processedAt != null}">
+
+                        Заявка проведена, а документов перемещения нет.
+                        Сохраните разбор и нажмите «Провести и
+                        оформить в 1С» — история оформлений появится здесь.
+
+                    </div>
+
+                    <div th:if="${!#lists.isEmpty(moveTasks)}"
+                         style="margin-top: 18px;">
+
+                        <table class="table">
+
+                            <thead>
+                            <tr>
+                                <th>Документ</th>
+                                <th>Склад получатель</th>
+                                <th>Количество</th>
+                                <th>Режим</th>
+                                <th>Состояние</th>
+                            </tr>
+                            </thead>
+
+                            <tbody>
+                            <tr th:each="task : ${moveTasks}">
+                                <td>Перемещение товаров</td>
+                                <td th:text="${task.warehouseTo}">
+                                    Изолятор брака
+                                </td>
+                                <td th:text="${task.quantity}">3</td>
+                                <td th:text="${task.postDocument
+                                        ? 'записать и провести'
+                                        : 'только записать'}">
+                                    только записать
+                                </td>
+                                <td>
+                                    <span th:if="${task.status == 'FORMED'}">
+                                        подготовлен
+                                    </span>
+                                    <span th:if="${task.status == 'COPIED'}">
+                                        перенесён в 1С
+                                    </span>
+                                    <span th:if="${task.status == 'CONFIRMED'}">
+                                        оформлен
+                                    </span>
+                                    <span th:if="${task.status == 'ERROR'}">
+                                        ошибка
+                                    </span>
+                                </td>
+                            </tr>
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <!--
+                        Проведение и формирование документов — одним
+                        нажатием. Отдельно отмечать контроль и отдельно
+                        оформлять перемещение значило бы дать забытьть
+                        одно из двух.
+                    -->
+                    <div class="page-head-actions" style="margin-top: 18px;">
+
+                        <form th:action="@{/input-control/components/onec/{id}/form(id=${editing.id})}"
+                              method="post"
+                              th:if="${editing.processedAt == null}">
+
+                            <input th:if="${_csrf != null}"
+                                   type="hidden"
+                                   th:name="${_csrf.parameterName}"
+                                   th:value="${_csrf.token}">
+
+                            <input type="hidden" name="process" value="true">
+
+                            <button type="submit"
+                                    class="btn primary"
+                                    onclick="return confirm(
+                                        'Провести заявку и подготовить документы перемещения в 1С?');">
+                                Провести и оформить в 1С
+                            </button>
+                        </form>
+
+                        <form th:action="@{/input-control/components/onec/{id}/form(id=${editing.id})}"
+                              method="post"
+                              th:unless="${editing.processedAt == null}">
+
+                            <input th:if="${_csrf != null}"
+                                   type="hidden"
+                                   th:name="${_csrf.parameterName}"
+                                   th:value="${_csrf.token}">
+
+                            <button type="submit"
+                                    class="btn primary">
+                                Подготовить документы заново
+                            </button>
+                        </form>
+
+                        <a class="btn secondary"
+                           th:href="@{/input-control/components/onec/{id}/transfer(id=${editing.id})}">
+                            Перенести в 1С
+                        </a>
+                    </div>
+
+                </div>
+            </section>
+
         </div>
     </main>
 </div>

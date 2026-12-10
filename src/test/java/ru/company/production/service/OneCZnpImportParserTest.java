@@ -482,4 +482,208 @@ class OneCZnpImportParserTest {
                 "изделие из подсборок подсказывает сборку ячеек из подсборок");
         assertTrue(parsed.hasGroupHints());
     }
+
+    // === Вставка из буфера обмена ==================================
+
+    /*
+     * Оператор копирует табличный документ из окна 1С, и буфер отдаёт
+     * те же колонки, что и лист, — разделённые табуляцией. Разбор у
+     * вставки общий с листом, поэтому тесты держат два свойства:
+     * одинаковый результат на одинаковых данных (иначе вставка тихо
+     * даёт другую очередь, чем файл) и определение колонок по
+     * содержимому (в буфере заголовка может не быть вовсе).
+     */
+
+    /**
+     * Строка вставки: колонки на тех же местах, что в листе.
+     *
+     * @param label    текст колонки номеров
+     * @param quantity текст колонки количества; {@code null} — пусто
+     */
+    private static String pasteLine(String label, String quantity) {
+
+        StringBuilder line = new StringBuilder();
+
+        for (int c = 0; c <= NUMBER_COLUMN; c++) {
+
+            if (c > 0) {
+                line.append('\t');
+            }
+
+            if (c == NUMBER_COLUMN) {
+                line.append(label == null ? "" : label);
+            } else if (c == QUANTITY_COLUMN && quantity != null) {
+                line.append(quantity);
+            }
+        }
+
+        return line.toString();
+    }
+
+    /** Вставка с заголовком колонок, как его печатает 1С. */
+    private static String pasteWithHeader(String... lines) {
+
+        StringBuilder text = new StringBuilder(
+                pasteLine(NUMBER_HEADER, "Количество"));
+
+        for (String line : lines) {
+            text.append('\n').append(line);
+        }
+
+        return text.toString();
+    }
+
+    @Test
+    @DisplayName("вставка читает блок как один заказ")
+    void readsPastedBlock() {
+
+        List<OneCZnpImportRow> rows = parser.parseText(pasteWithHeader(
+                pasteLine("0000007989", "2"),
+                pasteLine("Блок комбинированный БУЭП-2 468369.012-01-КС", null),
+                pasteLine("Изм.7", null),
+                pasteLine("Нет", null)
+        )).rows();
+
+        assertEquals(1, rows.size());
+        assertEquals("0000007989", rows.get(0).orderNumber());
+        assertEquals("Блок комбинированный БУЭП-2 468369.012-01-КС",
+                rows.get(0).productLabel());
+        assertEquals("Изм.7", rows.get(0).changeLabel());
+        assertNull(rows.get(0).parentNumber());
+        assertEquals(0, new BigDecimal("2")
+                .compareTo(rows.get(0).quantity()));
+    }
+
+    @Test
+    @DisplayName("вставка берёт родителя из строки блока")
+    void keepsParentFromPastedBlock() {
+
+        List<OneCZnpImportRow> rows = parser.parseText(pasteWithHeader(
+                pasteLine("0000007710", "2"),
+                pasteLine("Заказ на производство 0000007700 "
+                        + "от 12.10.2026 12:49:34", null),
+                pasteLine("Датчик ДП-3 1234.567-02", null),
+                pasteLine("Изм.1", null)
+        )).rows();
+
+        assertEquals(1, rows.size());
+        assertEquals("0000007710", rows.get(0).orderNumber());
+        assertEquals("0000007700", rows.get(0).parentNumber());
+    }
+
+    @Test
+    @DisplayName("вставка формата B разводит заказ и родителя по порядку")
+    void readsPastedFormatB() {
+
+        List<OneCZnpImportRow> rows = parser.parseText(pasteWithHeader(
+                pasteLine("Заказ на производство 0000007711 "
+                        + "от 12.10.2026 12:49:34", "1"),
+                pasteLine("Заказ на производство 0000007700 "
+                        + "от 12.10.2026 12:49:34", null),
+                pasteLine("Сборка ЯПР56", null),
+                pasteLine("Заказ на производство 0000007712 "
+                        + "от 12.10.2026 12:49:34", "3"),
+                pasteLine("Датчик 121200022", null)
+        )).rows();
+
+        assertEquals(2, rows.size());
+        assertEquals("0000007711", rows.get(0).orderNumber());
+        assertEquals("0000007700", rows.get(0).parentNumber());
+        /*
+         * Второй блок без второй ссылки — заказ верхнего уровня: ссылка
+         * следующего блока не обязана становиться его родителем, иначе
+         * всё дерево съехало бы на уровень.
+         */
+        assertEquals("0000007712", rows.get(1).orderNumber());
+        assertNull(rows.get(1).parentNumber());
+    }
+
+    @Test
+    @DisplayName("вставка и файл дают одинаковые строки")
+    void pasteMatchesFile() throws IOException {
+
+        String number = "0000007710";
+        String pointer = "Заказ на производство 0000007700 "
+                + "от 12.10.2026 12:49:34";
+        String product = "Датчик ДП-3 1234.567-02";
+        String change = "Изм.4";
+        String extra = "Сборка ЯК10 468347.009";
+        String quantity = "7";
+
+        List<OneCZnpImportRow> fromFile = single(
+                number, pointer, product, change, extra, quantity);
+
+        List<OneCZnpImportRow> fromPaste = parser.parseText(pasteWithHeader(
+                pasteLine(number, quantity),
+                pasteLine(pointer, null),
+                pasteLine(product, null),
+                pasteLine(change, null),
+                pasteLine(extra, null)
+        )).rows();
+
+        assertEquals(1, fromFile.size());
+        assertEquals(1, fromPaste.size());
+
+        OneCZnpImportRow file = fromFile.get(0);
+        OneCZnpImportRow pasted = fromPaste.get(0);
+
+        assertEquals(file.orderNumber(), pasted.orderNumber());
+        assertEquals(file.parentNumber(), pasted.parentNumber());
+        assertEquals(file.productLabel(), pasted.productLabel());
+        assertEquals(file.changeLabel(), pasted.changeLabel());
+        assertEquals(file.extraLabel(), pasted.extraLabel());
+        assertEquals(0, file.quantity().compareTo(pasted.quantity()));
+    }
+
+    @Test
+    @DisplayName("вставка без заголовка находит колонку по номерам")
+    void findsNumberColumnWithoutHeader() {
+
+        /*
+         * При копировании части таблицы заголовок часто не захватывают.
+         * Колонка тогда определяется по числу строк, похожих на номер
+         * заказа: слева от неё в буфере пустые колонки группировок, и
+         * брать первую непустую ячейку значило бы читать не то.
+         */
+        List<OneCZnpImportRow> rows = parser.parseText(String.join("\n",
+                pasteLine("0000007710", "2"),
+                pasteLine("Датчик ДП-3 1234.567-02", null),
+                pasteLine("Изм.1", null)
+        )).rows();
+
+        assertEquals(1, rows.size());
+        assertEquals("0000007710", rows.get(0).orderNumber());
+        assertEquals("Датчик ДП-3 1234.567-02", rows.get(0).productLabel());
+    }
+
+    @Test
+    @DisplayName("пустая вставка отклоняется внятно")
+    void rejectsBlankPaste() {
+
+        IllegalArgumentException exception = assertThrows(
+                IllegalArgumentException.class,
+                () -> parser.parseText("   ")
+        );
+
+        assertTrue(exception.getMessage().contains("вставьте"),
+                "отказ обязан подсказывать, что именно сделать: "
+                        + exception.getMessage());
+    }
+
+    @Test
+    @DisplayName("вставка без номеров заказов отклоняется")
+    void rejectsPasteWithoutOrderNumbers() {
+
+        IllegalArgumentException exception = assertThrows(
+                IllegalArgumentException.class,
+                () -> parser.parseText(pasteWithHeader(
+                        pasteLine("Поступление товаров и услуг 00000001157", null),
+                        pasteLine("Труба 14х1,5", "10")
+                ))
+        );
+
+        assertTrue(exception.getMessage().contains("номером заказа"),
+                "отказ обязан называть причину: "
+                        + exception.getMessage());
+    }
 }

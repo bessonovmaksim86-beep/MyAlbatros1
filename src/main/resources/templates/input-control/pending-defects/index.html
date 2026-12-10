@@ -463,9 +463,25 @@
                                                placeholder="Комментарий контроллера"
                                                aria-label="Комментарий контроллера">
 
+                                        <!--
+                                            Место в изоляторе (V117): адрес
+                                            складывают туда, куда позицию
+                                            кладут этим вердиктом. Реквизит
+                                            тот же, что у выноса на склад
+                                            (V113) и у группы брака (V117),
+                                            поэтому колонка «Место» в
+                                            изоляторе одна.
+                                        -->
+                                        <input type="text"
+                                               name="place"
+                                               maxlength="50"
+                                               class="bvk-defect-table__comment"
+                                               placeholder="Место: стеллаж, полка"
+                                               aria-label="Место в изоляторе брака"
+                                               required>
+
                                         <button type="submit"
-                                                class="btn primary compact"
-                                                formnovalidate>
+                                                class="btn primary compact">
 
                                             В изолятор брака
                                         </button>

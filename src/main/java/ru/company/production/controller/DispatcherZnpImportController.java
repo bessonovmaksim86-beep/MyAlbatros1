@@ -12,8 +12,10 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 import ru.company.production.entity.AppUser;
+import ru.company.production.entity.OneCReportKind;
 import ru.company.production.entity.ZnpImportKind;
 import ru.company.production.repository.UserRepository;
+import ru.company.production.service.OneCReportService;
 import ru.company.production.service.ZnpImportService;
 
 import java.util.LinkedHashMap;
@@ -49,19 +51,67 @@ public class DispatcherZnpImportController {
     private final ZnpImportService importService;
     private final UserRepository userRepository;
 
+    /** Каталог отчётов 1С: названия выбора и подписи партий. */
+    private final OneCReportService reportService;
+
     /**
      * Страница загрузки выгрузки.
      *
      * Счётчик необработанных строк берётся из {@code DispatcherViewAdvice}:
      * он нужен и боковому меню, и этой странице, и просить его дважды
      * значило бы расходиться в цифре при первой же правке отбора.
+     *
+     * Список отчётов — из каталога админки: оператор копирует данные из
+     * сохранённого отчёта 1С и выбирает именно его название, поэтому
+     * названия не зашиты в страницу.
      */
     @GetMapping({"", "/"})
     public String upload(Model model) {
 
         model.addAttribute("activePage", "znpImport");
+        model.addAttribute("reports",
+                reportService.enabledOf(OneCReportKind.ZNP));
 
         return "dispatcher/znp-import/upload";
+    }
+
+    /**
+     * Вставка данных из буфера обмена и разбор их в буфер очереди.
+     *
+     * Тот же разбор и то же занесение, что у файла: оператор берёт
+     * данные из отчёта 1С копированием, когда сохранять книгу некуда.
+     * Причина отказа возвращает на страницу загрузки с сохранённой
+     * вставкой — переписывать десятки строк после ошибки в названии
+     * отчёта никто не будет, и вставка пропала бы зря.
+     */
+    @PostMapping("/paste")
+    public String paste(
+            @RequestParam(name = "text", required = false) String text,
+            @RequestParam(name = "reportId", required = false) Long reportId,
+            RedirectAttributes redirectAttributes
+    ) {
+        String reportTitle = reportService.titleOf(reportId);
+
+        try {
+            ZnpImportService.ImportSummary summary =
+                    importService.importText(text, reportTitle);
+
+            redirectAttributes.addFlashAttribute(
+                    "successMessage", summary.message()
+            );
+        } catch (
+                IllegalArgumentException
+                | IllegalStateException exception
+        ) {
+            redirectAttributes.addFlashAttribute(
+                    "errorMessage", exception.getMessage()
+            );
+            redirectAttributes.addFlashAttribute("pastedText", text);
+
+            return "redirect:/dispatcher/znp-import";
+        }
+
+        return "redirect:/dispatcher/znp-import/buffer";
     }
 
     /**

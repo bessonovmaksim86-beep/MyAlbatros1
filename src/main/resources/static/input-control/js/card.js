@@ -121,6 +121,7 @@
             stack: document.getElementById('bvkGroupReasons_' + index),
             custom: document.getElementById('bvkGroupCustom_' + index),
             customText: document.getElementById('bvkGroupCustomText_' + index),
+            place: document.getElementById('bvkGroupPlace_' + index),
             final: document.getElementById('bvkGroupFinal_' + index),
             finalNote: document.getElementById('bvkGroupFinalNote_' + index),
             finalReason: document.getElementById('bvkGroupFinalReason_' + index)
@@ -400,8 +401,21 @@
 
         const problems = [];
 
+        /*
+         * Место просят у тех групп, что остаются на предприятии
+         * (V117): ячейку кладут на конкретный стеллаж и полку, и без
+         * записи её искали бы по всему изолятору. Возврат поставщику
+         * места не требует — позицию не хранят.
+         */
+        const missingPlace = decision === 'QUARANTINE'
+            && (!field.place || !field.place.value.trim());
+
         if (foreign.length) {
             problems.push('не из партии: ' + foreign.join(', '));
+        }
+
+        if (missingPlace) {
+            problems.push('не указано место в изоляторе брака');
         }
 
         if (conflicting.size) {
@@ -669,6 +683,15 @@
 
         field.text.addEventListener('input', () => renderGroup(group));
 
+        /*
+         * Место группы (V117) — обычный текст: подсветка «не указано
+         * место» должна гаснуть сразу, как только контролёр его
+         * вписал, а не после нового ввода номеров.
+         */
+        if (field.place) {
+            field.place.addEventListener('input', () => renderGroup(group));
+        }
+
         bindAllCellsSwitch(group);
         restoreChain(group);
         syncReasons(group);
@@ -735,6 +758,9 @@
             field.customText.disabled = !filled || field.custom.hidden;
             field.all.disabled = !filled;
             field.text.disabled = !filled || field.all.checked;
+            if (field.place) {
+                field.place.disabled = !filled;
+            }
         });
 
         SAMPLE_TEXT.disabled = SAMPLE_ALL.checked;

@@ -106,10 +106,10 @@ public class OneCZnpImportParser {
             for (int i = 0; i < workbook.getNumberOfSheets(); i++) {
                 Sheet sheet = workbook.getSheetAt(i);
 
-                List<OneCZnpImportRow> rows = parseSheet(sheet, formatter);
+                ParsedZnpImport parsed = parseSheet(sheet, formatter);
 
-                if (best == null || rows.size() > best.rows().size()) {
-                    best = new ParsedZnpImport(sheet.getSheetName(), rows);
+                if (best == null || parsed.rows().size() > best.rows().size()) {
+                    best = parsed;
                 }
             }
 
@@ -141,20 +141,223 @@ public class OneCZnpImportParser {
     }
 
     /**
+     * Разбирает данные, вставленные из буфера обмена.
+     *
+     * Оператор копирует табличный документ отчёта прямо из окна 1С
+     * («Копировать», Ctrl+C) и вставляет в поле формы. Буфер отдаёт
+     * строки с табуляцией между колонками — тот же состав колонок, что
+     * и в листе, поэтому разбор общий: блоки ищутся по колонке номеров,
+     * и только способ достать эту колонку отличается.
+     *
+     * Колонки определяются по содержимому, а не по счёту: состав
+     * колонок универсального отчёта настраивает пользователь, и в двух
+     * выгрузках «колонка B» — разные колонки.
+     *
+     * @param text содержимое вставки (строки, колонки через табуляцию)
+     */
+    public ParsedZnpImport parseText(String text) {
+
+        if (text == null || text.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Поле пустое: скопируйте данные отчёта из 1С и вставьте "
+                            + "их сюда (Ctrl+V)"
+            );
+        }
+
+        List<String[]> rows = new ArrayList<>();
+
+        for (String line : text.replace("\r\n", "\n").replace('\r', '\n')
+                .split("\n", -1)) {
+            rows.add(line.split("\t", -1));
+        }
+
+        int labelColumn = textLabelColumn(rows);
+
+        if (labelColumn < 0) {
+            throw new IllegalArgumentException(
+                    "В вставленных данных нет колонки «Номер» — ни "
+                            + "заголовка «Номер», ни строк с номером заказа "
+                            + "из 9–12 цифр. Скопируйте табличный документ "
+                            + "отчёта «Заказы на производство» целиком, а не "
+                            + "его шапку и не список документов."
+            );
+        }
+
+        int quantityColumn = textQuantityColumn(rows, labelColumn);
+
+        List<CellLine> lines = new ArrayList<>();
+
+        for (int i = 0; i < rows.size(); i++) {
+            String[] cells = rows.get(i);
+
+            lines.add(new CellLine(
+                    i + 1,
+                    cellOf(cells, labelColumn).trim(),
+                    quantityColumn < 0
+                            ? null
+                            : parseDecimal(cellOf(cells, quantityColumn))
+            ));
+        }
+
+        ParsedZnpImport parsed = parseLines(lines, PASTED_SOURCE);
+
+        if (parsed.rows().isEmpty()) {
+            throw new IllegalArgumentException(
+                    "В вставленных данных не найдено ни одной строки с "
+                            + "номером заказа (ни чистым, ни «Заказ на "
+                            + "производство … от …»). Проверьте, что скопирован "
+                            + "отчёт «Заказы на производство», а не список "
+                            + "документов или другой отчёт."
+            );
+        }
+
+        return parsed;
+    }
+
+    /** Подпись источника вставки: в буфере нет имён листов. */
+    private static final String PASTED_SOURCE = "вставка из буфера обмена";
+
+    /**
+     * Колонка номеров во вставке: сначала по заголовку, иначе — по
+     * числу строк, похожих на номер заказа.
+     *
+     * Подсчёт по всем колонкам, а не «первая подошедшая»: слева от
+     * номеров стоят пустые колонки группировки, и первая непустая ячейка
+     * к номерам отношения не имеет.
+     */
+    private static int textLabelColumn(List<String[]> rows) {
+
+        for (int r = 0; r < Math.min(rows.size(), 15); r++) {
+            String[] cells = rows.get(r);
+
+            for (int c = 0; c < cells.length; c++) {
+                if (isNumberHeader(cellOf(cells, c))) {
+                    return c;
+                }
+            }
+        }
+
+        int best = -1;
+        int bestHits = 0;
+
+        for (int c = 0; c < columns(rows); c++) {
+
+            int hits = 0;
+
+            for (String[] cells : rows) {
+                String value = cellOf(cells, c).trim();
+
+                if (ORDER_NUMBER.matcher(value).matches()
+                        || referenceNumber(value) != null) {
+                    hits++;
+                }
+            }
+
+            if (hits > bestHits) {
+                best = c;
+                bestHits = hits;
+            }
+        }
+
+        return bestHits > 0 ? best : -1;
+    }
+
+    /**
+     * Колонка количества во вставке: по заголовку, иначе — правее
+     * колонки номеров там, где чаще всего стоит число.
+     *
+     * Правее — потому что левее номеров 1С печатает пустые колонки
+     * группировок, а число там бывает служебным (например, уровнем
+     * иерархии), и количество по нему завысилось бы.
+     */
+    private static int textQuantityColumn(List<String[]> rows, int labelColumn) {
+
+        for (int r = 0; r < Math.min(rows.size(), 15); r++) {
+            String[] cells = rows.get(r);
+
+            for (int c = 0; c < cells.length; c++) {
+                String normalized = normalize(cellOf(cells, c));
+
+                if (normalized.equals("количество")
+                        || normalized.equals("приход")
+                        || normalized.endsWith(".количество")
+                        || normalized.endsWith(".приход")) {
+                    return c;
+                }
+            }
+        }
+
+        int best = -1;
+        int bestHits = 0;
+
+        for (int c = labelColumn + 1; c < columns(rows); c++) {
+
+            int hits = 0;
+
+            for (String[] cells : rows) {
+                if (parseDecimal(cellOf(cells, c)) != null) {
+                    hits++;
+                }
+            }
+
+            if (hits > bestHits) {
+                best = c;
+                bestHits = hits;
+            }
+        }
+
+        return best;
+    }
+
+    /** Ячейка строки; пусто, если колонки в строке нет. */
+    private static String cellOf(String[] cells, int column) {
+
+        if (column < 0 || column >= cells.length) {
+            return "";
+        }
+
+        return cells[column] == null ? "" : cells[column];
+    }
+
+    /** Самая широкая строка вставки: число колонок в разборе. */
+    private static int columns(List<String[]> rows) {
+
+        int widest = 0;
+
+        for (String[] cells : rows) {
+            widest = Math.max(widest, cells.length);
+        }
+
+        return widest;
+    }
+
+    /**
      * Разбирает один лист: собирает блоки по номерам.
      *
-     * Формат колонок «Номер» бывает двух видов, и они противоречат
-     * друг другу, поэтому формат определяется по листу заранее:
-     *   A (старый) — в колонке есть чистые номера; полная ссылка
-     *     «Заказ на производство … от …» внутри блока = родитель.
-     *   B (новый) — чистых номеров нет, и заказ, и родитель печатаются
-     *     полными ссылками; роль строки задаёт позиция в блоке
-     *     (1-я ссылка = заказ, 2-я = родитель).
+     * Лист сначала приводится к списку {@link CellLine} — «номер колонки
+     * + количество» каждой напечатанной строки. Разбор форматов работает
+     * уже по этому списку, поэтому текстовая выгрузка (вставка из буфера
+     * обмена) идёт тем же разбором, а не вторым его вариантом: два
+     * похожих разбора разъезжаются при первой же правке, и правку потом
+     * ищут по обоим.
      */
-    private List<OneCZnpImportRow> parseSheet(
+    private ParsedZnpImport parseSheet(
             Sheet sheet,
             DataFormatter formatter
     ) {
+        return parseLines(cellLinesOf(sheet, formatter), sheet.getSheetName());
+    }
+
+    /**
+     * Строки листа в виде, общем для листа и текста: колонка номеров и
+     * колонка количества.
+     *
+     * Колонки ищутся по напечатанным заголовкам, а не берутся по счёту:
+     * состав колонок универсального отчёта настраивает пользователь, и
+     * «колонка B» в двух выгрузках — разные колонки.
+     */
+    private List<CellLine> cellLinesOf(Sheet sheet, DataFormatter formatter) {
+
         int labelColumn = findLabelColumn(sheet, formatter);
         int quantityColumn = findQuantityColumn(sheet, formatter);
 
@@ -162,28 +365,7 @@ public class OneCZnpImportParser {
             return List.of();
         }
 
-        if (hasPureNumberAnchors(sheet, labelColumn, formatter)) {
-            return parseSheetFormatA(sheet, labelColumn, quantityColumn, formatter);
-        }
-
-        return parseSheetFormatB(sheet, labelColumn, quantityColumn, formatter);
-    }
-
-    /**
-     * Формат A: якорь блока — чистый номер, родитель извлекается из
-     * строк блока по паттерну «Заказ на производство … от …».
-     */
-    private List<OneCZnpImportRow> parseSheetFormatA(
-            Sheet sheet,
-            int labelColumn,
-            int quantityColumn,
-            DataFormatter formatter
-    ) {
-        List<OneCZnpImportRow> result = new ArrayList<>();
-        List<String> blockLines = new ArrayList<>();
-        int blockStartLine = 0;
-        BigDecimal blockQuantity = null;
-        String blockNumber = null;
+        List<CellLine> lines = new ArrayList<>();
 
         for (int r = 0; r <= sheet.getLastRowNum(); r++) {
             Row row = sheet.getRow(r);
@@ -192,7 +374,68 @@ public class OneCZnpImportParser {
                 continue;
             }
 
-            String trimmed = text(row, labelColumn, formatter).trim();
+            lines.add(new CellLine(
+                    r + 1,
+                    text(row, labelColumn, formatter).trim(),
+                    number(row, quantityColumn, formatter)
+            ));
+        }
+
+        return lines;
+    }
+
+    /**
+     * Разобранный набор строк: формат блока задаётся содержимым колонки
+     * номеров, а не источником данных.
+     *
+     * Формат колонок «Номер» бывает двух видов, и они противоречат друг
+     * другу, поэтому формат определяется по листу заранее:
+     *   A (старый) — в колонке есть чистые номера; полная ссылка
+     *     «Заказ на производство … от …» внутри блока = родитель.
+     *   B (новый) — чистых номеров нет, и заказ, и родитель печатаются
+     *     полными ссылками; роль строки задаёт позиция в блоке
+     *     (1-я ссылка = заказ, 2-я = родитель).
+     */
+    private ParsedZnpImport parseLines(List<CellLine> lines, String source) {
+
+        if (lines.isEmpty()) {
+            return new ParsedZnpImport(source, List.of());
+        }
+
+        List<OneCZnpImportRow> rows = hasPureNumberAnchors(lines)
+                ? parseLinesFormatA(lines)
+                : parseLinesFormatB(lines);
+
+        return new ParsedZnpImport(source, rows);
+    }
+
+    /**
+     * Одна напечатанная строка отчёта: её колонка номеров и количество.
+     *
+     * @param lineNo   номер строки источника (1-based) — попадает в
+     *                 строку буфера, чтобы спорную позицию нашли в
+     *                 выгрузке глазами
+     * @param label    текст колонки «Номер»
+     * @param quantity количество строки; {@code null}, если не читается
+     */
+    private record CellLine(int lineNo, String label, BigDecimal quantity) {
+    }
+
+
+    /**
+     * Формат A: якорь блока — чистый номер, родитель извлекается из
+     * строк блока по паттерну «Заказ на производство … от …».
+     */
+    private List<OneCZnpImportRow> parseLinesFormatA(List<CellLine> lines) {
+        List<OneCZnpImportRow> result = new ArrayList<>();
+        List<String> blockLines = new ArrayList<>();
+        int blockStartLine = 0;
+        BigDecimal blockQuantity = null;
+        String blockNumber = null;
+
+        for (CellLine line : lines) {
+
+            String trimmed = line.label();
 
             if (ORDER_NUMBER.matcher(trimmed).matches()) {
                 if (blockNumber != null) {
@@ -208,8 +451,8 @@ public class OneCZnpImportParser {
                 }
 
                 blockLines = new ArrayList<>();
-                blockStartLine = r + 1;
-                blockQuantity = number(row, quantityColumn, formatter);
+                blockStartLine = line.lineNo();
+                blockQuantity = line.quantity();
                 blockNumber = trimmed;
                 continue;
             }
@@ -250,12 +493,7 @@ public class OneCZnpImportParser {
      * следующего блока: без проверки ссылка следующего блока стала бы
      * родителем текущего, и вся иерархия съехала бы на уровень.
      */
-    private List<OneCZnpImportRow> parseSheetFormatB(
-            Sheet sheet,
-            int labelColumn,
-            int quantityColumn,
-            DataFormatter formatter
-    ) {
+    private List<OneCZnpImportRow> parseLinesFormatB(List<CellLine> lines) {
         List<OneCZnpImportRow> result = new ArrayList<>();
         List<String> blockLines = new ArrayList<>();
         int blockStartLine = 0;
@@ -263,21 +501,16 @@ public class OneCZnpImportParser {
         String blockNumber = null;
         String blockParent = null;
 
-        for (int r = 0; r <= sheet.getLastRowNum(); r++) {
-            Row row = sheet.getRow(r);
+        for (CellLine line : lines) {
 
-            if (row == null) {
-                continue;
-            }
-
-            String trimmed = text(row, labelColumn, formatter).trim();
+            String trimmed = line.label();
             String reference = referenceNumber(trimmed);
 
             if (reference != null) {
                 if (blockNumber == null) {
                     blockNumber = reference;
-                    blockStartLine = r + 1;
-                    blockQuantity = number(row, quantityColumn, formatter);
+                    blockStartLine = line.lineNo();
+                    blockQuantity = line.quantity();
                 } else if (blockParent == null && blockLines.isEmpty()) {
                     blockParent = reference;
                 } else {
@@ -292,8 +525,8 @@ public class OneCZnpImportParser {
                     );
 
                     blockLines = new ArrayList<>();
-                    blockStartLine = r + 1;
-                    blockQuantity = number(row, quantityColumn, formatter);
+                    blockStartLine = line.lineNo();
+                    blockQuantity = line.quantity();
                     blockNumber = reference;
                     blockParent = null;
                 }
@@ -341,20 +574,9 @@ public class OneCZnpImportParser {
      * Есть ли в колонке «Номер» хотя бы одна строка с чистым номером
      * (без полного текста). Определяет формат: true — A, false — B.
      */
-    private boolean hasPureNumberAnchors(
-            Sheet sheet,
-            int labelColumn,
-            DataFormatter formatter
-    ) {
-        for (int r = 0; r <= sheet.getLastRowNum(); r++) {
-            Row row = sheet.getRow(r);
-
-            if (row == null) {
-                continue;
-            }
-
-            if (ORDER_NUMBER.matcher(
-                    text(row, labelColumn, formatter).trim()).matches()) {
+    private boolean hasPureNumberAnchors(List<CellLine> lines) {
+        for (CellLine line : lines) {
+            if (ORDER_NUMBER.matcher(line.label()).matches()) {
                 return true;
             }
         }

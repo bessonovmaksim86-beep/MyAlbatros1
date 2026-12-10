@@ -90,6 +90,21 @@ public class InputControlDefectGroup {
     @Column(name = "note", length = 1200)
     private String note;
 
+    /**
+     * Место, куда группа легла в изоляторе брака (V117): стеллаж, полка.
+     *
+     * Реквизит тот же, что у перемещения на склад (V113), поэтому и
+     * длина колонки та же: перечень изолятора показывает одну колонку
+     * «Место», а не две похожие. Хранится у группы, а не у ячейки:
+     * партию бракуют частями, и место решают для группы целиком —
+     * одна позиция в ней или пять, лежат они вместе.
+     *
+     * Пусто у возврата поставщику (ячейку не кладут на хранение) и у
+     * карточек, закрытых до появления поля.
+     */
+    @Column(name = "place", length = 50)
+    private String place;
+
     /** Порядок групп на экране: дефекты перечисляют сверху вниз. */
     @Column(name = "sort_order", nullable = false)
     private int sortOrder = 1;
@@ -108,5 +123,14 @@ public class InputControlDefectGroup {
     @Transient
     public String getDecisionBadgeClass() {
         return decision == null ? "draft" : decision.getBadgeClass();
+    }
+
+    /**
+     * Место для перечней и карточки: пустое значение читается
+     * прочерком, как и в перечне перемещений (V113).
+     */
+    @Transient
+    public String getPlaceLabel() {
+        return place == null || place.isBlank() ? "—" : place;
     }
 }

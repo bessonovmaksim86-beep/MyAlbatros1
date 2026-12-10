@@ -15,6 +15,22 @@
 
     <link rel="stylesheet"
           th:href="@{/dispatcher/css/dispatcher.css}">
+
+    <style>
+        /*
+            Поле вставки: данные отчёта — десятки строк, и в три строки
+            они не помещаются, а прокрутка внутри поля нужнее, чем
+            уезжающая вниз кнопка «Загрузить».
+        */
+        .onec-paste textarea {
+            width: 100%;
+            min-height: 220px;
+            font-family: "Consolas", "Courier New", monospace;
+            font-size: 12px;
+            line-height: 1.45;
+            resize: vertical;
+        }
+    </style>
 </head>
 
 <body>
@@ -362,6 +378,133 @@
                 </div>
             </section>
 
+            <!--
+                Вставка из буфера обмена: второй путь тех же данных.
+                Отчёт в 1С удобнее скопировать, чем сохранять книгой, —
+                и разбор тогда обязан принимать то, что отдаёт буфер, а
+                не заставлять оператора искать «Сохранить как…». Ручная
+                позиция при этом остаётся: приход без всякого отчёта
+                (звонок поставщика, бумага) оформляется ею.
+            -->
+            <section class="card onec-paste">
+
+                <div class="card-head">
+
+                    <div>
+
+                        <h2>Загрузка из 1С: вставить из буфера</h2>
+
+                        <small>
+                            Скопируйте строки отчёта из окна 1С
+                            («Копировать» или Ctrl+C) и вставьте сюда.
+                            Разбор, сверка со справочником ячеек и
+                            деление на приход склада и заявку БВК — те
+                            же, что у файла. Документы не создаются:
+                            позицию проводит человек кнопкой в очереди.
+                        </small>
+
+                    </div>
+
+                </div>
+
+                <div class="card-body">
+
+                    <form th:action="@{/dispatcher/order-import/paste}"
+                          method="post">
+
+                        <input th:if="${_csrf != null}"
+                               type="hidden"
+                               th:name="${_csrf.parameterName}"
+                               th:value="${_csrf.token}">
+
+                        <div class="field">
+
+                            <label for="reportId">
+                                Отчёт, из которого взяты данные
+                            </label>
+
+                            <!--
+                                Названия берутся из каталога админки:
+                                оператор выбирает отчёт тем именем, под
+                                которым он сохранён в 1С, и это же имя
+                                подписывает партию в очереди.
+                            -->
+                            <select id="reportId" name="reportId">
+
+                                <option th:each="report : ${reports}"
+                                        th:value="${report.id}"
+                                        th:text="${report.hint != null}
+                                                 ? ${report.title} + ' — ' + ${report.hint}
+                                                 : ${report.title}">
+                                    приход
+                                </option>
+
+                                <option th:if="${#lists.isEmpty(reports)}"
+                                        value="">
+                                    каталог пуст
+                                </option>
+                            </select>
+
+                            <small class="field-hint"
+                                   th:if="${#lists.isEmpty(reports)}">
+                                Названия отчётов задаёт администратор:
+                                «Администрирование → Отчёты 1С». Без
+                                названия вставка всё равно разберётся,
+                                но партия останется без подписи отчёта.
+                            </small>
+
+                            <small class="field-hint"
+                                   th:unless="${#lists.isEmpty(reports)}">
+                                Название подписывает партию: по нему в
+                                очереди видно, из какого отчёта взяты
+                                позиции.
+                            </small>
+
+                        </div>
+
+                        <div class="field">
+
+                            <label for="pasted">
+                                Данные отчёта
+                            </label>
+
+                            <textarea id="pasted"
+                                      name="text"
+                                      th:text="${pastedText}"
+                                      placeholder="Вставьте сюда скопированные строки отчёта…"></textarea>
+
+                            <small class="field-hint">
+                                Позиция — документ «Поступление товаров
+                                и услуг» с напечатанными под ним
+                                наименованиями; строки заголовков
+                                пропускаются.
+                            </small>
+
+                        </div>
+
+                        <div class="form-actions">
+
+                            <button type="button"
+                                    class="btn secondary is-hidden"
+                                    id="onecPasteBtn">
+                                Вставить из буфера
+                            </button>
+
+                            <button type="submit" class="btn primary">
+                                Загрузить из 1С
+                            </button>
+
+                            <a class="btn secondary"
+                               th:href="@{/dispatcher/order-import/buffer}">
+                                Открыть буфер
+                            </a>
+                        </div>
+                    </form>
+
+                </div>
+
+            </section>
+
             <section class="card">
 
                 <div class="card-head">
@@ -536,6 +679,38 @@
         </div>
     </main>
 </div>
+
+<script th:inline="javascript">
+    (function () {
+        'use strict';
+
+        var paste = document.getElementById('onecPasteBtn');
+        var area = document.getElementById('pasted');
+
+        if (!paste || !area) {
+            return;
+        }
+
+        /*
+         * navigator.clipboard.readText() доступен только в защищённом
+         * контексте и по разрешению пользователя. Если разрешения нет,
+         * кнопка остаётся скрытой: Ctrl+V в поле работает всегда и без
+         * каких-либо прав, поэтому отказ чтения буфера — не поломка.
+         */
+        if (navigator.clipboard && navigator.clipboard.readText) {
+            paste.classList.remove('is-hidden');
+
+            paste.addEventListener('click', function () {
+                navigator.clipboard.readText().then(function (text) {
+                    area.value = text;
+                    area.focus();
+                }).catch(function () {
+                    area.focus();
+                });
+            });
+        }
+    })();
+</script>
 
 <th:block th:replace="~{dispatcher/fragments/layout
         :: commonScripts}">

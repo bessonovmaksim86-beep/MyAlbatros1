@@ -16,13 +16,16 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 import ru.company.production.dto.InputControlComponentForm;
 import ru.company.production.entity.AppUser;
+import ru.company.production.entity.ComponentMoveDestination;
 import ru.company.production.entity.InputControlComponent;
 import ru.company.production.repository.UserRepository;
 import ru.company.production.service.InputControlComponentService;
+import ru.company.production.service.OneCComponentMoveService;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Журнал входного контроля несерийных комплектующих.
@@ -49,6 +52,15 @@ public class InputControlComponentController {
 
     private final InputControlComponentService journalService;
     private final UserRepository userRepository;
+
+    /**
+     * Разбор позиции по направлениям перемещения.
+     *
+     * Форма правки показывает его под реквизитами: контролёр
+     * распределяет количество в тот же заход, когда вносит
+     * проверенное и забракованное, и второй экран для этого не нужен.
+     */
+    private final OneCComponentMoveService moveService;
 
     /**
      * Перечень записей журнала с отбором и формой новой строки.
@@ -168,6 +180,27 @@ public class InputControlComponentController {
                 journalService.formFrom(component)
         );
         model.addAttribute("suppliers", journalService.findAllSuppliers());
+
+        /*
+         * Разбор позиции по направлениям перемещения. Суммы отдают
+         * четырьмя отдельными значениями, а не картой: поля формы
+         * обязаны показать внесённое, а доступ к карте по имени
+         * направления в шаблоне читался бы как магия.
+         */
+        Map<ComponentMoveDestination, Integer> moveSums =
+                moveService.sums(id);
+
+        model.addAttribute("moveGood",
+                moveSums.get(ComponentMoveDestination.GOOD));
+        model.addAttribute("moveIsolator",
+                moveSums.get(ComponentMoveDestination.ISOLATOR));
+        model.addAttribute("moveReturn",
+                moveSums.get(ComponentMoveDestination.SUPPLIER_RETURN));
+        model.addAttribute("moveFinalScrap",
+                moveSums.get(ComponentMoveDestination.FINAL_SCRAP));
+
+        model.addAttribute("moves", moveService.findMoves(id));
+        model.addAttribute("moveTasks", moveService.findTasks(id));
 
         return "input-control/components/edit";
     }

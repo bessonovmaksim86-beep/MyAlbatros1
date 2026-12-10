@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="ru"
+      xmlns:th="http://www.thymeleaf.org">
+
+<head>
+    <meta charset="UTF-8">
+
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1">
+
+    <title>Реквизиты перемещения в 1С</title>
+
+    <link rel="stylesheet"
+          th:href="@{/technology/css/technology.css}">
+
+    <link rel="stylesheet"
+          th:href="@{/technology/css/common.css}">
+
+    <link rel="stylesheet"
+          th:href="@{/admin/css/admin.css}">
+</head>
+
+<body>
+
+<div class="app-shell">
+
+    <aside th:replace="~{admin/fragments/layout
+            :: sidebar('oneCMoveSettings')}">
+    </aside>
+
+    <main class="main">
+
+        <header th:replace="~{admin/fragments/layout
+                :: topbar}">
+        </header>
+
+        <div class="page-content admin-page">
+
+            <div class="page-head">
+
+                <div>
+
+                    <h1>Реквизиты перемещения в 1С</h1>
+
+                    <p>
+                        Значения, которые подставляет разбор позиции
+                        входного контроля в документ «Перемещение
+                        товаров». Правятся без перезапуска приложения
+                    </p>
+
+                </div>
+
+                <div class="page-head-actions">
+
+                    <a class="btn secondary"
+                       th:href="@{/admin/1c}">
+                        К выборке ЗП
+                    </a>
+                </div>
+            </div>
+
+            <div class="alert success"
+                 th:if="${successMessage}"
+                 th:text="${successMessage}">
+            </div>
+
+            <div class="alert danger"
+                 th:if="${errorMessage}"
+                 th:text="${errorMessage}">
+            </div>
+
+            <section class="card">
+
+                <div class="card-head">
+
+                    <div>
+
+                        <h2>Документ «Перемещение товаров»</h2>
+
+                        <small>
+                            Наименования складов обязаны совпадать с
+                            написанием в 1С: поиск идёт по строке, и
+                            «склад ТМЦ» с маленькой буквы ничего не
+                            найдёт
+                        </small>
+
+                    </div>
+                </div>
+
+                <div class="card-body">
+
+                    <form th:action="@{/admin/1c/move-settings}"
+                          method="post">
+
+                        <input th:if="${_csrf != null}"
+                               type="hidden"
+                               th:name="${_csrf.parameterName}"
+                               th:value="${_csrf.token}">
+
+                        <div th:each="key : ${keys}">
+
+                            <!--
+                                Признак и текст рендерят разными
+                                ветками: неотмеченный чекбокс не
+                                приходит в запросе вовсе, и его
+                                отсутствие означает «снято», тогда как
+                                у текстового поля пустая строка —
+                                просто пустое значение.
+                            -->
+                            <div class="form-group"
+                                 th:if="${flags.contains(key)}">
+
+                                <label>
+
+                                    <input type="checkbox"
+                                           th:name="${key}"
+                                           value="true"
+                                           th:checked="${values.get(key) == 'true'}">
+
+                                    <span th:text="${labels.get(key)}">
+                                        Проводить документ перемещения
+                                    </span>
+                                </label>
+                            </div>
+
+                            <div class="form-group"
+                                 th:unless="${flags.contains(key)}">
+
+                                <label th:for="${key}"
+                                       th:text="${labels.get(key)}">
+                                    Склад отправитель
+                                </label>
+
+                                <input type="text"
+                                       th:id="${key}"
+                                       th:name="${key}"
+                                       maxlength="500"
+                                       th:value="${values.get(key)}">
+                            </div>
+                        </div>
+
+                        <div class="page-head-actions">
+
+                            <button type="submit"
+                                    class="btn primary">
+                                Сохранить
+                            </button>
+                        </div>
+                    </form>
+
+                </div>
+            </section>
+
+            <section class="card">
+
+                <div class="card-head">
+
+                    <div>
+
+                        <h2>Режим проведения</h2>
+
+                    </div>
+                </div>
+
+                <div class="card-body">
+
+                    <p>
+                        Пока признак «проводить документ» снят,
+                        приложение только готовит перемещение к
+                        заполнению. Включают его после того, как
+                        сверят склады и счета на первом оформленном
+                        документе: провести вслепую — значит потом
+                        сторнировать.
+                    </p>
+
+                </div>
+            </section>
+
+        </div>
+    </main>
+</div>
+
+</body>
+</html>

@@ -914,6 +914,7 @@ public class InputControlService {
                     group.isFinalScrap()
                             ? InputControlDecision.QUARANTINE.name()
                             : trimToNull(group.getDecision()),
+                    trimToNull(group.getPlace()),
                     group.isFinalScrap(),
                     /* Номер группы для сообщений — по порядку на экране. */
                     parsed.size() + 1
@@ -1135,6 +1136,18 @@ public class InputControlService {
             return "Группа " + group.position() + ": решение не распознано";
         }
 
+        /*
+         * Место хранения (V117): то, что остаётся на предприятии,
+         * кладут на конкретный стеллаж и полку, и без этой записи
+         * позицию ищут обходом по всему изолятору. Возврат поставщику
+         * места не требует — ячейку не хранят.
+         */
+        if (InputControlDecision.QUARANTINE.name().equals(group.decision())
+                && group.place() == null) {
+            return "Группа " + group.position() + ": укажите место в изоляторе "
+                    + "брака — стеллаж и полку, куда лягут эти ячейки";
+        }
+
         return null;
     }
 
@@ -1334,9 +1347,31 @@ public class InputControlService {
                     moment,
                     group,
                     batch,
-                    reasonChainOf(reasonsByGroup.get(group.getId()))
+                    defectNoteOf(reasonsByGroup.get(group.getId()), group)
             );
         }
+    }
+
+    /**
+     * Строка журнала по группе: причина и место хранения (V117).
+     *
+     * Место дописывают в ту же строку, что и причину: отдельной колонки
+     * у события паспорта нет, а событие перемещения в изолятор без
+     * адреса не отвечает на главный вопрос — где позицию искать.
+     */
+    private static String defectNoteOf(List<InputControlCardReason> reasons,
+                                       InputControlDefectGroup group) {
+
+        String reason = reasonChainOf(reasons);
+        String place = group.getPlace();
+
+        if (place == null || place.isBlank()) {
+            return reason;
+        }
+
+        return reason == null || reason.isBlank()
+                ? "место: " + place
+                : reason + " · место: " + place;
     }
 
     /** Причина группы для паспорта: цепочка ступеней через «→». */
@@ -1410,6 +1445,7 @@ public class InputControlService {
         group.setDefectAll(parsed.defectAll());
         group.setFinalScrap(parsed.finalScrap());
         group.setNote(parsed.finalScrap() ? finalScrapNote(parsed) : null);
+        group.setPlace(parsed.place());
         group.setSortOrder(parsed.position());
 
         return group;
@@ -1489,6 +1525,9 @@ public class InputControlService {
                         ? "вся партия"
                         : group.numbers().size() + " яч.")
                         + (group.finalScrap() ? ", ОКОНЧАТЕЛЬНЫЙ БРАК" : "")
+                        + (group.place() == null
+                        ? ""
+                        : ", место: " + group.place())
                         + ", решение: «" + decisionLabel(group.decision()) + "»")
                 .collect(Collectors.joining("; "));
     }
@@ -1582,6 +1621,17 @@ public class InputControlService {
         public String getFinalScrapNote() {
             return group.getNote();
         }
+
+        /**
+         * Место в изоляторе брака (V117): адрес, который контролёр
+         * указал группе при проверке.
+         *
+         * Подпись отдаёт группа: пустое значение читается прочерком —
+         * закрытая карточка обязана отличаться от «места нет».
+         */
+        public String getPlaceLabel() {
+            return group.getPlaceLabel();
+        }
     }
 
     /**
@@ -1660,6 +1710,16 @@ public class InputControlService {
         public String getFinalScrapNote() {
             return group.getNote();
         }
+
+        /**
+         * Место в изоляторе брака (V117), указанное при проверке.
+         *
+         * Реестру оно нужно раньше перемещения на склад: ячейку ищут в
+         * изоляторе по адресу, заданному тем, кто её туда положил.
+         */
+        public String getPlaceLabel() {
+            return group.getPlaceLabel();
+        }
     }
 
     /**
@@ -1676,6 +1736,7 @@ public class InputControlService {
             String customText,
             boolean defectAll,
             String decision,
+            String place,
             boolean finalScrap,
             int position
     ) {

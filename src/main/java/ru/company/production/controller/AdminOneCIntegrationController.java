@@ -10,8 +10,11 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 import ru.company.production.service.OneCIntegrationService;
 import ru.company.production.service.OneCIntegrationService.OneCQueryResult;
+import ru.company.production.service.OneCMoveSettingsService;
 
 import java.time.LocalDate;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 /**
  * Раздел «Интеграция с 1С» в модуле администрирования.
@@ -32,6 +35,16 @@ import java.time.LocalDate;
 public class AdminOneCIntegrationController {
 
     private final OneCIntegrationService oneCService;
+
+    /**
+     * Реквизиты документа «Перемещение товаров».
+     *
+     * Настраиваются здесь, а не в {@code application.yml}: склады,
+     * счета и режим проведения подбирают при первом пробном
+     * оформлении, и менять их должен администратор интерфейсом, а не
+     * правкой файла на сервере с перезапуском.
+     */
+    private final OneCMoveSettingsService moveSettings;
 
     /**
      * Форма выборки и таблица результатов.
@@ -114,6 +127,58 @@ public class AdminOneCIntegrationController {
         );
 
         return redirectWithPeriod(from, to, selectedMode);
+    }
+
+    /**
+     * Настройки документа «Перемещение товаров»: склады, счета, режим.
+     *
+     * Отдельная страница внутри раздела, а не блок на странице
+     * выборки: выборка читает базу 1С, эти настройки её заполняют, и
+     * смешивать просмотр с правкой реквизитов незачем.
+     */
+    @GetMapping("/move-settings")
+    public String moveSettings(Model model) {
+        model.addAttribute("activePage", "oneCMoveSettings");
+        model.addAttribute("keys", OneCMoveSettingsService.KEYS);
+        model.addAttribute("labels", OneCMoveSettingsService.LABELS);
+        model.addAttribute("flags", OneCMoveSettingsService.FLAGS);
+        model.addAttribute("values", moveSettings.loadAll());
+
+        return "admin/1c-move-settings";
+    }
+
+    /**
+     * Сохраняет настройки перемещения.
+     *
+     * Значения собирают по списку ключей, а не берут все параметры
+     * запроса: в них попадает и токен защиты, а неизвестный ключ в
+     * таблице настроек означал бы молчаливое сохранение мусора.
+     *
+     * Признаки читают по наличию параметра, а не по его тексту:
+     * неотмеченный чекбокс не отправляется вообще, и «снято»
+     * отличают от «включено» именно по отсутствию.
+     */
+    @PostMapping("/move-settings")
+    public String saveMoveSettings(
+            @RequestParam Map<String, String> parameters,
+            RedirectAttributes redirectAttributes
+    ) {
+        Map<String, String> values = new LinkedHashMap<>();
+
+        for (String key : OneCMoveSettingsService.KEYS) {
+            values.put(key, OneCMoveSettingsService.FLAGS.contains(key)
+                    ? String.valueOf(parameters.containsKey(key))
+                    : parameters.getOrDefault(key, "").trim());
+        }
+
+        moveSettings.saveAll(values);
+
+        redirectAttributes.addFlashAttribute(
+                "successMessage",
+                "Реквизиты перемещения сохранены"
+        );
+
+        return "redirect:/admin/1c/move-settings";
     }
 
     /**

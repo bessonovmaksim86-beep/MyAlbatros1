@@ -41,7 +41,13 @@ import java.util.Locale;
          * раздел получает подписи администратора наравне с остальными
          * страницами.
          */
-        AdminOneCIntegrationController.class
+        AdminOneCIntegrationController.class,
+        /*
+         * Каталог отчётов 1С: та же страница модуля с его меню, и
+         * без подписей топбар не отрисуется — он берёт имя
+         * администратора отсюда.
+         */
+        AdminOneCReportsController.class
 })
 @RequiredArgsConstructor
 public class AdminViewAdvice {

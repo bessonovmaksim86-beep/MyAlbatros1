@@ -428,6 +428,20 @@
                                                maxlength="500"
                                                placeholder="Комментарий">
 
+                                        <!--
+                                            Место в изоляторе (V117): вердикт
+                                            кладёт позицию в изолятор, и без
+                                            адреса её искали бы обходом по
+                                            полкам. Реквизит тот же, что у
+                                            выноса на склад (V113).
+                                        -->
+                                        <input type="text"
+                                               name="place"
+                                               maxlength="50"
+                                               placeholder="Место"
+                                               aria-label="Место в изоляторе брака"
+                                               required>
+
                                         <button type="submit"
                                                 class="btn btn--sm">
                                             ✓

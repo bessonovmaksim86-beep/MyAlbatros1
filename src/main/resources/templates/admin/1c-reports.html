@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="ru"
+      xmlns:th="http://www.thymeleaf.org">
+
+<head>
+    <meta charset="UTF-8">
+
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1">
+
+    <title>Отчёты 1С</title>
+
+    <link rel="stylesheet"
+          th:href="@{/technology/css/technology.css}">
+
+    <link rel="stylesheet"
+          th:href="@{/technology/css/common.css}">
+
+    <link rel="stylesheet"
+          th:href="@{/admin/css/admin.css}">
+
+    <style>
+        /*
+            Строка каталога правится на месте: отчётов единицы, и вести
+            для них отдельную страницу правки значило бы гонять
+            администратора туда-сюда ради одного переименования.
+        */
+        .report-edit {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            align-items: center;
+        }
+
+        .report-edit input[type="text"] {
+            min-width: 220px;
+        }
+
+        .report-edit input[name="sortNo"] {
+            width: 70px;
+        }
+
+        .report-edit .report-hint {
+            flex: 1 1 260px;
+        }
+
+        .report-code {
+            font-family: "Consolas", "Courier New", monospace;
+            font-size: 12px;
+            color: #64748b;
+        }
+    </style>
+</head>
+
+<body>
+
+<div class="app-shell">
+
+    <aside th:replace="~{admin/fragments/layout
+            :: sidebar('oneCReports')}">
+    </aside>
+
+    <main class="main">
+
+        <header th:replace="~{admin/fragments/layout
+                :: topbar}">
+        </header>
+
+        <div class="page-content admin-page">
+
+            <div class="page-head">
+
+                <div>
+
+                    <h1>Отчёты 1С</h1>
+
+                    <p>
+                        Названия отчётов, которыми пользуются диспетчер
+                        и контролёр, — те же, под которыми отчёты
+                        сохранены в 1С. Правятся здесь и сразу попадают
+                        в выбор на страницах загрузки.
+                    </p>
+
+                </div>
+
+                <div class="page-head-actions">
+
+                    <a class="btn secondary"
+                       th:href="@{/admin/1c}">
+                        К выборке ЗП
+                    </a>
+                </div>
+            </div>
+
+            <div class="alert success"
+                 th:if="${successMessage}"
+                 th:text="${successMessage}">
+            </div>
+
+            <div class="alert danger"
+                 th:if="${errorMessage}"
+                 th:text="${errorMessage}">
+            </div>
+
+            <section class="card">
+
+                <div class="card-head">
+
+                    <div>
+
+                        <h2>Каталог отчётов</h2>
+
+                        <small>
+                            Название обязано совпадать с сохранённым
+                            отчётом в 1С: оператор ищет его в списке
+                            глазам, а не по смыслу. Разбор выбирается
+                            отдельно — по тому, что в данных отчёта
+                            напечатано.
+                        </small>
+
+                    </div>
+                </div>
+
+                <div class="card-body">
+
+                    <div class="table-wrap">
+
+                        <table class="data-table">
+
+                            <thead>
+                            <tr>
+                                <th>Метка</th>
+                                <th>Название в 1С и разбор</th>
+                                <th>Порядок</th>
+                                <th></th>
+                            </tr>
+                            </thead>
+
+                            <tbody>
+
+                            <tr th:each="report : ${reports}">
+
+                                <td>
+                                    <span class="report-code"
+                                          th:text="${report.code}">
+                                        znp
+                                    </span>
+                                </td>
+
+                                <td>
+                                    <!--
+                                        Правка строки — отдельной формой
+                                        этой же строки: метку не меняют
+                                        (по ней партии связываются с
+                                        отчётом), всё остальное — да.
+                                    -->
+                                    <form class="report-edit"
+                                          method="post"
+                                          th:action="@{/admin/1c/reports/{id}
+                                                  (id=${report.id})}">
+
+                                        <input th:if="${_csrf != null}"
+                                               type="hidden"
+                                               th:name="${_csrf.parameterName}"
+                                               th:value="${_csrf.token}">
+
+                                        <input type="text"
+                                               name="title"
+                                               th:value="${report.title}"
+                                               maxlength="200"
+                                               required>
+
+                                        <select name="parserKind">
+
+                                            <option th:each="kind : ${kinds}"
+                                                    th:value="${kind}"
+                                                    th:text="${kind.displayName}"
+                                                    th:selected="${report.parserKind == kind}">
+                                                Заказы на производство (ЗНП)
+                                            </option>
+                                        </select>
+
+                                        <input type="text"
+                                               class="report-hint"
+                                               name="hint"
+                                               th:value="${report.hint}"
+                                               maxlength="500"
+                                               placeholder="Чем отличается от соседнего отчёта">
+
+                                        <input type="text"
+                                               name="sortNo"
+                                               th:value="${report.sortNo}"
+                                               inputmode="numeric"
+                                               title="Порядок в списке диспетчера">
+
+                                        <label>
+                                            <input type="checkbox"
+                                                   name="enabled"
+                                                   value="true"
+                                                   th:checked="${report.enabled}">
+
+                                            <span>виден</span>
+                                        </label>
+
+                                        <button type="submit"
+                                                class="btn secondary">
+                                            Сохранить
+                                        </button>
+                                    </form>
+                                </td>
+
+                                <td th:text="${report.sortNo}">10</td>
+
+                                <td>
+                                    <div class="report-edit">
+
+                                        <!--
+                                            Скрытие, а не удаление:
+                                            отчёт может быть сохранён в
+                                            1С, но временно не
+                                            использоваться, а подписи
+                                            уже занесённых партий должны
+                                            оставаться читаемыми.
+                                        -->
+                                        <form method="post"
+                                              th:action="@{/admin/1c/reports/{id}/toggle
+                                                      (id=${report.id})}">
+
+                                            <input th:if="${_csrf != null}"
+                                                   type="hidden"
+                                                   th:name="${_csrf.parameterName}"
+                                                   th:value="${_csrf.token}">
+
+                                            <button type="submit"
+                                                    class="btn secondary">
+                                                <span th:text="${report.enabled}
+                                                        ? 'Скрыть' : 'Показать'">
+                                                    Скрыть
+                                                </span>
+                                            </button>
+                                        </form>
+
+                                        <form method="post"
+                                              th:action="@{/admin/1c/reports/{id}/delete
+                                                      (id=${report.id})}"
+                                              onsubmit="return confirm(
+                                                      'Удалить отчёт из каталога? Подписи уже занесённых партий останутся.');">
+
+                                            <input th:if="${_csrf != null}"
+                                                   type="hidden"
+                                                   th:name="${_csrf.parameterName}"
+                                                   th:value="${_csrf.token}">
+
+                                            <button type="submit"
+                                                    class="btn danger">
+                                                Удалить
+                                            </button>
+                                        </form>
+                                    </div>
+                                </td>
+                            </tr>
+
+                            <tr th:if="${#lists.isEmpty(reports)}">
+                                <td colspan="4">
+                                    Каталог пуст: добавьте отчёт ниже,
+                                    иначе на страницах диспетчера нечего
+                                    будет выбирать при вставке.
+                                </td>
+                            </tr>
+
+                            </tbody>
+                        </table>
+
+                    </div>
+
+                </div>
+            </section>
+
+            <section class="card">
+
+                <div class="card-head">
+
+                    <div>
+
+                        <h2>Добавить отчёт</h2>
+
+                        <small>
+                            Новый сохранённый отчёт 1С заводится здесь —
+                            без пересборки приложения. Метка нужна только
+                            тогда, когда партии сверяют с отчётом по
+                            стабильному имени: иначе её оставляют пустой,
+                            и метка берётся автоматом.
+                        </small>
+
+                    </div>
+                </div>
+
+                <div class="card-body">
+
+                    <form method="post"
+                          th:action="@{/admin/1c/reports}">
+
+                        <input th:if="${_csrf != null}"
+                               type="hidden"
+                               th:name="${_csrf.parameterName}"
+                               th:value="${_csrf.token}">
+
+                        <div class="form-group">
+
+                            <label for="title">
+                                Название отчёта в 1С
+                            </label>
+
+                            <input id="title"
+                                   type="text"
+                                   name="title"
+                                   maxlength="200"
+                                   placeholder="например: 1 znp"
+                                   required>
+                        </div>
+
+                        <div class="form-group">
+
+                            <label for="parserKind">Разбор данных</label>
+
+                            <select id="parserKind" name="parserKind">
+
+                                <option th:each="kind : ${kinds}"
+                                        th:value="${kind}"
+                                        th:text="${kind.displayName}">
+                                    Заказы на производство (ЗНП)
+                                </option>
+                            </select>
+
+                            <small>
+                                Определяет, как программа читает
+                                вставленные данные: заказы на
+                                производство или поступления
+                            </small>
+                        </div>
+
+                        <div class="form-group">
+
+                            <label for="hint">Пояснение для диспетчера</label>
+
+                            <input id="hint"
+                                   type="text"
+                                   name="hint"
+                                   maxlength="500"
+                                   placeholder="например: заказы цеха за текущий месяц">
+                        </div>
+
+                        <div class="form-group">
+
+                            <label for="sortNo">Порядок в списке</label>
+
+                            <input id="sortNo"
+                                   type="text"
+                                   name="sortNo"
+                                   value="100"
+                                   inputmode="numeric">
+
+                            <small>
+                                Меньше число — выше в списке: первым
+                                ставят ежедневный отчёт
+                            </small>
+                        </div>
+
+                        <div class="form-group">
+
+                            <label for="code">Метка (необязательно)</label>
+
+                            <input id="code"
+                                   type="text"
+                                   name="code"
+                                   maxlength="40"
+                                   placeholder="например: znp-current">
+                        </div>
+
+                        <div class="form-group">
+
+                            <label>
+                                <input type="checkbox"
+                                       name="enabled"
+                                       value="true"
+                                       checked>
+
+                                <span>Показывать диспетчеру</span>
+                            </label>
+                        </div>
+
+                        <div class="page-head-actions">
+
+                            <button type="submit" class="btn primary">
+                                Добавить отчёт
+                            </button>
+                        </div>
+                    </form>
+
+                </div>
+            </section>
+
+        </div>
+    </main>
+</div>
+
+</body>
+</html>

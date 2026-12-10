@@ -145,11 +145,15 @@ public class WorkshopScrapController {
      *
      * Проводка идёт redirect'ом: повторный F5 не должен провести заявку
      * второй раз.
+     *
+     * Место хранения обязательно (V117): вердикт и есть то перемещение
+     * в изолятор, которое обязано быть с адресом.
      */
     @PostMapping("/decide")
     public String decide(@RequestParam("defectId") Long defectId,
                          @RequestParam("decision") String decision,
                          @RequestParam(name = "comment", required = false) String comment,
+                         @RequestParam(name = "place", required = false) String place,
                          Authentication authentication,
                          RedirectAttributes redirectAttributes) {
 
@@ -188,11 +192,27 @@ public class WorkshopScrapController {
             return "redirect:/workshop/scrap";
         }
 
+        /*
+         * Место обязательно (V117): вердикт проводит позицию в изолятор,
+         * и без адреса её искали бы обходом по полкам. Пустое значение
+         * отклоняют до записи — повторный вердикт той же заявки невозможен.
+         */
+        if (place == null || place.isBlank()) {
+            redirectAttributes.addFlashAttribute(
+                    "errorMessage",
+                    "Укажите место в изоляторе брака — стеллаж и полку, "
+                            + "куда ляжет эта позиция"
+            );
+
+            return "redirect:/workshop/scrap";
+        }
+
         try {
             PendingDefect defect = defectService.applyDefectDecision(
                     defectId,
                     chosen,
                     comment,
+                    place,
                     user
             );
 
@@ -201,6 +221,9 @@ public class WorkshopScrapController {
                     defect.getFullNumber() + ": "
                             + chosen.getDisplayName().toLowerCase()
                             + " — заявка решена"
+                            + (place == null || place.isBlank()
+                            ? ""
+                            : " · место: " + place.trim())
             );
         } catch (IllegalStateException e) {
             redirectAttributes.addFlashAttribute("errorMessage",

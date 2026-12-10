@@ -15,9 +15,11 @@ import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 import ru.company.production.dto.OrderImportManualForm;
 import ru.company.production.entity.AppUser;
+import ru.company.production.entity.OneCReportKind;
 import ru.company.production.entity.OrderImportDestination;
 import ru.company.production.entity.OrderImportRow;
 import ru.company.production.repository.UserRepository;
+import ru.company.production.service.OneCReportService;
 import ru.company.production.service.OrderImportService;
 
 import java.util.List;
@@ -51,6 +53,9 @@ public class DispatcherOrderImportController {
     private final OrderImportService importService;
     private final UserRepository userRepository;
 
+    /** Каталог отчётов 1С: названия выбора и подписи партий. */
+    private final OneCReportService reportService;
+
     /**
      * Ручная позиция: показать пустую форму.
      *
@@ -65,6 +70,8 @@ public class DispatcherOrderImportController {
         model.addAttribute("activePage", "orderImport");
         model.addAttribute("manualForm",
                 new OrderImportManualForm());
+        model.addAttribute("reports",
+                reportService.enabledOf(OneCReportKind.ORDER));
 
         return "dispatcher/order-import/upload";
     }
@@ -112,8 +119,52 @@ public class DispatcherOrderImportController {
     public String upload(Model model) {
 
         model.addAttribute("activePage", "orderImport");
+        model.addAttribute("reports",
+                reportService.enabledOf(OneCReportKind.ORDER));
 
         return "dispatcher/order-import/upload";
+    }
+
+    /**
+     * Вставка данных из буфера обмена и разбор их в буфер очереди.
+     *
+     * Путь равноправный файлу: оператор копирует табличный документ
+     * отчёта прямо из окна 1С, когда сохранять книгу некуда. Разбор,
+     * сверка со справочником и деление на приход склада и заявку БВК —
+     * те же, что у файла.
+     *
+     * Причина отказа возвращает на страницу загрузки с сохранённой
+     * вставкой: набранное или скопированное не должно пропасть из-за
+     * невыбранного отчёта.
+     */
+    @PostMapping("/paste")
+    public String paste(
+            @RequestParam(name = "text", required = false) String text,
+            @RequestParam(name = "reportId", required = false) Long reportId,
+            RedirectAttributes redirectAttributes
+    ) {
+        String reportTitle = reportService.titleOf(reportId);
+
+        try {
+            OrderImportService.ImportSummary summary =
+                    importService.importText(text, reportTitle);
+
+            redirectAttributes.addFlashAttribute(
+                    "successMessage", summary.message()
+            );
+        } catch (
+                IllegalArgumentException
+                | IllegalStateException exception
+        ) {
+            redirectAttributes.addFlashAttribute(
+                    "errorMessage", exception.getMessage()
+            );
+            redirectAttributes.addFlashAttribute("pastedText", text);
+
+            return "redirect:/dispatcher/order-import";
+        }
+
+        return "redirect:/dispatcher/order-import/buffer";
     }
 
     /**

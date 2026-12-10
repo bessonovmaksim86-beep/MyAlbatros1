@@ -111,7 +111,55 @@ public class OrderImportService {
         OneCOrderImportParser.ParsedOrderImport parsed =
                 parser.parse(openStream(file));
 
-        String batchKey = batchKey(file.getOriginalFilename());
+        return store(
+                parsed,
+                batchKey(file.getOriginalFilename()),
+                "Лист «" + parsed.sheetName() + "»",
+                file.getOriginalFilename()
+        );
+    }
+
+    /**
+     * Разбирает данные, вставленные из буфера обмена, и кладёт позиции в
+     * очередь.
+     *
+     * Путь тот же, что у файла: та же сверка со справочником ячеек, те
+     * же отсечки повторов и то же деление на приход склада и заявку БВК.
+     * Разбор отличается способом получить строки, а не смыслом, — два
+     * похожих разбора разъезжаются при первой же правке.
+     *
+     * @param text        содержимое вставки (строки, колонки через табуляцию)
+     * @param reportTitle название отчёта так, как оно сохранено в 1С;
+     *                    подписывает партию в очереди
+     */
+    @Transactional
+    public ImportSummary importText(String text, String reportTitle) {
+
+        OneCOrderImportParser.ParsedOrderImport parsed =
+                parser.parseText(text);
+
+        String title = reportTitle == null || reportTitle.isBlank()
+                ? "отчёт 1С"
+                : reportTitle.trim();
+
+        return store(
+                parsed,
+                pasteBatchKey(title),
+                "Отчёт «" + title + "» из буфера",
+                "буфер обмена · " + title
+        );
+    }
+
+    /**
+     * Занесение разобранных позиций в очередь (см. {@link #importFile}
+     * о правилах отсечения).
+     */
+    private ImportSummary store(
+            OneCOrderImportParser.ParsedOrderImport parsed,
+            String batchKey,
+            String sourceLabel,
+            String sourceFile
+    ) {
 
         Set<String> known = importedKeys();
 
@@ -135,8 +183,7 @@ public class OrderImportService {
 
             known.add(key);
 
-            OrderImportRow entity = toEntity(batchKey,
-                    file.getOriginalFilename(), row);
+            OrderImportRow entity = toEntity(batchKey, sourceFile, row);
 
             boolean cell =
                     entity.getDestination() == OrderImportDestination.CELL;
@@ -176,7 +223,7 @@ public class OrderImportService {
         }
 
         return new ImportSummary(
-                parsed.sheetName(), saved, repeated, cells, components,
+                sourceLabel, saved, repeated, cells, components,
                 noDocCells, questionable, noDocNoSupplier
         );
     }
@@ -930,6 +977,20 @@ public class OrderImportService {
     }
 
     /**
+     * Партия вставки из буфера: название отчёта + время.
+     *
+     * Колонка партии ограничена 100 символами, а название отчёта
+     * задаёт администратор формой: без обрезки длинное имя роняло бы
+     * вставку на ошибке БД.
+     */
+    private static String pasteBatchKey(String reportTitle) {
+
+        String key = "буфер#" + reportTitle + "#" + LocalDateTime.now();
+
+        return key.length() <= 100 ? key : key.substring(0, 100);
+    }
+
+    /**
      * Ключи всех строк буфера по признакам позиции.
      *
      * Считаются заранее, до разбора: файл даёт сотни блоков, и ходить
@@ -1046,7 +1107,9 @@ public class OrderImportService {
     /**
      * Итог разбора файла.
      *
-     * @param sheetName        лист, из которого взяты позиции
+     * @param sourceLabel      источник, подписанный готовой фразой: для
+     *                         файла это лист книги, для вставки —
+     *                         название отчёта 1С
      * @param saved            строк положено в буфер
      * @param repeated         позиций, уже лежащих в очереди, — не удвоено
      * @param cells            направлено на склад (черновики прихода)
@@ -1062,7 +1125,7 @@ public class OrderImportService {
      *                         стоит, поэтому он не занесён никуда
      */
     public record ImportSummary(
-            String sheetName,
+            String sourceLabel,
             int saved,
             int repeated,
             int cells,
@@ -1076,7 +1139,7 @@ public class OrderImportService {
         public String message() {
 
             StringBuilder text = new StringBuilder(
-                    "Лист «" + sheetName + "»: в очередь положено строк "
+                    sourceLabel + ": в очередь положено строк "
                             + saved
             );
 

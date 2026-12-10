@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="ru"
+      xmlns:th="http://www.thymeleaf.org">
+
+<head>
+    <meta charset="UTF-8">
+
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1">
+
+    <title>Перенос перемещения в 1С</title>
+
+    <link rel="stylesheet"
+          th:href="@{/technology/css/technology.css}">
+
+    <link rel="stylesheet"
+          th:href="@{/technology/css/common.css}">
+
+    <link rel="stylesheet"
+          th:href="@{/input-control/css/input-control.css}">
+
+    <link rel="stylesheet"
+          th:href="@{/input-control/css/components-journal.css}">
+</head>
+
+<body>
+
+<div class="app-shell">
+
+    <aside th:replace="~{input-control/fragments/layout
+            :: sidebar('components')}">
+    </aside>
+
+    <main class="main">
+
+        <header th:replace="~{input-control/fragments/layout
+                :: topbar}">
+        </header>
+
+        <div class="bvk-page">
+
+            <div class="page-head">
+
+                <div class="page-title">
+
+                    <h1>Перенос перемещения в 1С</h1>
+
+                    <p th:text="${component.productName}">
+                        Термочехол ХИТТЕРМ-НО-В-31
+                    </p>
+
+                </div>
+
+                <div class="page-head-actions">
+
+                    <a class="btn secondary"
+                       th:href="@{/input-control/components/edit/{id}(id=${component.id})}">
+                        К заявке
+                    </a>
+
+                    <a class="btn secondary"
+                       th:href="@{/input-control/components}">
+                        К перечню
+                    </a>
+                </div>
+            </div>
+
+            <div class="alert success"
+                 th:if="${successMessage}"
+                 th:text="${successMessage}">
+            </div>
+
+            <div class="alert danger"
+                 th:if="${errorMessage}"
+                 th:text="${errorMessage}">
+            </div>
+
+            <!--
+                Почему перенос ручной, а не автоматический.
+
+                Внешние соединения с базой «Альбатрос» запрещены
+                политикой администратора, поэтому COM-обмен недоступен,
+                а внешней обработки (.epf) у контролёра нет — доступ к
+                конфигуратору закрыт. Остаётся буфер обмена: приложение
+                готовит реквизиты и строку табличной части, контролёр
+                переносит их в открытую форму перемещения.
+
+                Отсюда и режим: пока в админке не включено
+                «проводить документ», перемещение только заполняют.
+            -->
+            <section class="card">
+
+                <div class="card-head">
+
+                    <div>
+
+                        <h2>Как перенести</h2>
+
+                        <small>
+                            В 1С: Документы → Перемещение товаров →
+                            Создать. Заполнить шапку по списку ниже,
+                            вставить строку в табличную часть
+                        </small>
+
+                    </div>
+                </div>
+
+                <div class="card-body">
+
+                    <div class="alert danger">
+
+                        Проверьте, что в 1С вы вошли тем же сотрудником,
+                        что и в программу: в поле «Ответственный» на
+                        вкладке «Дополнительно» должно стоять
+                        <strong th:text="${moveResponsibleName}">Иванов И. И.</strong>
+                        — программа не видит сеанс 1С и сверить имена
+                        сама не может.
+
+                    </div>
+
+                    <p>
+                        Режим оформления:
+                        <strong th:if="${postDocument}">
+                            записать и провести
+                        </strong>
+                        <strong th:unless="${postDocument}">
+                            только записать — проведение проверяют глазами
+                        </strong>
+                    </p>
+
+                </div>
+            </section>
+
+            <section class="card"
+                     th:each="task : ${tasks}">
+
+                <div class="card-head">
+
+                    <div>
+
+                        <h2 th:text="'Перемещение: ' + ${task.destinationName}
+                                + ' — ' + ${task.quantity} + ' шт'">
+                            Перемещение: В изолятор брака — 3 шт
+                        </h2>
+
+                        <small th:text="'Откуда: ' + ${task.warehouseFrom}
+                                + ' · Куда: ' + ${task.warehouseTo}">
+                            Откуда: Склад БВК · Куда: Изолятор брака
+                        </small>
+
+                    </div>
+
+                    <div class="page-head-actions">
+
+                        <span class="status work"
+                              th:if="${task.status == 'FORMED'}">
+                            подготовлен
+                        </span>
+
+                        <span class="status work"
+                              th:if="${task.status == 'COPIED'}">
+                            перенесён в 1С
+                        </span>
+
+                        <span class="status draft"
+                              th:if="${task.status == 'CONFIRMED'}">
+                            оформлен
+                        </span>
+                    </div>
+                </div>
+
+                <div class="card-body">
+
+                    <h3>Реквизиты шапки</h3>
+
+                    <table class="table">
+
+                        <tbody>
+                        <tr th:each="entry : ${headers.get(task.id)}">
+                            <td th:text="${entry.key}">Склад получатель</td>
+                            <td th:text="${entry.value}">Изолятор брака</td>
+                        </tr>
+                        </tbody>
+                    </table>
+
+                    <h3>Строка табличной части</h3>
+
+                    <p class="bvk-journal-form__hint">
+                        Колонки идут в порядке формы: артикул,
+                        номенклатура, характеристика, серия,
+                        количество, единица, коэффициент. Вставляют,
+                        выделив первую ячейку новой строки таблицы.
+                    </p>
+
+                    <textarea rows="3"
+                              readonly
+                              style="width: 100%; font-family: monospace;"
+                              th:id="'payload-' + ${task.id}"
+                              th:text="${positionTexts.get(task.id)}">
+                    </textarea>
+
+                    <div class="page-head-actions" style="margin-top: 12px;">
+
+                        <button type="button"
+                                class="btn primary"
+                                th:attr="data-target='payload-' + ${task.id}"
+                                onclick="copyPayload(this)">
+
+                            Скопировать строку
+                        </button>
+
+                        <form th:action="@{/input-control/components/onec/task/{taskId}/copied(taskId=${task.id})}"
+                              method="post">
+
+                            <input th:if="${_csrf != null}"
+                                   type="hidden"
+                                   th:name="${_csrf.parameterName}"
+                                   th:value="${_csrf.token}">
+
+                            <input type="hidden"
+                                   name="componentId"
+                                   th:value="${component.id}">
+
+                            <button type="submit"
+                                    class="btn secondary"
+                                    th:if="${task.status == 'FORMED'}">
+                                Перенёс
+                            </button>
+                        </form>
+
+                        <form th:action="@{/input-control/components/onec/task/{taskId}/confirmed(taskId=${task.id})}"
+                              method="post">
+
+                            <input th:if="${_csrf != null}"
+                                   type="hidden"
+                                   th:name="${_csrf.parameterName}"
+                                   th:value="${_csrf.token}">
+
+                            <input type="hidden"
+                                   name="componentId"
+                                   th:value="${component.id}">
+
+                            <button type="submit"
+                                    class="btn secondary"
+                                    th:unless="${task.status == 'CONFIRMED'}">
+                                Документ в 1С создан
+                            </button>
+                        </form>
+                    </div>
+
+                </div>
+            </section>
+
+            <div class="alert danger"
+                 th:if="${#lists.isEmpty(tasks)}">
+
+                Документов нет: сохраните разбор позиции по
+                направлениям и проведите заявку.
+
+            </div>
+
+        </div>
+    </main>
+</div>
+
+<script>
+    /*
+     * Копирование через выделение поля и команду браузера.
+
+     * Clipboard API (navigator.clipboard) работает только на
+     * защищённом адресе, а приложение открыто по http на внутреннем
+     * адресе сервера, поэтому он здесь недоступен в принципе.
+     * Выделение и execCommand работают и на http — ради этого строка
+     * и лежит в обычном поле, а не в подписи.
+     */
+    function copyPayload(button) {
+        var field = document.getElementById(button.dataset.target);
+
+        if (!field) {
+            return;
+        }
+
+        field.focus();
+        field.select();
+
+        var copied = false;
+
+        try {
+            copied = document.execCommand('copy');
+        } catch (error) {
+            copied = false;
+        }
+
+        if (copied) {
+            button.textContent = 'Скопировано';
+        } else {
+            button.textContent = 'Скопируйте вручную (Ctrl+C)';
+        }
+    }
+</script>
+
+<th:block th:replace="~{input-control/fragments/layout
+        :: commonScripts}">
+</th:block>
+
+</body>
+</html>

@@ -392,4 +392,90 @@ class OrderImportServiceImportTest {
 
         verify(rowRepository, times(2)).save(any());
     }
+
+    // === Вставка из буфера обмена ==================================
+
+    /*
+     * Вставка — равноправный файлу путь, и проверка повторов обязана
+     * работать в ней одинаково: позиция, принятая вчера файлом,
+     * сегодня может быть вставлена из буфера, и второй черновик прихода
+     * удвоил бы поступление.
+     */
+
+    /** Разбор вставки: те же строки, что даёт файл. */
+    private void parsedFromPaste(OneCOrderRow... rows) {
+
+        when(parser.parseText(anyString())).thenReturn(
+                new OneCOrderImportParser.ParsedOrderImport(
+                        "вставка из буфера обмена", List.of(rows)
+                )
+        );
+    }
+
+    @Test
+    @DisplayName("Вставка подписывает партию названием отчёта 1С")
+    void pasteSignsBatchWithReportTitle() {
+
+        parsedFromPaste(arrival("Винт М4х12", "Т15167",
+                LocalDate.of(2017, 11, 1)));
+
+        when(rowRepository.findAllMatchFields())
+                .thenReturn(List.<Object[]>of());
+        matchedAsComponent("Винт М4х12");
+
+        service.importText("текст из буфера", "приход");
+
+        ArgumentCaptor<OrderImportRow> saved =
+                ArgumentCaptor.forClass(OrderImportRow.class);
+
+        verify(rowRepository).save(saved.capture());
+
+        assertTrue(saved.getValue().getBatchKey().contains("приход"),
+                "партия обязана называться отчётом, из которого её взяли");
+        assertTrue(saved.getValue().getSourceFile().contains("приход"),
+                "источник строки — буфер обмена и название отчёта");
+    }
+
+    @Test
+    @DisplayName("Вставка не повторяет позицию, уже занесённую файлом")
+    void pasteSkipsPositionBufferedByFile() {
+
+        parsedFromPaste(arrival("Винт М4х12", "Т15167",
+                LocalDate.of(2017, 11, 1)));
+
+        when(rowRepository.findAllMatchFields()).thenReturn(List.<Object[]>of(
+                buffered("Винт М4х12", "Т15167", LocalDate.of(2017, 11, 1))
+        ));
+
+        assertEquals(1, service.importText("текст", "приход").repeated());
+
+        verify(rowRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Длинное название отчёта не ломает партию")
+    void pasteKeepsBatchKeyWithinColumn() {
+
+        parsedFromPaste(arrival("Винт М4х12", "Т15167",
+                LocalDate.of(2017, 11, 1)));
+
+        when(rowRepository.findAllMatchFields())
+                .thenReturn(List.<Object[]>of());
+        matchedAsComponent("Винт М4х12");
+
+        service.importText("текст", "отчёт ".repeat(40));
+
+        ArgumentCaptor<OrderImportRow> saved =
+                ArgumentCaptor.forClass(OrderImportRow.class);
+
+        verify(rowRepository).save(saved.capture());
+
+        /*
+         * Колонка партии ограничена 100 символами, а название отчёта
+         * задаёт администратор формой: без обрезки вставка падала бы на
+         * ошибке БД, и диспетчер видел бы пустой экран вместо очереди.
+         */
+        assertTrue(saved.getValue().getBatchKey().length() <= 100,
+                "длина партии: " + saved.getValue().getBatchKey().length());
+    }
 }

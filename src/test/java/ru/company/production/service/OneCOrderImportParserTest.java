@@ -1314,4 +1314,79 @@ class OneCOrderImportParserTest {
                     .compareTo(new BigDecimal("120.4")));
         }
     }
+
+    // === Вставка из буфера обмена ==================================
+
+    /*
+     * Оператор копирует табличный документ отчёта прямо из окна 1С, и
+     * буфер отдаёт те же строки с табуляцией, что и текстовая выгрузка.
+     * Разбор обязан дать ровно те же позиции: если вставка начнёт
+     * видеть другое, диспетчер получит другой приход в зависимости от
+     * того, сохранил он файл или скопировал, а это замечается только
+     * при сверке накладных.
+     */
+
+    @Test
+    @DisplayName("Вставка из буфера даёт те же позиции, что выгрузка")
+    void pasteReadsSameRowsAsExport() {
+
+        String export = String.join("\n",
+                tab(ARRIVAL_HEADER, "-4,000"),
+                tab("Винт М4х12 цинковый", "-4,000"),
+                tab("Винт М4х12 цинковый", "-4,000"),
+                tab("Т15167", "-4,000"),
+                tab("01.11.2017 0:00:00", "-4,000")
+        );
+
+        List<OneCOrderRow> fromFile = parseText(export).rows();
+        List<OneCOrderRow> fromPaste = parser.parseText(export).rows();
+
+        assertEquals(fromFile.size(), fromPaste.size());
+
+        for (int i = 0; i < fromFile.size(); i++) {
+
+            OneCOrderRow file = fromFile.get(i);
+            OneCOrderRow pasted = fromPaste.get(i);
+
+            assertEquals(file.productName(), pasted.productName());
+            assertEquals(file.article(), pasted.article());
+            assertEquals(file.supplier(), pasted.supplier());
+            assertEquals(file.docNumber(), pasted.docNumber());
+            assertEquals(file.docDate(), pasted.docDate());
+            assertEquals(0, file.quantity()
+                    .compareTo(pasted.quantity()));
+        }
+    }
+
+    @Test
+    @DisplayName("Пустая вставка отклоняется внятно")
+    void rejectsBlankPaste() {
+
+        IllegalArgumentException exception = assertThrows(
+                IllegalArgumentException.class,
+                () -> parser.parseText("  ")
+        );
+
+        assertTrue(exception.getMessage().contains("вставьте"),
+                "отказ обязан подсказывать действие: "
+                        + exception.getMessage());
+    }
+
+    @Test
+    @DisplayName("Вставка без позиций отклоняется с указанием причины")
+    void rejectsPasteWithoutPositions() {
+
+        IllegalArgumentException exception = assertThrows(
+                IllegalArgumentException.class,
+                () -> parser.parseText(String.join("\n",
+                        tab("Отчет производства за смену 00000008107 "
+                                + "от 02.11.2026 13:17:05", "5"),
+                        tab("Датчик 121200022", "5")
+                ))
+        );
+
+        assertTrue(exception.getMessage().contains("Поступление"),
+                "отказ обязан назвать ожидаемый документ: "
+                        + exception.getMessage());
+    }
 }

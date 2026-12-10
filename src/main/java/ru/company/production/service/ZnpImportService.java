@@ -86,9 +86,15 @@ public class ZnpImportService {
     /**
      * Результат импорта файла: сколько строк принято и сколько
      * объединилось с уже загруженными дубликатами.
+     *
+     * @param sourceLabel источник подписан готовой фразой («Лист
+     *                    «приход»», «Отчёт «1 znp» из буфера»): для
+     *                    файла это лист книги, для вставки — название
+     *                    отчёта, и называть вставку листом значило бы
+     *                    путать диспетчера в отчёте об импорте
      */
     public record ImportSummary(
-            String sheetName,
+            String sourceLabel,
             int total,
             int added,
             int duplicates,
@@ -97,7 +103,7 @@ public class ZnpImportService {
 
         public String message() {
             StringBuilder text = new StringBuilder(
-                    "Лист «" + sheetName + "»: блоков " + total
+                    sourceLabel + ": блоков " + total
                             + ", добавлено в буфер " + added
             );
 
@@ -117,15 +123,9 @@ public class ZnpImportService {
     /**
      * Разбирает файл и кладёт заказы в буфер.
      *
-     * Дубликаты схлопываются по номеру: один и тот же заказ встречается
-     * в отчёте несколько раз (разные позиции или изменения), и
-     * заводить на каждое вхождение отдельную строку очереди нельзя —
-     * диспетчер разнёс бы один заказ дважды. Повтор того же номера
-     * внутри одной загрузки тоже не добавляется.
-     *
-     * Иерархия восстанавливается после чтения всех строк: родитель
-     * мог стоять в листе и выше, и ниже дочернего блока, поэтому
-     * ссылки проставляются отдельным проходом по номерам.
+     * Правила занесения (повторы по номеру, восстановление иерархии)
+     * общие для файла и вставки из буфера — они описаны в
+     * {@link #store}.
      */
     @Transactional
     public ImportSummary importFile(MultipartFile file, AppUser author) {
@@ -148,7 +148,64 @@ public class ZnpImportService {
             );
         }
 
-        String batchKey = buildBatchKey(file.getOriginalFilename());
+        return store(
+                parsed,
+                buildBatchKey(file.getOriginalFilename()),
+                "Лист «" + parsed.sheetName() + "»",
+                file.getOriginalFilename()
+        );
+    }
+
+    /**
+     * Разбирает данные, вставленные из буфера обмена, и кладёт заказы в
+     * очередь.
+     *
+     * Путь тот же, что у файла: те же номера, та же проверка повторов и
+     * то же восстановление иерархии. Разбор отличается способом достать
+     * колонки, а не смыслом — иначе вставка и файл разъехались бы при
+     * первой правке одного из них.
+     *
+     * @param text        содержимое вставки (строки, колонки через табуляцию)
+     * @param reportTitle название отчёта так, как оно сохранено в 1С;
+     *                    подписывает партию, чтобы в очереди было видно,
+     *                    из какого отчёта выросли заказы
+     */
+    @Transactional
+    public ImportSummary importText(String text, String reportTitle) {
+
+        OneCZnpImportParser.ParsedZnpImport parsed = parser.parseText(text);
+
+        String title = reportTitle == null || reportTitle.isBlank()
+                ? "отчёт 1С"
+                : reportTitle.trim();
+
+        return store(
+                parsed,
+                pasteBatchKey(title),
+                "Отчёт «" + title + "» из буфера",
+                "буфер обмена · " + title
+        );
+    }
+
+    /**
+     * Занесение разобранных заказов в очередь.
+     *
+     * Дубликаты схлопываются по номеру: один и тот же заказ встречается
+     * в отчёте несколько раз (разные позиции или изменения), и
+     * заводить на каждое вхождение отдельную строку очереди нельзя —
+     * диспетчер разнёс бы один заказ дважды. Повтор того же номера
+     * внутри одной загрузки тоже не добавляется.
+     *
+     * Иерархия восстанавливается после чтения всех строк: родитель
+     * мог стоять в листе и выше, и ниже дочернего блока, поэтому
+     * ссылки проставляются отдельным проходом по номерам.
+     */
+    private ImportSummary store(
+            OneCZnpImportParser.ParsedZnpImport parsed,
+            String batchKey,
+            String sourceLabel,
+            String sourceFile
+    ) {
 
         /*
          * Номера, уже лежащие в необработанной части буфера: повторная
@@ -179,7 +236,7 @@ public class ZnpImportService {
             ZnpImportRow row = new ZnpImportRow();
 
             row.setBatchKey(batchKey);
-            row.setSourceFile(file.getOriginalFilename());
+            row.setSourceFile(sourceFile);
             row.setLineNo(source.lineNo());
             row.setOrderNumber(number);
             row.setParentNumber(blankToNull(source.parentNumber()));
@@ -202,7 +259,7 @@ public class ZnpImportService {
         linkParents(savedByNumber);
 
         return new ImportSummary(
-                parsed.sheetName(),
+                sourceLabel,
                 parsed.rows().size(),
                 added,
                 duplicates,
@@ -1959,6 +2016,25 @@ public class ZnpImportService {
         return base + " · " + LocalDateTime.now()
                 .format(java.time.format.DateTimeFormatter
                         .ofPattern("dd.MM.yyyy HH:mm"));
+    }
+
+    /**
+     * Партия вставки из буфера: название отчёта + время.
+     *
+     * Буфер ограничен 100 символами, а название отчёта задаёт
+     * администратор и оно бывает длинным: без обрезки вставка падала бы
+     * на ошибке БД, и диспетчер видел бы «что-то не сохранилось» вместо
+     * разобранной очереди.
+     */
+    private static String pasteBatchKey(String reportTitle) {
+        String base = ("буфер · " + reportTitle)
+                .replaceAll("[\\\\/:*?\"<>|]", "_");
+
+        String key = base + " · " + LocalDateTime.now()
+                .format(java.time.format.DateTimeFormatter
+                        .ofPattern("dd.MM.yyyy HH:mm"));
+
+        return key.length() <= 100 ? key : key.substring(0, 100);
     }
 
     private static String blankToNull(String value) {
