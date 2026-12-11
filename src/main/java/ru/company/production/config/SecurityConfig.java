@@ -144,6 +144,22 @@ public class SecurityConfig {
                                 "/warehouse/scrap/**"
                         )
                         .hasAnyRole(AccessRoles.WAREHOUSE_SCRAP_STAFF)
+                        /*
+                         * Склад готовой продукции: свой раздел у СГП.
+                         *
+                         * Правило стоит ПЕРЕД общим для /warehouse/**:
+                         * общее пускает только кладовщиков
+                         * полуфабрикатов и комплектации, а пункты
+                         * «Позиции на складе», «Выдача в состав ЗП»,
+                         * «Выдача прибора под систему» и «Перемещение
+                         * на СГП» открыты руководителю и исполнителю
+                         * СГП. Без этой отсылки их меню вело бы в 403.
+                         */
+                        .requestMatchers(
+                                "/warehouse/sgp",
+                                "/warehouse/sgp/**"
+                        )
+                        .hasAnyRole(AccessRoles.SGP_STAFF)
                         .requestMatchers("/warehouse", "/warehouse/**")
                         .hasAnyRole(AccessRoles.WAREHOUSE_EXECUTORS)
                         /*

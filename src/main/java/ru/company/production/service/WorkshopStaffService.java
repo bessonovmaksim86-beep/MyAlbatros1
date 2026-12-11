@@ -651,6 +651,27 @@ public class WorkshopStaffService {
             }
         }
 
+        /*
+         * Отдел мог быть заведён в другой службе: склад готовой
+         * продукции исторически числился за службой коммерческого
+         * директора, а учётная запись руководителя — за СГД. Поиск по
+         * паре «служба + код» тогда пуст, и без второго прохода
+         * руководитель получил бы пустое подразделение вместо своего
+         * отдела. Код в справочнике уникален, поэтому поиск по одному
+         * коду однозначен.
+         */
+        if (supervisor.getService() != null) {
+            for (String unitCode : unitCodes) {
+                Optional<ru.company.production.entity.OrganizationUnit> unit =
+                        organizationUnitRepository
+                                .findByCodeIgnoreCase(unitCode);
+
+                if (unit.isPresent()) {
+                    return unit;
+                }
+            }
+        }
+
         return Optional.empty();
     }
 

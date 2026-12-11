@@ -7,6 +7,7 @@ import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.ControllerAdvice;
 import org.springframework.web.bind.annotation.ModelAttribute;
 import ru.company.production.entity.AppUser;
+import ru.company.production.entity.Role;
 import ru.company.production.repository.UserRepository;
 import ru.company.production.service.BvkAcceptanceService;
 import ru.company.production.service.CellReceivingService;
@@ -71,6 +72,27 @@ public class WarehouseViewAdvice {
     ) {
         model.addAttribute("userDisplayName", "Пользователь");
         model.addAttribute("userPosition", "Должность не указана");
+
+        /*
+         * Признак «в меню только Склад ГП»: работа с позициями готовой
+         * продукции и их выдачей. Приёмка ячеек, комплектование и
+         * отбраковка — работа других складов, и ссылки на них вели бы
+         * в 403: общее правило /warehouse/** пускает лишь кладовщиков
+         * полуфабрикатов и комплектации. Признак общий для исполнителя
+         * и руководителя СГП — руководитель попадает сюда из цехового
+         * модуля, и складское меню должно совпадать с его правами.
+         * Значение задаётся до проверки аутентификации: шаблон меню
+         * обращается к нему в th:if.
+         */
+        model.addAttribute("sgpOnly", false);
+
+        /*
+         * Признак руководителя СГП: он ведёт подразделение в цеховом
+         * модуле, и из складского раздела ему нужен возврат к
+         * сотрудникам и распределению работ. Исполнителю СГП этот
+         * пункт не рисуется — раздел /workshop перед ним закрыт.
+         */
+        model.addAttribute("sgpHead", false);
 
         model.addAttribute(
                 "pendingReceivingCount",
@@ -213,6 +235,17 @@ public class WarehouseViewAdvice {
         model.addAttribute(
                 "warehouseKind",
                 ModuleRoutes.warehouseKind(user.getRole())
+        );
+
+        model.addAttribute(
+                "sgpOnly",
+                user.getRole() == Role.SGP_EXECUTOR
+                        || user.getRole() == Role.SGP_MASTER
+        );
+
+        model.addAttribute(
+                "sgpHead",
+                user.getRole() == Role.SGP_MASTER
         );
     }
 

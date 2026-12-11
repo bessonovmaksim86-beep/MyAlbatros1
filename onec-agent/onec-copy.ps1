@@ -320,6 +320,29 @@ function Invoke-Element($element) {
     return ''
 }
 
+function Hover-Element($element) {
+    # A 1C submenu caption ("<group>") is only pointed at: the submenu
+    # opens on hover, and a click on the caption can close the menu
+    # again. So the cursor is moved onto the element without pressing
+    # a button.
+    try {
+        $rect = $element.Current.BoundingRectangle
+
+        if ($rect.Width -le 0 -or $rect.Height -le 0) { return $false }
+
+        $x = [int]($rect.Left + $rect.Width / 2)
+        $y = [int]($rect.Top + $rect.Height / 2)
+
+        [void][OneCAgentWin32]::SetCursorPos($x, $y)
+        Start-Sleep -Milliseconds 350
+
+        return $true
+    }
+    catch {
+        return $false
+    }
+}
+
 function Open-Element($element) {
     # Selecting a row is not enough: a list of saved settings accepts
     # the choice on Enter or on a double click. Both are tried, because
@@ -830,32 +853,67 @@ try {
 
         Focus-Window $target.Handle
 
-        $segments = $Menu -split '\|'
+        # A group caption in the 1C menu ("Reports", "Universal") opens
+        # its submenu when the mouse is merely placed on it. A click on
+        # the caption may close the menu instead of opening it, so a
+        # group is hovered first and only clicked when the next item did
+        # not appear. The last item is a command, not a group: it is
+        # invoked.
+        $menuTypes = @(
+            'ControlType.MenuItem',
+            'ControlType.Button',
+            'ControlType.TabItem',
+            'ControlType.ListItem',
+            'ControlType.TreeItem'
+        )
 
-        foreach ($segment in $segments) {
+        $segments = @($Menu -split '\|' | Where-Object { $_.Trim() })
 
-            $text = $segment.Trim()
+        for ($i = 0; $i -lt $segments.Count; $i++) {
 
-            if (-not $text) { continue }
+            $text = $segments[$i].Trim()
+            $isLast = ($i -eq $segments.Count - 1)
 
-            $element = Wait-ForText $roots $text @(
-                'ControlType.MenuItem',
-                'ControlType.Button',
-                'ControlType.TabItem',
-                'ControlType.ListItem',
-                'ControlType.TreeItem'
-            ) $TimeoutMs
+            $element = Wait-ForText $roots $text $menuTypes $TimeoutMs
 
             if (-not $element) {
                 Write-Err 'menu_item_missing' $text
                 exit 0
             }
 
-            $action = Invoke-Element $element
+            if ($isLast) {
 
-            if (-not $action) {
-                Write-Err 'menu_item_stuck' $text
-                exit 0
+                $action = Invoke-Element $element
+
+                if (-not $action) {
+                    Write-Err 'menu_item_stuck' $text
+                    exit 0
+                }
+            }
+            else {
+
+                # Hover the group caption and check that the next item
+                # appeared. This is the path a person takes in 1C, and
+                # it does not depend on whether the caption exposes an
+                # expand action.
+                [void](Hover-Element $element)
+                Start-Sleep -Milliseconds 400
+                $roots = @(Get-WindowRoots $target.Pid)
+
+                $nextText = $segments[$i + 1].Trim()
+                $next = Find-ByText $roots $nextText $menuTypes
+
+                if (-not $next) {
+
+                    # Hover was not enough in this 1C build: use the
+                    # element action, which expands the submenu.
+                    $action = Invoke-Element $element
+
+                    if (-not $action) {
+                        Write-Err 'menu_item_stuck' $text
+                        exit 0
+                    }
+                }
             }
 
             # A submenu is a separate popup window of the same process,
@@ -869,9 +927,51 @@ try {
     }
 
     # -----------------------------------------------------------------
+    # Period: the two date fields at the top left of the report form.
+    # The dates are already calculated by the server, so this step only
+    # writes them into the fields before the report is built.
+    #
+    # This goes before the saved setting: that is the order a person
+    # follows in 1C - open the report, set the dates, restore the saved
+    # setting, build.
+    # -----------------------------------------------------------------
+
+    if ($PeriodFrom -or $PeriodTo) {
+
+        $script:step = 'period input'
+
+        if (-not $PeriodFrom -or -not $PeriodTo) {
+            Write-Err 'period_fields_missing' ''
+            exit 0
+        }
+
+        $roots = @(Get-WindowRoots $target.Pid)
+
+        if ($roots.Count -eq 0) {
+            Write-Err 'period_fields_missing' ''
+            exit 0
+        }
+
+        $period = Fill-Period $target.Pid $Action $PeriodFrom $PeriodTo
+
+        if ($period[0]) {
+            Write-Err $period[0] $period[1]
+            exit 0
+        }
+
+        # The header is rebuilt after a date is entered, so the form
+        # gets a moment before the button is pressed.
+        Start-Sleep -Milliseconds 400
+    }
+
+    # -----------------------------------------------------------------
     # Saved setting: the universal report opens empty until a saved
-    # setting is chosen. Setup is "button|value", for example
-    # "<choose button>|ZNP".
+    # setting is restored. Setup is "button|value", for example
+    # "<restore button>|ZNP".
+    #
+    # The row in the list is opened by a double click: 1C tables often
+    # have no Invoke pattern, and a single selection does not restore
+    # anything.
     # -----------------------------------------------------------------
 
     if ($Setup) {
@@ -943,37 +1043,39 @@ try {
     }
 
     # -----------------------------------------------------------------
-    # Period: the two date fields at the top left of the report form.
-    # The dates are already calculated by the server, so this step only
-    # writes them into the fields before the report is built.
+    # Period recheck: restoring a saved setting can bring back the
+    # period stored in that setting, overwriting the dates entered
+    # above. The fields are compared with what was requested and filled
+    # again when they differ, so the order of the two steps does not
+    # matter for the result.
     # -----------------------------------------------------------------
 
-    if ($PeriodFrom -or $PeriodTo) {
+    if (($PeriodFrom -and $PeriodTo) -and $Setup) {
 
-        $script:step = 'period input'
+        $script:step = 'period recheck'
 
-        if (-not $PeriodFrom -or -not $PeriodTo) {
-            Write-Err 'period_fields_missing' ''
-            exit 0
+        $fields = @(Get-PeriodFields (Find-PeriodRoot $target.Pid $Action))
+
+        if ($fields.Count -ge 2) {
+
+            $start = Get-ElementText $fields[0]
+            $end = Get-ElementText $fields[1]
+
+            $startOk = $start -like ('*' + $PeriodFrom + '*')
+            $endOk = $end -like ('*' + $PeriodTo + '*')
+
+            if (-not $startOk -or -not $endOk) {
+
+                $period = Fill-Period $target.Pid $Action $PeriodFrom $PeriodTo
+
+                if ($period[0]) {
+                    Write-Err $period[0] $period[1]
+                    exit 0
+                }
+
+                Start-Sleep -Milliseconds 400
+            }
         }
-
-        $roots = @(Get-WindowRoots $target.Pid)
-
-        if ($roots.Count -eq 0) {
-            Write-Err 'period_fields_missing' ''
-            exit 0
-        }
-
-        $period = Fill-Period $target.Pid $Action $PeriodFrom $PeriodTo
-
-        if ($period[0]) {
-            Write-Err $period[0] $period[1]
-            exit 0
-        }
-
-        # The header is rebuilt after a date is entered, so the form
-        # gets a moment before the button is pressed.
-        Start-Sleep -Milliseconds 400
     }
 
     $script:step = 'form button'

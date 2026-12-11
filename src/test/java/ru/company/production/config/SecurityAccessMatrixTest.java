@@ -346,6 +346,38 @@ class SecurityAccessMatrixTest {
             expectDenied(Role.OMTSIK_MASTER.name(), "/warehouse");
             expectDenied(Role.SGP_MASTER.name(), "/warehouse");
         }
+
+        @Test
+        @DisplayName("СГП открыт руководителю и исполнителю склада готовой продукции")
+        void sgpStaffEnter() throws Exception {
+            /*
+             * Раздел СГП живёт внутри /warehouse/sgp/**, но общее
+             * правило склада пускает только кладовщиков полуфабрикатов
+             * и комплектации. Свой набор у СГП — иначе пункты «Позиции
+             * на складе», «Выдача в состав ЗП» и «Выдача прибора под
+             * систему» вели бы в 403 (docs, раздел 7).
+             */
+            for (String role : AccessRoles.SGP_STAFF) {
+                expectAllowed(role, "/warehouse/sgp/stock");
+                expectAllowed(role, "/warehouse/sgp/issue");
+                expectAllowed(role, "/warehouse/sgp/issue/system");
+                expectAllowed(role, "/warehouse/sgp/transfer");
+            }
+        }
+
+        @Test
+        @DisplayName("исполнителю СГП общий раздел склада закрыт")
+        void sgpExecutorIsDeniedGeneralWarehouse() throws Exception {
+            /*
+             * Приёмка ячеек, комплектование и отбраковка — работа
+             * других складов. Меню исполнителя СГП их не рисует, и
+             * адреса обязаны оставаться закрытыми: иначе ссылка,
+             * добавленная в обход меню, открыла бы чужой раздел.
+             */
+            expectDenied(Role.SGP_EXECUTOR.name(), "/warehouse");
+            expectDenied(Role.SGP_EXECUTOR.name(), "/warehouse/stock");
+            expectDenied(Role.SGP_EXECUTOR.name(), "/warehouse/scrap");
+        }
     }
 
     @Nested
@@ -564,6 +596,7 @@ class SecurityAccessMatrixTest {
                     AccessRoles.UNIT_SECTIONS,
                     AccessRoles.DISTRIBUTION_MANAGERS,
                     AccessRoles.WAREHOUSE_EXECUTORS,
+                    AccessRoles.SGP_STAFF,
                     AccessRoles.BVK_STAFF,
                     AccessRoles.DEFECT_REQUEST_STAFF}) {
 
@@ -742,6 +775,7 @@ class SecurityAccessMatrixTest {
                     AccessRoles.UNIT_SECTIONS,
                     AccessRoles.DISTRIBUTION_MANAGERS,
                     AccessRoles.WAREHOUSE_EXECUTORS,
+                    AccessRoles.SGP_STAFF,
                     AccessRoles.BVK_STAFF,
                     AccessRoles.DEFECT_REQUEST_STAFF}) {
 

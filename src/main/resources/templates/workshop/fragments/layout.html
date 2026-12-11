@@ -266,6 +266,15 @@
             <th:block th:replace="~{workshop/fragments/btk-menu :: items}">
             </th:block>
 
+            <!--
+                Пункты склада готовой продукции: рисуются только
+                руководителю СГП (sgpModule), см.
+                workshop/fragments/sgp-menu. Адреса те же, что в меню
+                исполнителя СГП.
+            -->
+            <th:block th:replace="~{workshop/fragments/sgp-menu :: items}">
+            </th:block>
+
         </nav>
 
         <div class="workshop-sidebar__footer">

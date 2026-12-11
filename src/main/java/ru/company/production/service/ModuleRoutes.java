@@ -144,6 +144,20 @@ public final class ModuleRoutes {
                     )
             ),
 
+            /*
+             * Исполнитель СГП входит в меню склада, но в нём оставлен
+             * только раздел «Склад ГП»: приёмка ячеек, комплектование и
+             * отбраковка — работа других складов, и её пункты ему не
+             * рисуются (см. sgpOnly в warehouse/fragments/layout).
+             */
+            Map.entry(
+                    Role.SGP_EXECUTOR,
+                    new Destination(
+                            "Склад готовой продукции",
+                            "/warehouse/sgp/stock"
+                    )
+            ),
+
             Map.entry(
                     Role.SGM_MASTER,
                     new Destination(
@@ -275,7 +289,8 @@ public final class ModuleRoutes {
      */
     public static boolean isWarehouse(Role role) {
         return role == Role.OMTSIK_EXECUTOR
-                || role == Role.OMTSIK_С_EXECUTOR;
+                || role == Role.OMTSIK_С_EXECUTOR
+                || role == Role.SGP_EXECUTOR;
     }
 
     /**
@@ -286,10 +301,16 @@ public final class ModuleRoutes {
      * склад иначе, чем обзор склада.
      */
     public static String warehouseKind(Role role) {
-        return role == Role.OMTSIK_С_EXECUTOR
-                || role == Role.OMTSIK_С_MASTER
-                ? "комплектования"
-                : "полуфабрикатов";
+        if (role == Role.OMTSIK_С_EXECUTOR
+                || role == Role.OMTSIK_С_MASTER) {
+            return "комплектования";
+        }
+
+        if (role == Role.SGP_EXECUTOR || role == Role.SGP_MASTER) {
+            return "готовой продукции";
+        }
+
+        return "полуфабрикатов";
     }
 
     /*
@@ -329,6 +350,21 @@ public final class ModuleRoutes {
                     Map.entry(
                             Role.OMTSIK_С_EXECUTOR,
                             List.of("/warehouse")
+                    ),
+                    /*
+                     * Склад готовой продукции: исполнителю открыт только
+                     * его раздел, а руководителю — ещё и цеховой модуль,
+                     * в котором он ведёт сотрудников и распределение.
+                     * Префикс /warehouse/sgp, а не /warehouse: общий
+                     * раздел склада полуфабрикатов остаётся чужим.
+                     */
+                    Map.entry(
+                            Role.SGP_EXECUTOR,
+                            List.of("/warehouse/sgp")
+                    ),
+                    Map.entry(
+                            Role.SGP_MASTER,
+                            List.of("/workshop", "/warehouse/sgp")
                     ),
                     Map.entry(
                             Role.BVK_EXECUTOR,

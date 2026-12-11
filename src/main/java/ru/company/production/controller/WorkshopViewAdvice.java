@@ -7,6 +7,7 @@ import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.ControllerAdvice;
 import org.springframework.web.bind.annotation.ModelAttribute;
 import ru.company.production.entity.AppUser;
+import ru.company.production.entity.Role;
 import ru.company.production.repository.UserRepository;
 import ru.company.production.service.InputControlComponentService;
 import ru.company.production.service.InputControlService;
@@ -148,6 +149,13 @@ public class WorkshopViewAdvice {
          */
         model.addAttribute("isBvkMaster", false);
 
+        /*
+         * Пункты склада готовой продукции в цеховом меню. Значение
+         * задаётся до проверки аутентификации: меню обращается к нему
+         * в th:if.
+         */
+        model.addAttribute("sgpModule", false);
+
         if (authentication == null
                 || !authentication.isAuthenticated()
                 || authentication instanceof AnonymousAuthenticationToken) {
@@ -250,6 +258,18 @@ public class WorkshopViewAdvice {
 
         model.addAttribute("bvkModule", bvkModule);
         model.addAttribute("btkModule", btkModule);
+
+        /*
+         * Склад готовой продукции ведёт подразделение в цеховом
+         * модуле, но его работа — позиции СГП, выдача в состав ЗП и
+         * выдача прибора под систему. Без этих пунктов руководителю
+         * пришлось бы искать складской раздел в чужом адресе; ссылки
+         * ведут в тот же /warehouse/sgp/**, что и меню исполнителя.
+         */
+        model.addAttribute(
+                "sgpModule",
+                supervisor.getRole() == Role.SGP_MASTER
+        );
 
         /*
          * Право браковать ячейку — у руководителя цеха: заявку
