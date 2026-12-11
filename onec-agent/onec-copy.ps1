@@ -119,7 +119,7 @@ function Get-OneCWindows {
         $condition = New-Object System.Windows.Automation.PropertyCondition(
             $AE::ProcessIdProperty, $processId)
 
-        $found = $AE::RootElement.FindAll($TS::Children, $condition)
+        $found = Find-Descendants $AE::RootElement $TS::Children $condition
 
         for ($i = 0; $i -lt $found.Count; $i++) {
 
@@ -174,27 +174,43 @@ function Get-WindowRoots([int]$processId) {
     $condition = New-Object System.Windows.Automation.PropertyCondition(
         $AE::ProcessIdProperty, $processId)
 
-    $found = $AE::RootElement.FindAll($TS::Children, $condition)
-
-    $roots = @()
-
-    for ($i = 0; $i -lt $found.Count; $i++) {
-        $roots += $found.Item($i)
-    }
+    $roots = @(Find-Descendants $AE::RootElement $TS::Children $condition)
 
     return $roots
 }
 
-function Get-Elements($root) {
-    $found = $root.FindAll($TS::Descendants, $TRUE_COND)
+function Find-Descendants($root, $scope, $condition) {
+    # 1C rebuilds a form while a report is being built: the date fields
+    # are recreated after a value is entered, a menu popup disappears
+    # after a click. An AutomationElement captured before that throws
+    # ElementNotAvailableException from FindAll, and its message is
+    # empty, so the caller only saw a bare .NET error. One short retry
+    # covers the rebuild; after that an empty list is returned and the
+    # caller reports a readable code instead of the raw exception.
+    if ($null -eq $root) { return @() }
 
-    $items = @()
+    for ($attempt = 0; $attempt -lt 3; $attempt++) {
 
-    for ($i = 0; $i -lt $found.Count; $i++) {
-        $items += $found.Item($i)
+        try {
+            $found = $root.FindAll($scope, $condition)
+            $items = @()
+
+            for ($i = 0; $i -lt $found.Count; $i++) {
+                $items += $found.Item($i)
+            }
+
+            return $items
+        }
+        catch {
+            if ($attempt -lt 2) { Start-Sleep -Milliseconds 250 }
+        }
     }
 
-    return $items
+    return @()
+}
+
+function Get-Elements($root) {
+    return @(Find-Descendants $root $TS::Descendants $TRUE_COND)
 }
 
 function Get-ElementName($element) {
@@ -606,44 +622,66 @@ function Set-DateValue($element, [string]$value) {
     return ''
 }
 
-function Fill-Period($root, [int]$processId, [string]$from, [string]$to) {
+function Find-PeriodRoot($processId, [string]$actionName) {
+    # The form is located by its own button: with several 1C windows the
+    # first one is often the main window, not the report form.
+    $roots = @(Get-WindowRoots $processId)
+
+    if ($actionName) {
+        $formRoot = Find-FormRoot $roots $actionName
+
+        if ($formRoot) { return $formRoot }
+    }
+
+    return ($roots | Select-Object -First 1)
+}
+
+function Fill-Period($processId, [string]$actionName, [string]$from, [string]$to) {
     # Returns two items: an error code and its detail, both empty on
     # success.
-    $fields = @(Get-PeriodFields $root)
+    #
+    # Two full attempts: 1C rebuilds the form header after a date is
+    # entered, so the element captured for the second field may be gone
+    # by the time it is used. The second attempt starts from a fresh
+    # window tree instead of asking the user to press the button again.
+    for ($attempt = 0; $attempt -lt 2; $attempt++) {
 
-    if ($fields.Count -lt 2) {
-        return @('period_fields_missing', '')
+        $formRoot = Find-PeriodRoot $processId $actionName
+
+        if (-not $formRoot) {
+            return @('period_fields_missing', '')
+        }
+
+        $fields = @(Get-PeriodFields $formRoot)
+
+        if ($fields.Count -lt 2) {
+            Start-Sleep -Milliseconds 350
+            continue
+        }
+
+        if (-not (Set-DateValue $fields[0] $from)) {
+            Start-Sleep -Milliseconds 350
+            continue
+        }
+
+        # The header was rebuilt: the fields are looked for again in a
+        # fresh tree, not among the elements captured before the entry.
+        $fields = @(Get-PeriodFields (Find-PeriodRoot $processId $actionName))
+
+        if ($fields.Count -lt 2) {
+            Start-Sleep -Milliseconds 350
+            continue
+        }
+
+        if (-not (Set-DateValue $fields[1] $to)) {
+            Start-Sleep -Milliseconds 350
+            continue
+        }
+
+        return @('', '')
     }
 
-    $first = Set-DateValue $fields[0] $from
-
-    if (-not $first) {
-        return @('period_fill_failed', $from)
-    }
-
-    # The field list is refreshed: setting the start date can rebuild
-    # the header and the second field may become a new element.
-    $freshRoot = $root
-
-    if ($processId) {
-        $refreshed = @(Get-WindowRoots $processId)
-
-        if ($refreshed.Count -gt 0) { $freshRoot = $refreshed[0] }
-    }
-
-    $fields = @(Get-PeriodFields $freshRoot)
-
-    if ($fields.Count -lt 2) {
-        return @('period_fields_missing', '')
-    }
-
-    $second = Set-DateValue $fields[1] $to
-
-    if (-not $second) {
-        return @('period_fill_failed', $to)
-    }
-
-    return @('', '')
+    return @('period_fill_failed', ($from + ' - ' + $to))
 }
 
 function Find-ReportWindow($windows, [string]$title) {
@@ -777,7 +815,11 @@ if ($Mode -eq 'dump') {
 # ---------------------------------------------------------------------
 
 try {
+    $script:step = 'window search'
+
     if ($Menu) {
+
+        $script:step = 'menu walk'
 
         $roots = @(Get-WindowRoots $target.Pid)
 
@@ -833,6 +875,8 @@ try {
     # -----------------------------------------------------------------
 
     if ($Setup) {
+
+        $script:step = 'setup choice'
 
         $setupParts = $Setup -split '\|', 2
 
@@ -906,6 +950,8 @@ try {
 
     if ($PeriodFrom -or $PeriodTo) {
 
+        $script:step = 'period input'
+
         if (-not $PeriodFrom -or -not $PeriodTo) {
             Write-Err 'period_fields_missing' ''
             exit 0
@@ -913,25 +959,12 @@ try {
 
         $roots = @(Get-WindowRoots $target.Pid)
 
-        $formRoot = $null
-
-        if ($Action) {
-            $formRoot = Find-FormRoot $roots $Action
-        }
-
-        if (-not $formRoot) {
-            # Without a known form button the fields are searched in
-            # every window of the session: the topmost date fields
-            # belong to the form that was opened last.
-            $formRoot = $roots | Select-Object -First 1
-        }
-
-        if (-not $formRoot) {
+        if ($roots.Count -eq 0) {
             Write-Err 'period_fields_missing' ''
             exit 0
         }
 
-        $period = Fill-Period $formRoot $target.Pid $PeriodFrom $PeriodTo
+        $period = Fill-Period $target.Pid $Action $PeriodFrom $PeriodTo
 
         if ($period[0]) {
             Write-Err $period[0] $period[1]
@@ -942,6 +975,8 @@ try {
         # gets a moment before the button is pressed.
         Start-Sleep -Milliseconds 400
     }
+
+    $script:step = 'form button'
 
     $buttonName = $Action
 
@@ -1000,6 +1035,8 @@ try {
         exit 0
     }
 
+    $script:step = 'copy'
+
     $text = Copy-FromWindow $reportWindow.Handle $WaitMs
 
     if ([string]::IsNullOrWhiteSpace($text)) {
@@ -1014,5 +1051,13 @@ try {
 }
 catch {
     $message = $_.Exception.Message -replace '[\r\n]+', ' '
+
+    # The step is reported with the error: without it an exception from
+    # UI Automation does not say which action of the walk failed, and
+    # the catalog cannot be corrected from the message alone.
+    if ($script:step) {
+        $message = ($script:step + ': ' + $message)
+    }
+
     Write-Err 'unexpected' $message
 }

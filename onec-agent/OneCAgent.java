@@ -728,7 +728,8 @@ public final class OneCAgent {
                         + detail;
 
             case "unexpected":
-                return "Сбой агента при работе с окном 1С: " + detail;
+                return "Сбой агента при работе с окном 1С: "
+                        + describeStep(detail);
 
             default:
                 break;
@@ -747,6 +748,64 @@ public final class OneCAgent {
         }
 
         return message;
+    }
+
+    /**
+     * Ошибка из обхода окна приходит с меткой шага: «period input:
+     * …». Метка переводится, потому что она показывает, на каком
+     * действии сорвался агент, а без этого каталог не поправить.
+     *
+     * <p>Пустое сообщение .NET дополняется объяснением: у
+     * ElementNotAvailableException текст пуст, и одна лишь метка
+     * шага не объясняет пользователю ничего.
+     */
+    private static String describeStep(String detail) {
+
+        if (detail == null || detail.isBlank()) {
+            return "неизвестная ошибка";
+        }
+
+        String step = detail;
+        String text = "";
+
+        int separator = detail.indexOf(':');
+
+        if (separator > 0) {
+            step = detail.substring(0, separator).trim();
+            text = detail.substring(separator + 1).trim();
+        }
+
+        String named = translateStep(step);
+
+        if (text.isBlank()) {
+            return "окно 1С перестроилось во время действия («"
+                    + named + "»). Повторите нажатие кнопки: обычно "
+                    + "второе нажатие проходит, потому что форма уже "
+                    + "достроена.";
+        }
+
+        return "на шаге «" + named + "»: " + text;
+    }
+
+    /** Метка шага из скрипта на русский. */
+    private static String translateStep(String step) {
+
+        switch (step) {
+            case "window search":
+                return "поиск окон";
+            case "menu walk":
+                return "проход по меню";
+            case "setup choice":
+                return "выбор настройки";
+            case "period input":
+                return "ввод периода";
+            case "form button":
+                return "кнопка формирования";
+            case "copy":
+                return "копирование";
+            default:
+                return step;
+        }
     }
 
     /* ================================================================
