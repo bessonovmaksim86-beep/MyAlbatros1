@@ -11,9 +11,13 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 import ru.company.production.config.OneCAgentProperties;
 import ru.company.production.dto.OneCReportForm;
+import ru.company.production.entity.OneCReport;
 import ru.company.production.entity.OneCReportKind;
 import ru.company.production.service.OneCAgentService;
+import ru.company.production.service.OneCReportPeriod;
 import ru.company.production.service.OneCReportService;
+
+import java.time.LocalDate;
 
 /**
  * Каталог отчётов 1С в модуле администрирования.
@@ -76,8 +80,61 @@ public class AdminOneCReportsController {
         return "redirect:/admin/1c/reports";
     }
 
-    /** Новый отчёт: название, разбор, шаги открытия и период. */
-    @PostMapping
+    /**
+     * Проверка строки каталога на машине с 1С.
+     *
+     * Агент проходит тот же путь, что и при загрузке данных: меню,
+     * период, восстановление настройки, кнопка формирования. Данные не
+     * копируются — отчёт остаётся открытым в 1С.
+     *
+     * Без этой кнопки ошибка в пути меню или названии настройки
+     * обнаруживалась бы только при загрузке, когда диспетчер уже ждёт
+     * список позиций. Здесь администратор видит результат сразу, а
+     * заголовок открытого окна показывает, что попадёт в поле
+     * «название отчёта».
+     */
+    @PostMapping("/{id}/check")
+    public String check(
+            @PathVariable("id") Long id,
+            RedirectAttributes redirectAttributes
+    ) {
+        OneCReport report;
+
+        try {
+            report = reportService.reportOf(id);
+        } catch (IllegalArgumentException exception) {
+            redirectAttributes.addFlashAttribute(
+                    "errorMessage", exception.getMessage());
+            return "redirect:/admin/1c/reports";
+        }
+
+        String[] period = OneCReportPeriod.resolve(
+                report.getPeriodRule(), LocalDate.now());
+
+        try {
+            String opened = agentService.openReport(
+                    report.getTitle(),
+                    report.getMenuPath(),
+                    report.getFormAction(),
+                    report.getSetupChoice(),
+                    period == null ? null : period[0],
+                    period == null ? null : period[1]);
+
+            redirectAttributes.addFlashAttribute("successMessage",
+                    "Отчёт «" + report.getTitle() + "» открыт в 1С. "
+                            + "Заголовок окна: " + opened
+                            + (period == null ? "" : ". Период: "
+                            + period[0] + " — " + period[1]));
+        } catch (IllegalArgumentException | IllegalStateException exception) {
+            redirectAttributes.addFlashAttribute(
+                    "errorMessage", "Проверка отчёта «" + report.getTitle()
+                            + "» не удалась: " + exception.getMessage());
+        }
+
+        return "redirect:/admin/1c/reports";
+    }
+
+    /** Новый отчёт: название, разбор, шаги открытия и период. */    @PostMapping
     public String create(
             @RequestParam(name = "code", required = false) String code,
             @RequestParam(name = "title") String title,

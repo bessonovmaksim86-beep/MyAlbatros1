@@ -15,6 +15,7 @@
 # Modes:
 #   list  - print 1C windows
 #   copy  - copy the open report (optionally after opening the menu)
+#   open  - walk the menu and leave the report open (catalog check)
 #   dump  - print the element tree of a 1C window (diagnostics)
 # ---------------------------------------------------------------------
 
@@ -121,9 +122,11 @@ function Get-OneCWindows {
 
         $found = Find-Descendants $AE::RootElement $TS::Children $condition
 
+        # Find-Descendants returns a real array (see its note about the
+        # comma), so plain indexing is used here.
         for ($i = 0; $i -lt $found.Count; $i++) {
 
-            $element = $found.Item($i)
+            $element = $found[$i]
             $type = Get-ControlType $element
 
             if ($type -ne 'ControlType.Window' -and $type -ne 'ControlType.Pane') {
@@ -146,13 +149,13 @@ function Get-OneCWindows {
     }
 
     if ($result.Count -gt 0) {
-        return $result
+        return ,$result
     }
 
     # Fallback for 1C builds that do not expose their windows through
     # UI Automation: the process main window is still enough for
     # copying an already opened report.
-    return @(Get-Process |
+    $fallback = @(Get-Process |
         Where-Object {
             $_.MainWindowHandle -ne 0 -and
             $_.ProcessName -match $ProcessMatch
@@ -165,6 +168,8 @@ function Get-OneCWindows {
                 Element = $null
             }
         })
+
+    return ,$fallback
 }
 
 function Get-WindowRoots([int]$processId) {
@@ -176,7 +181,7 @@ function Get-WindowRoots([int]$processId) {
 
     $roots = @(Find-Descendants $AE::RootElement $TS::Children $condition)
 
-    return $roots
+    return ,$roots
 }
 
 function Find-Descendants($root, $scope, $condition) {
@@ -187,7 +192,12 @@ function Find-Descendants($root, $scope, $condition) {
     # empty, so the caller only saw a bare .NET error. One short retry
     # covers the rebuild; after that an empty list is returned and the
     # caller reports a readable code instead of the raw exception.
-    if ($null -eq $root) { return @() }
+    #
+    # The list is returned with a leading comma on purpose: PowerShell
+    # unwraps a one item array into the item itself, and then .Count is
+    # 1 while the item has no Item() method - that is what broke the
+    # window list on a single 1C window. The comma keeps the array.
+    if ($null -eq $root) { return ,@() }
 
     for ($attempt = 0; $attempt -lt 3; $attempt++) {
 
@@ -199,18 +209,20 @@ function Find-Descendants($root, $scope, $condition) {
                 $items += $found.Item($i)
             }
 
-            return $items
+            return ,$items
         }
         catch {
             if ($attempt -lt 2) { Start-Sleep -Milliseconds 250 }
         }
     }
 
-    return @()
+    return ,@()
 }
 
 function Get-Elements($root) {
-    return @(Find-Descendants $root $TS::Descendants $TRUE_COND)
+    # The comma keeps a one element result an array: callers read
+    # .Count and [0], and an unwrapped element has neither.
+    return ,@(Find-Descendants $root $TS::Descendants $TRUE_COND)
 }
 
 function Get-ElementName($element) {
@@ -394,10 +406,123 @@ function Open-Element($element) {
     return ''
 }
 
+function Normalize-Caption([string]$text) {
+    # A caption from the catalog and a caption from the 1C window are
+    # typed by different people, so they differ in small ways that must
+    # not decide the search: the Russian "yo" letter and the plain "e"
+    # spell the same menu item, "Universal report..." carries an
+    # ellipsis that the element name does not, and a hotkey is written
+    # as "&Reports". Everything is folded to lower case here, and the
+    # search below compares only these folded strings.
+    if (-not $text) { return '' }
+
+    $value = $text.ToLowerInvariant()
+    $value = $value -replace [string][char]0x0451, [string][char]0x0435
+    $value = $value -replace [string][char]0x0401, [string][char]0x0435
+    $value = $value -replace '&', ''
+    $value = $value -replace ([string][char]0x2026), ''
+    $value = $value -replace '\.\.\.', ''
+    $value = $value -replace '\s+', ' '
+
+    return $value.Trim()
+}
+
+function Open-MainMenu($roots, $target) {
+    # In a managed 1C application the sections ("Reports", "Production")
+    # may live in the main menu behind its button rather than on the
+    # section panel. The button is pressed only when the first menu item
+    # was not found on screen, so the normal path is unchanged.
+    #
+    # The captions are stored as base64: this file is ASCII only, and a
+    # Cyrillic literal would be read as ANSI by Windows PowerShell 5.1.
+    $captions = @(
+        '0JPQu9Cw0LLQvdC+0LUg0LzQtdC90Y4=',
+        '0JzQtdC90Y4='
+    )
+
+    foreach ($encoded in $captions) {
+
+        $caption = [System.Text.Encoding]::UTF8.GetString(
+            [Convert]::FromBase64String($encoded))
+
+        $button = Find-ByText $roots $caption @(
+            'ControlType.Button',
+            'ControlType.MenuItem'
+        )
+
+        if (-not $button) { continue }
+
+        $action = Invoke-Element $button
+
+        if (-not $action) { continue }
+
+        Start-Sleep -Milliseconds 500
+
+        return @(Get-WindowRoots $target.Pid)
+    }
+
+    return $null
+}
+
+function Get-MenuCaptions($roots) {
+    # Captions that are actually on screen. When a menu item is not
+    # found, this list is returned with the error: the administrator
+    # then sees how the item is really called in this 1C build instead
+    # of guessing, and can copy the exact caption into the catalog.
+    $names = @()
+
+    $types = @(
+        'ControlType.MenuItem',
+        'ControlType.Button',
+        'ControlType.TabItem',
+        'ControlType.ListItem',
+        'ControlType.TreeItem'
+    )
+
+    foreach ($root in $roots) {
+        foreach ($element in (Get-Elements $root)) {
+
+            $name = Get-ElementName $element
+
+            if (-not $name) { continue }
+            if (-not (Test-Visible $element)) { continue }
+
+            $type = Get-ControlType $element
+
+            $typeOk = $false
+
+            foreach ($wanted in $types) {
+                if ($type -eq $wanted) { $typeOk = $true; break }
+            }
+
+            if (-not $typeOk) { continue }
+
+            $clean = ($name -replace '\s+', ' ').Trim()
+
+            if (-not $clean) { continue }
+            if ($clean.Length -gt 40) { continue }
+
+            if ($names -notcontains $clean) {
+                $names += $clean
+            }
+
+            if ($names.Count -ge 25) { break }
+        }
+
+        if ($names.Count -ge 25) { break }
+    }
+
+    return ($names -join ' | ')
+}
+
 function Find-ByText($roots, [string]$text, [string[]]$types) {
     # Exact match first, then prefix, then substring: 1C often appends
-    # an ellipsis or a shortcut to a menu caption.
+    # an ellipsis or a shortcut to a menu caption. Captions are compared
+    # folded (see Normalize-Caption), so the "yo" spelling finds the
+    # plain "e" one.
     $candidates = @()
+
+    $wantedText = Normalize-Caption $text
 
     foreach ($root in $roots) {
         foreach ($element in (Get-Elements $root)) {
@@ -420,6 +545,7 @@ function Find-ByText($roots, [string]$text, [string[]]$types) {
             $candidates += [pscustomobject]@{
                 Element = $element
                 Name = $name
+                Folded = (Normalize-Caption $name)
                 Visible = (Test-Visible $element)
             }
         }
@@ -427,17 +553,17 @@ function Find-ByText($roots, [string]$text, [string[]]$types) {
 
     if ($candidates.Count -eq 0) { return $null }
 
-    $exact = $candidates | Where-Object { $_.Name -eq $text } | Select-Object -First 1
+    $exact = $candidates | Where-Object { $_.Folded -eq $wantedText } | Select-Object -First 1
     if ($exact) { return $exact.Element }
 
     $prefix = $candidates | Where-Object {
-        $_.Name.StartsWith($text, [StringComparison]::CurrentCultureIgnoreCase)
-    } | Sort-Object { $_.Name.Length } | Select-Object -First 1
+        $_.Folded.StartsWith($wantedText)
+    } | Sort-Object { $_.Folded.Length } | Select-Object -First 1
     if ($prefix) { return $prefix.Element }
 
     $partial = $candidates | Where-Object {
-        $_.Name.IndexOf($text, [StringComparison]::CurrentCultureIgnoreCase) -ge 0
-    } | Where-Object { $_.Visible } | Select-Object -First 1
+        $_.Folded.IndexOf($wantedText) -ge 0
+    } | Sort-Object { $_.Folded.Length } | Select-Object -First 1
     if ($partial) { return $partial.Element }
 
     $partialHidden = $candidates | Where-Object {
@@ -580,7 +706,9 @@ function Get-PeriodFields($root) {
         }
     }
 
-    return @($found | Sort-Object Top, Left | ForEach-Object { $_.Element })
+    # The comma keeps a one field result an array: the caller checks
+    # Count and takes [0] and [1].
+    return ,@($found | Sort-Object Top, Left | ForEach-Object { $_.Element })
 }
 
 function Find-FormRoot($roots, [string]$text) {
@@ -876,8 +1004,30 @@ try {
 
             $element = Wait-ForText $roots $text $menuTypes $TimeoutMs
 
+            if (-not $element -and $i -eq 0) {
+
+                # The first item was not on screen: it may be behind the
+                # main menu button. That is opened once and the search
+                # is repeated against the refreshed window list.
+                $opened = Open-MainMenu $roots $target
+
+                if ($opened) {
+                    $roots = $opened
+                    $element = Wait-ForText $roots $text $menuTypes $TimeoutMs
+                }
+            }
+
             if (-not $element) {
-                Write-Err 'menu_item_missing' $text
+
+                # Some 1C builds expose a section caption without a
+                # menu control type; the caption is searched among all
+                # elements before the step is reported as failed.
+                $element = Wait-ForText $roots $text @() 2000
+            }
+
+            if (-not $element) {
+                Write-Err 'menu_item_missing' (
+                    $text + '>>>' + (Get-MenuCaptions $roots))
                 exit 0
             }
 
@@ -1134,6 +1284,30 @@ try {
 
     if (-not $reportWindow) {
         Write-Err 'window_lost'
+        exit 0
+    }
+
+    # -----------------------------------------------------------------
+    # Open mode: the same walk as a copy, but nothing is copied. It is a
+    # check of the catalog row: the administrator presses "check" in the
+    # catalog and sees the report open in 1C on the machine next to him.
+    # The window title comes back, because the title is what the copy
+    # step searches for, and a wrong title would only show up later, at
+    # an import.
+    # -----------------------------------------------------------------
+
+    if ($Mode -eq 'open') {
+
+        $windowTitle = ''
+
+        try { $windowTitle = [string]$reportWindow.Title } catch { }
+
+        if (-not $windowTitle) { $windowTitle = 'report opened' }
+
+        $base64 = [Convert]::ToBase64String(
+            [System.Text.Encoding]::UTF8.GetBytes($windowTitle))
+
+        Write-Output ('OK:' + $base64)
         exit 0
     }
 

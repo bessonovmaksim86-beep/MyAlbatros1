@@ -88,8 +88,65 @@ public class OneCAgentService {
 
         requireReady();
 
+        return request(reportAddress("/copy", title, menu, action, setup,
+                periodFrom, periodTo), "отчёт");
+    }
+
+    /**
+     * Проверка строки каталога на машине с 1С.
+     *
+     * Агент проходит тот же путь, что и при загрузке: меню, период,
+     * восстановление настройки, кнопка формирования. Данные при этом не
+     * копируются — отчёт остаётся открытым в 1С, а обратно приходит
+     * заголовок его окна.
+     *
+     * Проверить каталог иначе нельзя: 1С стоит на другой машине, и
+     * ошибка в пути меню или названии настройки иначе всплыла бы только
+     * при загрузке, когда диспетчер уже ждёт список позиций.
+     *
+     * @param title      часть заголовка окна 1С
+     * @param menu       пункты меню через {@code |}
+     * @param action     подпись кнопки формирования
+     * @param setup      кнопка выбора настройки и значение через {@code |}
+     * @param periodFrom начало периода в формате 1С {@code ДД.ММ.ГГГГ}
+     * @param periodTo   конец периода в формате 1С
+     * @return заголовок окна отчёта, который открылся в 1С
+     * @throws IllegalStateException если агент не настроен, недоступен
+     *                               или вернул отказ
+     */
+    public String openReport(
+            String title,
+            String menu,
+            String action,
+            String setup,
+            String periodFrom,
+            String periodTo
+    ) {
+
+        requireReady();
+
+        return request(reportAddress("/open", title, menu, action, setup,
+                periodFrom, periodTo), "открытие отчёта");
+    }
+
+    /**
+     * Адрес запроса к агенту с параметрами отчёта.
+     *
+     * @param path {@code /copy} или {@code /open}
+     */
+    private String reportAddress(
+            String path,
+            String title,
+            String menu,
+            String action,
+            String setup,
+            String periodFrom,
+            String periodTo
+    ) {
+
         StringBuilder address = new StringBuilder(properties.baseUrl())
-                .append("/copy?title=")
+                .append(path)
+                .append("?title=")
                 .append(URLEncoder.encode(title == null ? "" : title,
                         StandardCharsets.UTF_8));
 
@@ -99,7 +156,7 @@ public class OneCAgentService {
         appendParameter(address, "periodFrom", periodFrom);
         appendParameter(address, "periodTo", periodTo);
 
-        return request(address.toString(), "отчёт");
+        return address.toString();
     }
 
     /** Добавляет параметр запроса, только если он задан. */

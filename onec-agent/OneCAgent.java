@@ -166,6 +166,17 @@ public final class OneCAgent {
             }
         });
 
+        server.createContext("/open", exchange -> {
+            try {
+                handleOpen(exchange, config);
+            } catch (RuntimeException exception) {
+                log("Ошибка /open: " + exception);
+                respond(exchange, 500, "application/json; charset=UTF-8",
+                        "{\"ok\":false,\"message\":\""
+                                + escape(exception.toString()) + "\"}");
+            }
+        });
+
         server.createContext("/ui", exchange -> {
             try {
                 handleUi(exchange, config);
@@ -248,6 +259,35 @@ public final class OneCAgent {
      */
     private static void handleCopy(HttpExchange exchange, Config config)
             throws IOException {
+        handleReport(exchange, config, "copy");
+    }
+
+    /**
+     * Проверка каталога: агент проходит шаги отчёта и оставляет его
+     * открытым в 1С. Данные не копируются — ответом приходит заголовок
+     * окна отчёта.
+     *
+     * <p>Кнопка «Проверить» в админке нужна потому, что путь в меню,
+     * название настройки и правило периода нельзя проверить на сервере:
+     * 1С стоит на другой машине. Ошибка в них обнаруживалась бы только
+     * при загрузке данных, когда диспетчер уже ждёт список позиций.
+     */
+    private static void handleOpen(HttpExchange exchange, Config config)
+            throws IOException {
+        handleReport(exchange, config, "open");
+    }
+
+    /**
+     * Общий разбор запроса отчёта: проверка токена и метода, чтение
+     * параметров, запуск скрипта в нужном режиме.
+     *
+     * @param mode {@code copy} или {@code open}
+     */
+    private static void handleReport(
+            HttpExchange exchange,
+            Config config,
+            String mode
+    ) throws IOException {
 
         if (!authorized(exchange, config)) {
             respond(exchange, 401, "text/plain; charset=UTF-8",
@@ -273,8 +313,9 @@ public final class OneCAgent {
         String periodFrom = queryParameter(exchange, "periodFrom");
         String periodTo = queryParameter(exchange, "periodTo");
 
-        Result result = copyReport(
-                config, title, menu, action, setup, periodFrom, periodTo);
+        Result result = runReport(
+                config, mode, title, menu, action, setup,
+                periodFrom, periodTo);
 
         if (result.error() != null) {
             respond(exchange, 502, "text/plain; charset=UTF-8",
@@ -353,15 +394,21 @@ public final class OneCAgent {
     }
 
     /**
-     * Запуск скрипта копирования и разбор его ответа.
+     * Запуск скрипта 1С и разбор его ответа.
      *
      * Скрипт печатает одну строку: {@code OK:<base64>} или
      * {@code ERR:<причина>}. Base64 выбран потому, что текст отчёта
      * содержит табуляции, переводы строк и кириллицу, а вывод
      * дочернего процесса в Windows легко портится кодировкой консоли.
+     *
+     * <p>Режим задаётся строкой, а не отдельным методом: обход меню,
+     * ввод периода, выбор настройки и кнопка формирования одинаковы
+     * для копирования и для проверки каталога, различается только
+     * последний шаг — забрать буфер или оставить отчёт открытым.
      */
-    private static Result copyReport(
+    private static Result runReport(
             Config config,
+            String mode,
             String title,
             String menu,
             String action,
@@ -380,7 +427,7 @@ public final class OneCAgent {
         command.add("-File");
         command.add(config.scriptPath());
         command.add("-Mode");
-        command.add("copy");
+        command.add(mode);
         command.add("-WaitMs");
         command.add(String.valueOf(config.waitMs()));
 
@@ -425,6 +472,41 @@ public final class OneCAgent {
         }
 
         return runScript(command, config.timeoutSeconds(), true);
+    }
+
+    /** Копирование: обход шагов и чтение буфера обмена. */
+    private static Result copyReport(
+            Config config,
+            String title,
+            String menu,
+            String action,
+            String setup,
+            String periodFrom,
+            String periodTo
+    ) {
+        return runReport(config, "copy", title, menu, action, setup,
+                periodFrom, periodTo);
+    }
+
+    /**
+     * Проверка строки каталога: те же шаги, но без копирования.
+     *
+     * <p>Отчёт остаётся открытым в 1С, а ответом приходит заголовок
+     * его окна. Администратор видит результат на экране машины с 1С,
+     * а заголовок показывает, что попадёт в поле «название отчёта»:
+     * ошибка в нём обнаружилась бы только при загрузке данных.
+     */
+    private static Result openReport(
+            Config config,
+            String title,
+            String menu,
+            String action,
+            String setup,
+            String periodFrom,
+            String periodTo
+    ) {
+        return runReport(config, "open", title, menu, action, setup,
+                periodFrom, periodTo);
     }
 
     /** Список окон 1С для /health и журнала. */
@@ -672,10 +754,7 @@ public final class OneCAgent {
                         + "проводка) — дождитесь окончания и повторите.";
 
             case "menu_item_missing":
-                return "В меню 1С не найден пункт «" + detail + "». "
-                        + "Сверьте путь в меню в каталоге отчётов с тем, "
-                        + "что видно в 1С, либо снимите дерево элементов "
-                        + "диагностикой /ui.";
+                return describeMissingMenuItem(detail);
 
             case "menu_item_stuck":
                 return "Пункт меню «" + detail + "» найден, но не "
@@ -749,6 +828,45 @@ public final class OneCAgent {
         }
 
         return message;
+    }
+
+    /**
+     * Пункт меню не найден.
+     *
+     * <p>Вместе с именем скрипт присылает подписи, которые видит на
+     * экране: без них администратор угадывает, как пункт называется в
+     * этой базе 1С, и правит каталог наугад. Список отделён от имени
+     * разделителем {@code >>>}, потому что подписи могут содержать
+     * двоеточия и черты.
+     */
+    private static String describeMissingMenuItem(String detail) {
+
+        String name = detail == null ? "" : detail;
+        String visible = "";
+
+        int separator = name.indexOf(">>>");
+
+        if (separator >= 0) {
+            visible = name.substring(separator + 3).trim();
+            name = name.substring(0, separator).trim();
+        }
+
+        StringBuilder message = new StringBuilder();
+
+        message.append("В меню 1С не найден пункт «").append(name).append("». ");
+
+        if (!visible.isBlank()) {
+            message.append("На экране видны подписи: ").append(visible)
+                    .append(". Впишите в путь меню ту, которая открывает ")
+                    .append("отчёты, — регистр и «ё» значения не имеют.");
+        }
+        else {
+            message.append("Видимых подписей меню нет: 1С не отдаёт меню ")
+                    .append("через UI Automation. Тогда откройте отчёт ")
+                    .append("вручную и очистите путь в меню в каталоге.");
+        }
+
+        return message.toString();
     }
 
     /**

@@ -95,6 +95,51 @@ class AdminOneCReportsMarkupTest {
     }
 
     @Test
+    @DisplayName("в строке каталога есть кнопка проверки отчёта в 1С")
+    void rowCarriesCheckButton() {
+
+        OneCReport report = new OneCReport();
+
+        report.setId(7L);
+        report.setCode("znp");
+        report.setTitle("1 znp");
+        report.setParserKind(OneCReportKind.ZNP);
+        report.setMenuPath("Отчеты|1 znp");
+        report.setFormAction("Сформировать");
+        report.setSortNo(10);
+        report.setEnabled(true);
+
+        String html = render(List.of(report), true, null);
+
+        assertTrue(html.contains("/admin/1c/reports/7/check"),
+                "кнопка проверки не ведёт на проверку строки каталога: "
+                        + "администратор не сможет открыть отчёт в 1С");
+
+        assertTrue(html.contains("Проверить"),
+                "подписи кнопки проверки нет на странице");
+    }
+
+    @Test
+    @DisplayName("без настроенного агента кнопка проверки скрыта")
+    void hidesCheckButtonWhenAgentDisabled() {
+
+        OneCReport report = new OneCReport();
+
+        report.setId(7L);
+        report.setCode("znp");
+        report.setTitle("1 znp");
+        report.setParserKind(OneCReportKind.ZNP);
+        report.setSortNo(10);
+        report.setEnabled(true);
+
+        String html = render(List.of(report), false, null);
+
+        assertFalse(html.contains("/reports/7/check"),
+                "кнопка проверки показана при выключенном агенте: "
+                        + "нажатие даст ошибку вместо подсказки");
+    }
+
+    @Test
     @DisplayName("дерево элементов окна 1С выводится на странице")
     void printsAgentTree() {
 

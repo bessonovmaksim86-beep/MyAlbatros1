@@ -82,6 +82,24 @@ class OneCAgentServiceTest {
             }
         });
 
+        server.createContext("/open", exchange -> {
+
+            receivedToken.set(
+                    exchange.getRequestHeaders().getFirst("X-Onec-Token"));
+            receivedUri.set(exchange.getRequestURI().toString());
+            receivedMethod.set(exchange.getRequestMethod());
+
+            byte[] bytes = responseBody.get()
+                    .getBytes(StandardCharsets.UTF_8);
+
+            exchange.sendResponseHeaders(
+                    responseCode.get(), bytes.length);
+
+            try (OutputStream output = exchange.getResponseBody()) {
+                output.write(bytes);
+            }
+        });
+
         server.createContext("/ui", exchange -> {
 
             receivedToken.set(
@@ -348,6 +366,32 @@ class OneCAgentServiceTest {
                 "пустой период всё же ушёл: " + uri);
         assertTrue(!uri.contains("periodTo="),
                 "пустой период всё же ушёл: " + uri);
+    }
+
+    @Test
+    @DisplayName("проверка каталога открывает отчёт отдельным адресом")
+    void opensReportWithoutCopying() {
+
+        responseBody.set("Заказы на производство");
+
+        String opened = new OneCAgentService(properties).openReport(
+                "Заказы на производство",
+                "Отчеты|Универсальные|Универсальный отчет",
+                "Сформировать",
+                "Восстановить настройку|ZNP",
+                "01.12.2026",
+                "10.12.2026"
+        );
+
+        String uri = receivedUri.get();
+
+        assertTrue(uri.startsWith("/open"),
+                "проверка ушла не на /open: " + uri);
+        assertTrue(uri.contains("menu="), "нет пути в меню: " + uri);
+        assertTrue(uri.contains("setup="), "нет выбора настройки: " + uri);
+        assertTrue(uri.contains("periodFrom=01.12.2026"),
+                "нет периода: " + uri);
+        assertEquals("Заказы на производство", opened);
     }
 
     @Test

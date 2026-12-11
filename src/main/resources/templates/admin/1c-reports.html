@@ -307,6 +307,31 @@
                                             Сохранить
                                         </button>
                                     </form>
+
+                                    <!--
+                                        Проверка идёт отдельной формой, а не
+                                        кнопкой внутри правки: она должна
+                                        брать сохранённые значения, иначе
+                                        проверялось бы то, что ещё не
+                                        записано. Отчёт откроется в 1С на
+                                        машине агента.
+                                    -->
+                                    <form method="post"
+                                          th:if="${oneCAgentEnabled}"
+                                          th:action="@{/admin/1c/reports/{id}/check
+                                                  (id=${report.id})}">
+
+                                        <input th:if="${_csrf != null}"
+                                               type="hidden"
+                                               th:name="${_csrf.parameterName}"
+                                               th:value="${_csrf.token}">
+
+                                        <button type="submit"
+                                                class="btn secondary"
+                                                title="Открыть отчёт в 1С по сохранённым настройкам, ничего не загружая">
+                                            Проверить
+                                        </button>
+                                    </form>
                                 </td>
 
                                 <td th:text="${report.sortNo}">10</td>
