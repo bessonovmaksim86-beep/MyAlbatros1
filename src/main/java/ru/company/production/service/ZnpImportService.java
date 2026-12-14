@@ -864,11 +864,8 @@ public class ZnpImportService {
 
         ZnpImportRow root = requirePending(rowId);
 
-        ZnpImportProductMatcher.ProductMatch match = productMatcher.match(
-                root.getProductLabel(),
-                root.getChangeLabel(),
-                root.getExtraLabel()
-        );
+        ZnpImportProductMatcher.ProductMatch match =
+                kittingTarget(collectTree(root));
 
         List<ProductionOrder> fitting = new ArrayList<>();
 
@@ -879,7 +876,9 @@ public class ZnpImportService {
                 continue;
             }
 
-            if (match.matched() && !releaseFitsProduct(release, match)) {
+            if (match != null
+                    && match.matched()
+                    && !releaseFitsProduct(release, match)) {
                 continue;
             }
 
@@ -887,6 +886,37 @@ public class ZnpImportService {
         }
 
         return new ReleaseFilter(fitting, releases.size() - fitting.size());
+    }
+
+    /**
+     * Изделие, по которому ищется выпуск: датчик дерева.
+     *
+     * Головной заказ дерева — система («Измеритель температуры
+     * многоканальный ДТМ3 Исполнение 0»), и выпуск ищется по её
+     * классификатору — тогда список пуст, потому что выпускают
+     * датчик, а не систему. Выпуск определяет то изделие, которое
+     * датчиком является: в дереве оно одно и находится по виду
+     * подобранного изделия.
+     *
+     * Датчика в дереве нет — берётся головное изделие: дерево без
+     * системы комплектует само себя, и выпуск обязан искать по нему.
+     */
+    private ZnpImportProductMatcher.ProductMatch kittingTarget(
+            List<ZnpImportRow> tree) {
+
+        for (ZnpImportRow node : tree) {
+
+            ZnpImportProductMatcher.ProductMatch match = matchOf(node);
+
+            if (match != null
+                    && match.matched()
+                    && match.productType()
+                        == ru.company.production.entity.ProductType.SENSOR) {
+                return match;
+            }
+        }
+
+        return matchOf(tree.get(0));
     }
 
     /**
@@ -969,6 +999,47 @@ public class ZnpImportService {
     @Transactional(readOnly = true)
     public int treeSize(Long rowId) {
         return collectTree(requirePending(rowId)).size();
+    }
+
+    /**
+     * Сколько комплектовочных операций датчика займёт дерево.
+     *
+     * Не то же самое, что размер дерева: система в дереве есть, но
+     * операции датчика не занимает — она комплектуется приборами
+     * своей отдельной операцией. Поэтому у дерева с системой заказов
+     * всегда на один больше, чем операций.
+     *
+     * Число нужно и сверке привязки, и странице: подпись «Будет
+     * привязано» обязана показывать заказы, а рядом — сколько из них
+     * лягут в операции, иначе несовпадение выглядит как ошибка файла.
+     */
+    @Transactional(readOnly = true)
+    public int kittingDemand(Long rowId) {
+        return kittingDemand(collectTree(requirePending(rowId)));
+    }
+
+    /** То же по уже собранному дереву. */
+    private int kittingDemand(List<ZnpImportRow> tree) {
+
+        int demand = 0;
+
+        for (ZnpImportRow node : tree) {
+            if (occupiesKitting(matchOf(node))) {
+                demand++;
+            }
+        }
+
+        return demand;
+    }
+
+    /** Изделие строки в номенклатуре. */
+    private ZnpImportProductMatcher.ProductMatch matchOf(
+            ZnpImportRow node) {
+        return productMatcher.match(
+                node.getProductLabel(),
+                node.getChangeLabel(),
+                node.getExtraLabel()
+        );
     }
 
     /**
@@ -1069,7 +1140,8 @@ public class ZnpImportService {
             ru.company.production.entity.ProductType productType,
             String role,
             String problem,
-            List<String> variants
+            List<String> variants,
+            boolean kitting
     ) {
 
         /** Есть ли что показать в колонке «не расшифровано». */
@@ -1125,11 +1197,34 @@ public class ZnpImportService {
                     match.productType(),
                     role(node, depth, match),
                     match.problem(),
-                    match.variants()
+                    match.variants(),
+                    occupiesKitting(match)
             ));
         }
 
         return rows;
+    }
+
+    /**
+     * Занимает ли заказ комплектовочную операцию датчика.
+     *
+     * Система — отдельная работа: она комплектуется приборами, и эта
+     * операция есть в маршруте всегда, даже когда приборов в системе
+     * нет. В маршрут датчика она не входит, поэтому дерево с системой
+     * всегда на один заказ больше, чем комплектовочных операций
+     * датчика:
+     *
+     *     ЗНП в дереве = операции ТП датчика + 1 (комплектование системы)
+     *
+     * Без этого правила сверка «сколько заказов / сколько операций»
+     * отказывала привязке там, где всё сходится: четыре операции
+     * датчика и пять заказов дерева — правильная пара.
+     */
+    private static boolean occupiesKitting(
+            ZnpImportProductMatcher.ProductMatch match) {
+        return match == null
+                || match.productType()
+                    != ru.company.production.entity.ProductType.SYSTEM;
     }
 
     /**
@@ -1521,31 +1616,39 @@ public class ZnpImportService {
 
         List<Operation> free = freeKittingOperations(serial.getId());
 
-        if (tree.size() > free.size()) {
+        int demand = kittingDemand(tree);
+
+        if (demand > free.size()) {
             throw new IllegalStateException(
-                    "Количество не совпадает: в файлу по заказу «"
-                            + row.getOrderNumber() + "» " + tree.size()
-                            + " ЗНП (головной и входящие), а у датчика «"
+                    "Количество не совпадает: по заказу «"
+                            + row.getOrderNumber() + "» в дереве "
+                            + tree.size() + " ЗНП, из них " + demand
+                            + " занимают комплектовочные операции (система "
+                            + "операцию датчика не занимает), а у датчика «"
                             + serial.getFullNumber() + "» свободно всего "
                             + free.size()
-                            + " комплектовочных операций. Проверьте состав файла"
-                            + " или выберите другой датчик."
+                            + ". Проверьте состав файла или выберите другой датчик."
             );
         }
 
-        List<Operation> assigned = resolveOperations(
+        Map<Long, Operation> assigned = resolveOperations(
                 tree, free, operationsByRow
         );
 
         Map<Long, ProductionOrder> created = new LinkedHashMap<>();
-        int operationCursor = 0;
 
         for (ZnpImportRow node : tree) {
             ProductionOrder parentNode = resolveParent(
                     node, release, created
             );
 
-            Operation operation = assigned.get(operationCursor++);
+            /*
+             * Система занимает операцию датчика, но не операцию из его
+             * маршрута: она комплектуется приборами своей операцией.
+             * Связь с номером ей нужна (дерево привязывается целиком),
+             * операции — нет, и она остаётся пустой.
+             */
+            Operation operation = assigned.get(node.getId());
 
             ProductionOrder order = created.get(node.getId());
 
@@ -1582,10 +1685,11 @@ public class ZnpImportService {
         importRowRepository.saveAll(tree);
 
         String message = "Заказ «" + row.getOrderNumber()
-                + "» и входящие (" + tree.size() + " шт.) привязаны к датчику "
+                + "» и входящие (" + tree.size() + " шт., из них "
+                + demand + " в комплектовочных операциях) привязаны к датчику "
                 + serial.getFullNumber() + " выпуска " + release.getNumber();
 
-        long left = free.size() - tree.size();
+        long left = free.size() - demand;
 
         if (left > 0) {
             message += ". У датчика осталось " + left
@@ -1644,15 +1748,35 @@ public class ZnpImportService {
      *
      * Позиция без выбора добирается первой неиспользованной свободной:
      * диспетчер вправе разметить не всё дерево целиком.
+     *
+     * Возвращается картой «строка буфера → операция»: система в ней
+     * отсутствует, потому что операцию датчика она не берёт, и вызывающий
+     * обязан привязать её без операции, а не первой попавшейся.
      */
-    private List<Operation> resolveOperations(
+    private Map<Long, Operation> resolveOperations(
             List<ZnpImportRow> tree,
             List<Operation> free,
             Map<Long, Long> operationsByRow
     ) {
 
+        /*
+         * Система в карте отсутствует: операцию датчика она не берёт.
+         * Порядок обхода тот же, поэтому «автоматически» по-прежнему
+         * значит операции маршрута по порядку.
+         */
+        List<ZnpImportRow> kitting = kittingRows(tree);
+
         if (operationsByRow == null || operationsByRow.isEmpty()) {
-            return free.subList(0, tree.size());
+            Map<Long, Operation> automatic = new LinkedHashMap<>();
+
+            for (int index = 0; index < kitting.size(); index++) {
+                automatic.put(
+                        kitting.get(index).getId(),
+                        free.get(index)
+                );
+            }
+
+            return automatic;
         }
 
         Map<Long, Operation> available = new LinkedHashMap<>();
@@ -1661,11 +1785,11 @@ public class ZnpImportService {
             available.put(operation.getId(), operation);
         }
 
-        List<Operation> assigned = new ArrayList<>();
+        Map<Long, Operation> assigned = new LinkedHashMap<>();
         Set<Long> used = new HashSet<>();
         int cursor = 0;
 
-        for (ZnpImportRow node : tree) {
+        for (ZnpImportRow node : kitting) {
 
             Long chosen = operationsByRow.get(node.getId());
             Operation operation;
@@ -1707,10 +1831,24 @@ public class ZnpImportService {
                 );
             }
 
-            assigned.add(operation);
+            assigned.put(node.getId(), operation);
         }
 
         return assigned;
+    }
+
+    /** Позиции дерева, занимающие комплектовочную операцию датчика. */
+    private List<ZnpImportRow> kittingRows(List<ZnpImportRow> tree) {
+
+        List<ZnpImportRow> rows = new ArrayList<>();
+
+        for (ZnpImportRow node : tree) {
+            if (occupiesKitting(matchOf(node))) {
+                rows.add(node);
+            }
+        }
+
+        return rows;
     }
 
     /* ================================================================

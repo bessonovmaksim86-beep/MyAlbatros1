@@ -414,7 +414,7 @@ public class DispatcherZnpImportController {
     ) {
         model.addAttribute("activePage", "znpImport");
 
-        int needed;
+        int demand;
 
         try {
             /*
@@ -427,7 +427,7 @@ public class DispatcherZnpImportController {
 
             model.addAttribute("row", importService.pendingView(id));
 
-            needed = importService.treeSize(id);
+            demand = importService.kittingDemand(id);
 
             model.addAttribute("tree", importService.treeBreakdown(id));
         } catch (
@@ -441,7 +441,14 @@ public class DispatcherZnpImportController {
             return "redirect:/dispatcher/znp-import/buffer";
         }
 
-        model.addAttribute("treeSize", needed);
+        /*
+         * Дерево и операции считаются по-разному: система занимает
+         * заказ, но не занимает операцию датчика. Странице нужны обе
+         * цифры — сколько заказов заведётся и сколько из них лягут в
+         * маршрут, иначе несовпадение выглядит как ошибка файла.
+         */
+        model.addAttribute("treeSize", importService.treeSize(id));
+        model.addAttribute("kittingDemand", demand);
 
         ZnpImportService.ReleaseFilter filter =
                 importService.filterReleases(id, showAllReleases);
@@ -455,7 +462,7 @@ public class DispatcherZnpImportController {
 
             model.addAttribute(
                     "serials",
-                    importService.serialOptions(releaseId, needed)
+                    importService.serialOptions(releaseId, demand)
             );
         }
 

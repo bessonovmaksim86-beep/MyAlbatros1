@@ -13,6 +13,7 @@ import ru.company.production.dto.OneCZnpImportRow;
 import ru.company.production.dto.ZnpImportRowView;
 import ru.company.production.entity.Operation;
 import ru.company.production.entity.ProductSerial;
+import ru.company.production.entity.ProductType;
 import ru.company.production.entity.ProductionOrder;
 import ru.company.production.entity.ZnpImportKind;
 import ru.company.production.entity.ZnpImportRow;
@@ -31,6 +32,7 @@ import java.util.Optional;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -346,6 +348,97 @@ class ZnpImportServiceAttachTest {
             assertTrue(message.contains("осталось 2"),
                     "диспетчер должен видеть, сколько операций ещё свободно: "
                             + message);
+        }
+
+        /**
+         * Система в дереве занимает заказ, но не комплектовочную
+         * операцию датчика: она комплектуется приборами своей
+         * операцией, и в маршруте датчика её нет.
+         *
+         * Отсюда правило «ЗНП = операции ТП датчика + 1». Пока система
+         * считалась ещё и операцией, привязка отказывала на верном
+         * дереве: три заказа против двух свободных операций.
+         */
+        @Test
+        @DisplayName("дерево с системой влезает в операции датчика")
+        void systemDoesNotTakeKittingOperation() {
+            ZnpImportRow system = row(1L, "0000009193", BigDecimal.ONE);
+            ZnpImportRow sensor = row(2L, "0000009194", BigDecimal.ONE);
+            ZnpImportRow element = row(3L, "0000009195", BigDecimal.ONE);
+
+            system.setProductLabel(
+                    "Измеритель температуры многоканальный ДТМ3 Исполнение 0");
+            sensor.setProductLabel(
+                    "Измеритель температуры многоточечный ДТМ3-10");
+            element.setProductLabel("Элемент чувствительный в сборе");
+
+            sensor.setParentRow(system);
+            element.setParentRow(sensor);
+
+            when(importRowRepository.findById(1L))
+                    .thenReturn(Optional.of(system));
+            when(importRowRepository.findByStatusOrdered(ZnpImportStatus.PENDING))
+                    .thenReturn(List.of(system, sensor, element));
+
+            stubKittingTarget();
+
+            serialHasFreeOperations(operation1, operation2);
+
+            service.attachToRelease(
+                    1L, release.getId(), serial.getId(), null
+            );
+
+            assertEquals(ZnpImportStatus.DONE, system.getStatus());
+            assertEquals(ZnpImportStatus.DONE, element.getStatus());
+
+            ArgumentCaptor<ProductionOrder> orders =
+                    ArgumentCaptor.forClass(ProductionOrder.class);
+
+            verify(productionOrderRepository, times(3))
+                    .save(orders.capture());
+
+            assertEquals("0000009193", orders.getAllValues().get(0).getNumber());
+            assertNull(
+                    orders.getAllValues().get(0).getProductionOperation(),
+                    "система не берёт операцию из маршрута датчика"
+            );
+            assertNotNull(
+                    orders.getAllValues().get(1).getProductionOperation(),
+                    "датчик занимает первую свободную операцию"
+            );
+        }
+
+        /**
+         * Подбор изделий дерева: система, датчик и состав.
+         *
+         * Разбор идёт по наименованию, поэтому мок отвечает по нему —
+         * так же, как настоящий матчер отвечает по классификатору.
+         */
+        private void stubKittingTarget() {
+
+            when(productMatcher.match(any(), any(), any()))
+                    .thenAnswer(invocation -> {
+                        String label = invocation.getArgument(0);
+
+                        if (label.contains("многоканальный")) {
+                            return productMatch(ProductType.SYSTEM);
+                        }
+
+                        if (label.contains("многоточечный")) {
+                            return productMatch(ProductType.SENSOR);
+                        }
+
+                        return ZnpImportProductMatcher.ProductMatch
+                                .none("в наименовании нет обозначения изделия");
+                    });
+        }
+
+        private ZnpImportProductMatcher.ProductMatch productMatch(
+                ProductType type) {
+            return new ZnpImportProductMatcher.ProductMatch(
+                    1L, 1081, "1081 — изделие", type, null, "ДТМ3",
+                    List.of(), null
+            );
         }
     }
 
