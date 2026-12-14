@@ -172,11 +172,7 @@ public class SensorClassifierMatcher {
                 .substring(normalize(sensorClass.getName()).length())
                 .replaceAll("^[-_\\s]+", "");
 
-        int space = rest.indexOf(' ');
-
-        if (space >= 0) {
-            rest = rest.substring(0, space);
-        }
+        rest = designationTail(rest, sensorClass);
 
         if (rest.isBlank()) {
             throw new IllegalArgumentException(
@@ -187,6 +183,88 @@ public class SensorClassifierMatcher {
         }
 
         return tokenizeParameters(rest);
+    }
+
+    /**
+     * Хвост обозначения до конца параметров исполнения.
+     *
+     * Выгрузка 1С печатает характеристику отдельным уровнем блока, и
+     * после склейки частей обозначение получает пробел там, где в
+     * конструкторском документе стоит дефис: «…ДТМ3-10
+     * 1-16,00-0-16-00-1-0-0-0-100-3-I». Обрезка по первому пробелу
+     * оставляла от исполнения один элемент «10», значимые позиции
+     * 6, 11 и 13 не находились, и датчик не подбирался вовсе —
+     * диспетчер видел «не расшифровано» на изделии, которое в
+     * классификаторе есть.
+     *
+     * Продолжение принимается, пока элементов меньше, чем требует
+     * род (search_parameters), и слово состоит только из символов
+     * параметров и содержит дефис. Количество («2», «1 шт») и
+     * примечание дефиса не содержат и в обозначение не попадают, а
+     * род без значимых параметров склейку не включает — его разбор
+     * сообщит о незаполненном справочнике сам.
+     */
+    private String designationTail(String rest, SensorCatalog sensorClass) {
+
+        String[] words = rest.split(" ");
+
+        String tail = words[0];
+
+        int required = requiredElements(sensorClass);
+
+        for (int index = 1; index < words.length; index++) {
+
+            if (tokenizeParameters(tail).size() >= required) {
+                break;
+            }
+
+            if (!looksLikeParameterRun(words[index])) {
+                break;
+            }
+
+            tail = tail + "-" + words[index];
+        }
+
+        return tail;
+    }
+
+    /** Сколько элементов исполнения требует род; 0 — не задано. */
+    private int requiredElements(SensorCatalog sensorClass) {
+
+        String parameters = sensorClass.getSearchParameters();
+
+        if (parameters == null || parameters.isBlank()) {
+            return 0;
+        }
+
+        int required = 0;
+
+        for (String token : parameters.split("[,;]")) {
+
+            try {
+                required = Math.max(
+                        required,
+                        Integer.parseInt(token.trim())
+                );
+            } catch (NumberFormatException ignored) {
+                /*
+                 * Ошибку в справочнике объяснит разбор значимых
+                 * параметров: здесь она не должна мешать подбору.
+                 */
+            }
+        }
+
+        return required;
+    }
+
+    /**
+     * Похоже ли слово на продолжение обозначения: только символы
+     * параметров и дефис внутри.
+     */
+    private static boolean looksLikeParameterRun(String word) {
+
+        return word.indexOf('-') > 0
+                && word.matches("[0-9A-Za-zА-Яа-яЁё.,()\\-]+");
     }
 
     /**

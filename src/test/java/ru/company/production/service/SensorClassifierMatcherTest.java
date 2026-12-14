@@ -241,4 +241,65 @@ class SensorClassifierMatcherTest {
 
         assertEquals(1256L, match.classifier().getId());
     }
+
+    /*
+     * ДТМ3: выгрузка 1С печатает характеристику отдельным уровнем
+     * блока, поэтому после склейки частей обозначение получает пробел
+     * там, где в конструкторском документе стоит дефис:
+     * «…ДТМ3-10 1-16,00-0-16-00-1-0-0-0-100-3-I».
+     *
+     * Значимых параметров у рода четыре — позиции 1, 6, 11 и 13
+     * (миграция V98). Обрезка исполнения по первому пробелу оставляла
+     * один элемент «10», и изделие, которое в классификаторе есть,
+     * показывалось диспетчеру как «не расшифровано».
+     */
+
+    private static final String DTM3_CLASS =
+            "Измеритель температуры многоточечный ДТМ3";
+
+    private SensorCatalog dtm3Class() {
+
+        SensorCatalog catalog = new SensorCatalog();
+
+        catalog.setId(4L);
+        catalog.setName(DTM3_CLASS);
+        catalog.setSearchParameters("1,6,11,13");
+
+        return catalog;
+    }
+
+    private ProductClassifier dtm3(long id, String template) {
+
+        ProductClassifier classifier = new ProductClassifier();
+
+        classifier.setId(id);
+        classifier.setCode((int) id);
+        classifier.setProductType(ProductType.SENSOR);
+        classifier.setName(template);
+        classifier.setSensorCatalog(dtm3Class());
+
+        return classifier;
+    }
+
+    @Test
+    @DisplayName("ДТМ3: характеристика отдельным словом не обрывает исполнение")
+    void matchesDtm3WithSeparateCharacteristic() {
+
+        when(sensorCatalogRepository.findAll())
+                .thenReturn(List.of(dtm3Class()));
+
+        when(productClassifierRepository
+                .findByProductTypeAndSensorCatalog_IdOrderByCodeAsc(
+                        ProductType.SENSOR, 4L))
+                .thenReturn(List.of(
+                        dtm3(1081, "10-1-16,00-0-16-00-1-0-0-0-100-3-I"),
+                        dtm3(1082, "10-1-16,00-0-16-00-1-0-0-0-100-3-D")));
+
+        SensorClassifierMatcher.Match match = matcher.match(
+                "Измеритель температуры многоточечный ДТМ3-10"
+                        + " 1-16.00-0-16-00-1-0-0-0-100-3-I");
+
+        assertEquals("10-00-100-I", match.mask());
+        assertEquals(1081L, match.classifier().getId());
+    }
 }
