@@ -455,6 +455,36 @@ public interface ProductSerialOperationRepository
             @Param("serialIds") java.util.Collection<Long> serialIds
     );
 
+    /**
+     * Плановые строки маршрута по номерам — количество.
+     *
+     * Нужен предпросмотр удаления заказа покупателя: его изделия
+     * держат резерв номеров (V45), и удаление резерва снимает с
+     * номеров и маршрут. План и факт разделены, потому что удаление
+     * факта — отметка о выполненной работе цеха, и администратор
+     * обязан видеть её отдельно (миграция V122).
+     */
+    @Query("""
+            select count(op)
+            from ProductSerialOperation op
+            where op.actualDate is null
+              and op.serial.id in :serialIds
+            """)
+    long countPlannedBySerialIdIn(
+            @Param("serialIds") java.util.Collection<Long> serialIds
+    );
+
+    /** Проведённые фактом строки маршрута по номерам — количество. */
+    @Query("""
+            select count(op)
+            from ProductSerialOperation op
+            where op.actualDate is not null
+              and op.serial.id in :serialIds
+            """)
+    long countPerformedBySerialIdIn(
+            @Param("serialIds") java.util.Collection<Long> serialIds
+    );
+
     /* ============================================================
        ФАКТИЧЕСКАЯ ПРОИЗВОДИТЕЛЬНОСТЬ (раздел «Мощности»)
 

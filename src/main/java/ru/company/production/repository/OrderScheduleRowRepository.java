@@ -641,6 +641,23 @@ public interface OrderScheduleRowRepository
     );
 
     /**
+     * Все строки графика, спланированные по заказу покупателя.
+     *
+     * Нужен предпросмотр удаления заказа в разделе «Очистка данных»:
+     * ключ графика стоит с ON DELETE CASCADE (V43), и строки уйдут
+     * вместе с заказом в любом случае — цифра показывает администратору
+     * размер этой потери, а не предлагает выбор.
+     */
+    @Query("""
+            select count(row)
+            from OrderScheduleRow row
+            where row.customerOrder.id = :customerOrderId
+            """)
+    long countByCustomerOrderId(
+            @Param("customerOrderId") Long customerOrderId
+    );
+
+    /**
      * Проведённые строки одного экземпляра позиции заказа покупателя.
      *
      * Нужен браковке ячейки: экземпляр, для которого склад внёс

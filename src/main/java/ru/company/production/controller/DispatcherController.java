@@ -1623,6 +1623,12 @@ public class DispatcherController {
      * становится позицией. Тип — датчик (основной сценарий), полное
      * наименование подберёт классификатор при сохранении; если строка
      * не датчик, диспетчер поправит тип/изделие прямо в форме.
+     *
+     * Дата заказа берётся из заголовка листа («Чек-лист приборов по
+     * заказу покупателя № 487 от 27 ноября 2026»): карточка заводится
+     * по документу 1С, и подменять его дату сегодняшним числом нельзя.
+     * Номер 1С превращается в номер программы так же, как при вставке
+     * таблицы Б24, — «487» → «ЗП-2026-487».
      */
     private CustomerOrderForm importOrderForm(
             ChecklistParser.ParsedChecklist parsed
@@ -1632,6 +1638,30 @@ public class DispatcherController {
 
         for (ChecklistParser.ParsedRow row : parsed.rows()) {
             form.getItems().add(importedItem(row, ProductType.SENSOR));
+        }
+
+        if (parsed.sourceOrderDate() != null) {
+            form.setOrderDate(parsed.sourceOrderDate());
+
+            /*
+             * Срок не может быть раньше даты заказа (проверка в
+             * сервисе): при отсутствии срока или более ранней дате он
+             * подрезается по дате заказа, иначе сохранение отклонилось
+             * бы, хотя заголовок листа разобран верно.
+             */
+            if (form.getDueDate() == null
+                    || form.getDueDate().isBefore(parsed.sourceOrderDate())) {
+                form.setDueDate(parsed.sourceOrderDate());
+            }
+        }
+
+        if (parsed.sourceOrderNumber() != null
+                && !parsed.sourceOrderNumber().isBlank()) {
+            form.setNumber(
+                    customerOrderService.numberForSourceOrder(
+                            parsed.sourceOrderNumber()
+                    )
+            );
         }
 
         return form;
@@ -1731,6 +1761,25 @@ public class DispatcherController {
 
         if (parsed.dueDate() != null) {
             form.setDueDate(parsed.dueDate());
+        }
+
+        /*
+         * Дата заказа — из заголовка листа («Чек-лист приборов по
+         * заказу покупателя № 487 от 27 ноября 2026»): карточка
+         * заводится по документу 1С, и дата в ней обязана совпадать с
+         * документом, а не с днём переноса. Срок не может быть раньше
+         * даты заказа (проверка в сервисе), поэтому при отсутствии
+         * срока или более ранней дате он подрезается по дате заказа —
+         * иначе сохранение отклонилось бы, хотя шапка листа разобрана
+         * верно.
+         */
+        if (parsed.sourceOrderDate() != null) {
+            form.setOrderDate(parsed.sourceOrderDate());
+
+            if (form.getDueDate() == null
+                    || form.getDueDate().isBefore(parsed.sourceOrderDate())) {
+                form.setDueDate(parsed.sourceOrderDate());
+            }
         }
 
         if (checklistUrl != null && !checklistUrl.isBlank()) {

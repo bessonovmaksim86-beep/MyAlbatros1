@@ -11,6 +11,7 @@ import ru.company.production.repository.ProductClassifierRepository;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -34,7 +35,11 @@ import java.util.regex.Pattern;
  *      {@link SensorClassifierMatcher} — род ищет по началу
  *      наименования, исполнение по значимым параметрам. Это самый
  *      точный признак, поэтому он пробуется первым.
- *   2. Обозначение изделия. Остальные виды (ячейка, прибор, система)
+ *   2. Система ДТМ3 по исполнению. У этого обозначения в
+ *      классификаторе пять систем (3004–3008), и различает их
+ *      исполнение, записанное прямо в наименовании выгрузки
+ *      («ДТМ3 Исполнение 0») — см. {@link #matchSystemExecution}.
+ *   3. Обозначение изделия. Остальные виды (ячейка, прибор, система)
  *      в выгрузке названы коротким обозначением — «ЯТВ11Р», «ДУУ4МА»,
  *      «БУЭП-2». Такое обозначение ищется в наименованиях
  *      классификаторов, причём сначала берётся токен целиком, а затем
@@ -75,6 +80,39 @@ public class ZnpImportProductMatcher {
      */
     private static final Pattern DESIGNATION_STOP =
             Pattern.compile("(?i)^(изм|лит|поз|poz|pos)[.)\\-_]?");
+
+    /**
+     * Исполнение системы сразу за обозначением: «ДТМ3 Исполнение 0»,
+     * «ДТМ3 исп. 1».
+     *
+     * Разделитель между обозначением и словом «исполнение» в выгрузке
+     * разный: пробел у «ДТМ3 Исполнение 0» и дефис у «ДТМ3-Исполнение
+     * 0», поэтому он здесь, а не в слове.
+     */
+    private static final Pattern DTM3_EXECUTION =
+            Pattern.compile("(?iu)ДТМ3[\\s-]*(?:исполнение|исп)\\.?\\s*(\\d+)");
+
+    /**
+     * Код системы ДТМ3 по исполнению из выгрузки.
+     *
+     * Обозначение «ДТМ3» носят пять систем (3004–3008, миграция V68),
+     * и по одному обозначению подбор неоднозначен. Выгрузка различает
+     * их исполнением: «Исполнение 0» — система ДТМ3 (3004),
+     * «Исполнение 1» — система ДТМ3-01 (3005), и так до 3008.
+     *
+     * Код задаёт администратор, поэтому правило держится на коде, а не
+     * на наименовании: переименование системы не должно ломать подбор.
+     */
+    private static final Map<Integer, Integer> DTM3_SYSTEM_CODES = Map.of(
+            0, 3004,
+            1, 3005,
+            2, 3006,
+            3, 3007,
+            4, 3008
+    );
+
+    /** Обозначение системы, по которому она ищется в классификаторе. */
+    private static final String DTM3_TOKEN = "ДТМ3";
 
     /**
      * Виды, перебираемые после датчика, от самого массового к
@@ -160,6 +198,12 @@ public class ZnpImportProductMatcher {
             return sensor;
         }
 
+        ProductMatch system = matchSystemExecution(source);
+
+        if (system != null) {
+            return system;
+        }
+
         List<String> tokens = designations(source);
 
         if (tokens.isEmpty()) {
@@ -206,6 +250,65 @@ public class ZnpImportProductMatcher {
                     lastToken(source)
             );
         } catch (IllegalArgumentException exception) {
+            return null;
+        }
+    }
+
+    /**
+     * Система ДТМ3 по исполнению из наименования выгрузки.
+     *
+     * Правило срабатывает там, где исполнение записано прямо:
+     * «Измеритель температуры многоканальный ДТМ3 Исполнение 0» —
+     * система ДТМ3 (3004), «…Исполнение 1» — система ДТМ3-01 (3005),
+     * и до 3008. Без слова «исполнение» или с исполнением за пределами
+     * справочника систем ДТМ3 метод возвращает null, и подбор идёт
+     * прежним путём — по обозначению, с вариантами.
+     *
+     * Система ищется по обозначению и фильтруется по коду, а не
+     * берётся по коду напрямую: код задаёт администратор, и классификатор
+     * мог не завестся — тогда подбор обязан остаться неоднозначным, а не
+     * падать.
+     */
+    private ProductMatch matchSystemExecution(String source) {
+
+        Matcher matcher = DTM3_EXECUTION.matcher(source);
+
+        if (!matcher.find()) {
+            return null;
+        }
+
+        Integer code = DTM3_SYSTEM_CODES.get(execution(matcher.group(1)));
+
+        if (code == null) {
+            return null;
+        }
+
+        for (ProductClassifier classifier :
+                classifierRepository.findByNameContaining(
+                        ProductType.SYSTEM, DTM3_TOKEN
+                )) {
+
+            if (code.equals(classifier.getCode())) {
+                return of(classifier, null, DTM3_TOKEN);
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Номер исполнения из наименования выгрузки.
+     *
+     * Число в файле может быть любым, и переполнение означало бы
+     * падение страницы привязки из-за опечатки в выгрузке: номер
+     * нужен только как ключ правила, и «лишнее» значение в нём
+     * просто не найдёт системы.
+     */
+    private static Integer execution(String group) {
+
+        try {
+            return Integer.valueOf(group);
+        } catch (NumberFormatException exception) {
             return null;
         }
     }

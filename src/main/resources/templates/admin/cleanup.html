@@ -229,6 +229,97 @@
 
             </section>
 
+            <!-- ============ ЗАКАЗЫ ПОКУПАТЕЛЯ ============ -->
+            <section class="card gap">
+
+                <div class="card-head">
+
+                    <div>
+
+                        <h2>Заказы покупателя</h2>
+
+                        <p>
+                            Номер заказа уникален: мягкое снятие с работы его
+                            не освобождает. Здесь заказ удаляется физически —
+                            вместе с позициями, резервом номеров и планом,
+                            чтобы завести его заново тем же номером.
+                        </p>
+                    </div>
+
+                    <span class="badge"
+                          th:text="${#lists.size(customerOrders) + ' найд.'}">
+                        2 найд.
+                    </span>
+                </div>
+
+                <div class="card-body">
+
+                    <p class="empty-inline"
+                       th:if="${#lists.isEmpty(customerOrders)}">
+                        Заказов покупателя по этому запросу нет.
+                    </p>
+
+                    <div class="table-wrap"
+                         th:unless="${#lists.isEmpty(customerOrders)}">
+
+                        <table>
+                            <thead>
+                            <tr>
+                                <th>Номер</th>
+                                <th>Заказчик</th>
+                                <th>Дата заказа</th>
+                                <th>Срок</th>
+                                <th>Статус</th>
+                                <th></th>
+                            </tr>
+                            </thead>
+
+                            <tbody>
+                            <tr th:each="order : ${customerOrders}">
+
+                                <td>
+                                    <strong th:text="${order.number}">
+                                        487
+                                    </strong>
+                                </td>
+
+                                <td th:text="${order.customer.name}">
+                                    ООО «Новые Технологии»
+                                </td>
+
+                                <td th:text="${order.formattedOrderDate}">
+                                    27.11.2026
+                                </td>
+
+                                <td th:text="${order.formattedDueDate}">
+                                    31.12.2026
+                                </td>
+
+                                <td>
+                                    <span class="badge"
+                                          th:classappend="' ' + ${order.statusBadgeClass}"
+                                          th:text="${order.status.displayName}">
+                                        Новый
+                                    </span>
+                                </td>
+
+                                <td>
+                                    <a class="btn danger compact"
+                                       th:href="@{/admin/cleanup/preview/customer-order/{id}(id=${order.id})}"
+                                       title="Показать, что будет удалено">
+
+                                        Очистить
+                                    </a>
+                                </td>
+                            </tr>
+                            </tbody>
+                        </table>
+                    </div>
+
+                </div>
+
+            </section>
+
             <!-- ============ ПАРТИИ ПРИХОДА ============ -->
             <section class="card gap">
 

@@ -12,6 +12,7 @@ import ru.company.production.dto.DeletionWarningLevel;
 import ru.company.production.entity.AdminDeletion;
 import ru.company.production.entity.AppUser;
 import ru.company.production.entity.CellReceivingBatch;
+import ru.company.production.entity.CustomerOrder;
 import ru.company.production.entity.DeletionAction;
 import ru.company.production.entity.DeletionTargetKind;
 import ru.company.production.entity.ProductSerial;
@@ -19,6 +20,8 @@ import ru.company.production.entity.ProductionOrder;
 import ru.company.production.entity.ProductionOrderStatus;
 import ru.company.production.repository.AdminDeletionRepository;
 import ru.company.production.repository.CellReceivingBatchRepository;
+import ru.company.production.repository.CustomerOrderItemRepository;
+import ru.company.production.repository.CustomerOrderRepository;
 import ru.company.production.repository.InputControlCardCellRepository;
 import ru.company.production.repository.InputControlCardReasonRepository;
 import ru.company.production.repository.InputControlCardRepository;
@@ -85,6 +88,8 @@ import java.util.stream.Collectors;
 public class AdminDataCleanupService {
 
     private final ProductionOrderRepository productionOrderRepository;
+    private final CustomerOrderRepository customerOrderRepository;
+    private final CustomerOrderItemRepository customerOrderItemRepository;
     private final ProductionOrderItemRepository productionOrderItemRepository;
     private final ProductSerialRepository productSerialRepository;
     private final ProductSerialOperationRepository serialOperationRepository;
@@ -531,6 +536,131 @@ public class AdminDataCleanupService {
     }
 
     /* ================================================================
+     * Предпросмотр: заказ покупателя
+     * ================================================================ */
+
+    /**
+     * Что уйдёт вместе с заказом покупателя.
+     *
+     * Диспетчер снимает заказ с работы мягко (active = false), и номер
+     * при этом остаётся занятым: уникальный ключ не даёт завести новый
+     * заказ с тем же номером. Раздел нужен для случая, когда заказ
+     * заведён ошибочно (не тот чек-лист, не те позиции) и его обязаны
+     * стереть целиком — с позициями, резервом номеров и планом, —
+     * чтобы номер освободился и заказ можно было завести заново.
+     *
+     * Позиции и строки графика уходят каскадом схемы (V12, V43), и
+     * перечень показывает их как обязательные: выбора там нет. Резерв
+     * номеров снимается отдельной отметкой — номера можно оставить в
+     * реестре, отвязав их от заказа.
+     */
+    @Transactional(readOnly = true)
+    public DeletionPreview previewCustomerOrder(Long orderId) {
+
+        CustomerOrder order = requireCustomerOrder(orderId);
+
+        long items = customerOrderItemRepository.countByOrderId(orderId);
+
+        List<ProductSerial> serials =
+                productSerialRepository.findDetailsByCustomerOrderId(orderId);
+
+        List<Long> serialIds = serials.stream()
+                .map(ProductSerial::getId)
+                .filter(Objects::nonNull)
+                .toList();
+
+        List<DeletionGroup> groups = new ArrayList<>();
+        List<DeletionWarning> warnings = new ArrayList<>();
+
+        groups.add(new DeletionGroup(
+                DeletionGroupKind.CUSTOMER_ORDER_ITEMS, items, List.of()
+        ));
+
+        groups.add(new DeletionGroup(
+                DeletionGroupKind.CUSTOMER_ORDER_SERIALS,
+                serials.size(),
+                serials.stream().map(ProductSerial::getFullNumber).toList()
+        ));
+
+        groups.add(new DeletionGroup(
+                DeletionGroupKind.CUSTOMER_ORDER_SCHEDULE,
+                scheduleRowRepository.countByCustomerOrderId(orderId),
+                List.of()
+        ));
+
+        long journal = serialIds.isEmpty()
+                ? 0
+                : movementEventRepository.countBySerialIdIn(serialIds);
+
+        if (journal > 0) {
+            warnings.add(new DeletionWarning(
+                    DeletionWarningLevel.INFO,
+                    "Вместе с номерами уйдёт журнал перемещений: "
+                            + journal + " стр.",
+                    "Строки журнала принадлежат удаляемым номерам и уходят "
+                            + "вместе с ними. Если снять отметку «Серийные "
+                            + "номера заказа», номера останутся в реестре и "
+                            + "журнал сохранится."
+            ));
+        }
+
+        /*
+         * Маршрут изделий заказа удаляется вместе с номерами каскадом
+         * реестра (V19): отдельной группы нет, но факт работ цеха —
+         * событие чужой работы, и администратор обязан подтвердить его
+         * удаление осознанно.
+         */
+        long performed = serialIds.isEmpty()
+                ? 0
+                : serialOperationRepository.countPerformedBySerialIdIn(serialIds);
+
+        if (performed > 0) {
+            warnings.add(new DeletionWarning(
+                    DeletionWarningLevel.ATTENTION,
+                    "По изделиям заказа проведены работы: " + performed + " стр.",
+                    "Маршрут изделий удаляется вместе с номерами: отметки "
+                            + "цеха о выполненной работе не переживают "
+                            + "удаление резерва. Снимите отметку «Серийные "
+                            + "номера заказа», чтобы оставить реестр и историю."
+            ));
+        }
+
+        /*
+         * Заказ на производство — основание выпуска, и его ключ висит
+         * на заказе покупателя с ограничением (V16). Удалять чужое
+         * производственное дерево каскадом нельзя: у него свои номера,
+         * график и прослеживаемость. Администратор сначала удаляет
+         * выпуск отдельной строкой этого же раздела.
+         */
+        List<ProductionOrder> releases =
+                productionOrderRepository.findAllByCustomerOrderId(orderId);
+
+        if (!releases.isEmpty()) {
+            warnings.add(new DeletionWarning(
+                    DeletionWarningLevel.BLOCKING,
+                    "По заказу есть заказ(ы) на производство: " + releases.size(),
+                    "Сначала удалите их в этом же разделе — ключ основания "
+                            + "висит на заказе покупателя с ограничением, и "
+                            + "оставить выпуск нельзя ("
+                            + join(releases.stream()
+                                    .map(ProductionOrder::getNumber)
+                                    .toList())
+                            + ")."
+            ));
+        }
+
+        return preview(
+                DeletionTargetKind.CUSTOMER_ORDER,
+                orderId,
+                order.getNumber(),
+                customerOrderSubtitle(order),
+                groups,
+                warnings,
+                DeletionAction.HARD_DELETE
+        );
+    }
+
+    /* ================================================================
      * Выполнение
      * ================================================================ */
 
@@ -635,6 +765,91 @@ public class AdminDataCleanupService {
         java.util.Collections.reverse(removalOrder);
 
         productionOrderRepository.deleteAllByIdInBatch(removalOrder);
+
+        record(preview, note, actor, impersonatedBy);
+
+        return number;
+    }
+
+    /**
+     * Удаляет заказ покупателя вместе с отмеченным составом.
+     *
+     * Номер освобождается: после удаления заказ можно завести заново
+     * тем же номером — ради этого раздел и существует, потому что
+     * мягкое удаление диспетчера номер не отпускает.
+     *
+     * Порядок обхода задан вручную, а не каскадом схемы: ключи
+     * разбросаны по миграциям с разными правилами (V12 — CASCADE на
+     * позициях, V43 — CASCADE на графике, V45 — ограничение на
+     * резерве номеров). Сначала снимаются ограничивающие строки,
+     * потом запись.
+     */
+    @Transactional
+    public String deleteCustomerOrder(Long orderId,
+                                      Set<DeletionGroupKind> groups,
+                                      boolean confirmed,
+                                      String token,
+                                      String note,
+                                      AppUser actor,
+                                      String impersonatedBy) {
+
+        DeletionPreview preview = previewCustomerOrder(orderId);
+
+        requireConfirmed(preview, groups, token, confirmed);
+
+        CustomerOrder order = requireCustomerOrder(orderId);
+        String number = order.getNumber();
+
+        List<ProductSerial> serials =
+                productSerialRepository.findDetailsByCustomerOrderId(orderId);
+
+        List<Long> serialIds = serials.stream()
+                .map(ProductSerial::getId)
+                .filter(Objects::nonNull)
+                .toList();
+
+        boolean deleteSerials =
+                groups.contains(DeletionGroupKind.CUSTOMER_ORDER_SERIALS);
+
+        if (deleteSerials && !serialIds.isEmpty()) {
+            /*
+             * Журнал, сборка и комплектование снимаются первыми: их
+             * ключи висят на реестре с ограничением, и удаление номера
+             * упёрлось бы в них.
+             */
+            movementEventRepository.deleteBySerialIdIn(serialIds);
+
+            itemLinkRepository.deleteAll(
+                    itemLinkRepository.findBySerialIdIn(serialIds));
+
+            kittingLinkRepository.deleteBySerialIdIn(serialIds);
+        }
+
+        /*
+         * План по изделиям снимается до позиций: у операции две ветви
+         * привязки — заказ на производство и позиция заказа
+         * покупателя, — и после удаления позиций вторая перестала бы
+         * находиться. Факт работ уходит только вместе с номерами
+         * (каскад V19), о чём предупреждает предпросмотр.
+         */
+        serialOperationRepository.deletePlannedByCustomerOrderId(orderId);
+
+        if (deleteSerials && !serialIds.isEmpty()) {
+            productSerialRepository.deleteAllByIdInBatch(serialIds);
+        } else {
+            /*
+             * Номера остаются в реестре: свободный резерв удаляется,
+             * выпущенный — только теряет привязку к заказу (те же
+             * вызовы, что при мягком удалении заказа).
+             */
+            productSerialRepository.deleteFreeByCustomerOrderId(orderId);
+            productSerialRepository.unlinkReleasedByCustomerOrderId(orderId);
+        }
+
+        /*
+         * Позиции и строки графика уходят каскадом схемы (V12, V43).
+         */
+        customerOrderRepository.delete(order);
 
         record(preview, note, actor, impersonatedBy);
 
@@ -958,25 +1173,31 @@ public class AdminDataCleanupService {
 
     /** Разрешённые для типа записи группы — форма не должна предлагать лишнего. */
     public Set<DeletionGroupKind> allowedGroups(DeletionTargetKind kind) {
-        return kind == DeletionTargetKind.PRODUCTION_ORDER
-                ? EnumSet.of(
-                        DeletionGroupKind.NESTED_ZNP,
-                        DeletionGroupKind.ORDER_ITEMS,
-                        DeletionGroupKind.RELEASE_SERIALS,
-                        DeletionGroupKind.SCHEDULE_ROWS,
-                        DeletionGroupKind.PLANNED_OPERATIONS,
-                        DeletionGroupKind.PERFORMED_OPERATIONS,
-                        DeletionGroupKind.KITTING_LINKS,
-                        DeletionGroupKind.REPAIR_KITTING_ITEMS,
-                        DeletionGroupKind.MOVEMENT_JOURNAL
-                )
-                : EnumSet.of(
-                        DeletionGroupKind.BATCH_SERIALS,
-                        DeletionGroupKind.MOVEMENT_JOURNAL,
-                        DeletionGroupKind.INPUT_CONTROL_CARDS,
-                        DeletionGroupKind.QUARANTINE_TRANSFERS,
-                        DeletionGroupKind.BATCH_HEADER
-                );
+        return switch (kind) {
+            case PRODUCTION_ORDER -> EnumSet.of(
+                    DeletionGroupKind.NESTED_ZNP,
+                    DeletionGroupKind.ORDER_ITEMS,
+                    DeletionGroupKind.RELEASE_SERIALS,
+                    DeletionGroupKind.SCHEDULE_ROWS,
+                    DeletionGroupKind.PLANNED_OPERATIONS,
+                    DeletionGroupKind.PERFORMED_OPERATIONS,
+                    DeletionGroupKind.KITTING_LINKS,
+                    DeletionGroupKind.REPAIR_KITTING_ITEMS,
+                    DeletionGroupKind.MOVEMENT_JOURNAL
+            );
+            case CUSTOMER_ORDER -> EnumSet.of(
+                    DeletionGroupKind.CUSTOMER_ORDER_ITEMS,
+                    DeletionGroupKind.CUSTOMER_ORDER_SERIALS,
+                    DeletionGroupKind.CUSTOMER_ORDER_SCHEDULE
+            );
+            case RECEIVING_BATCH -> EnumSet.of(
+                    DeletionGroupKind.BATCH_SERIALS,
+                    DeletionGroupKind.MOVEMENT_JOURNAL,
+                    DeletionGroupKind.INPUT_CONTROL_CARDS,
+                    DeletionGroupKind.QUARANTINE_TRANSFERS,
+                    DeletionGroupKind.BATCH_HEADER
+            );
+        };
     }
 
     /* ================================================================
@@ -990,6 +1211,24 @@ public class AdminDataCleanupService {
         String pattern = "%" + (term == null ? "" : term.trim()) + "%";
 
         return productionOrderRepository.search(
+                pattern,
+                org.springframework.data.domain.PageRequest.of(0, 30)
+        );
+    }
+
+    /**
+     * Действующие заказы покупателя по номеру — список выбора.
+     *
+     * Нужен разделу «Очистка данных»: номер заказа уникален, и
+     * ошибочно заведённый заказ удаляется целиком, чтобы номер
+     * освободился под новый.
+     */
+    @Transactional(readOnly = true)
+    public List<CustomerOrder> findCustomerOrders(String term) {
+
+        String pattern = "%" + (term == null ? "" : term.trim()) + "%";
+
+        return customerOrderRepository.searchForCleanup(
                 pattern,
                 org.springframework.data.domain.PageRequest.of(0, 30)
         );
@@ -1094,6 +1333,19 @@ public class AdminDataCleanupService {
                 ));
     }
 
+    /**
+     * Заказ покупателя, удалённый из базы.
+     *
+     * Берётся без фильтра «действующий»: мягко снятый заказ — как раз
+     * то, что чаще всего и стирают, чтобы освободить номер.
+     */
+    private CustomerOrder requireCustomerOrder(Long id) {
+        return customerOrderRepository.findAnyById(id)
+                .orElseThrow(() -> new EntityNotFoundException(
+                        "Заказ покупателя не найден"
+                ));
+    }
+
     private CellReceivingBatch requireBatch(Long id) {
         return batchRepository.findDetailedById(id)
                 .orElseThrow(() -> new EntityNotFoundException(
@@ -1101,9 +1353,24 @@ public class AdminDataCleanupService {
                 ));
     }
 
-    private static String orderSubtitle(ProductionOrder order) {
+    /** Реквизиты заказа покупателя для строки предпросмотра. */
+    private static String customerOrderSubtitle(CustomerOrder order) {
 
-        StringBuilder subtitle = new StringBuilder(order.getLevelDisplayName());
+        StringBuilder subtitle = new StringBuilder(
+                order.getStatus() == null
+                        ? "Статус не задан"
+                        : order.getStatus().getDisplayName());
+
+        subtitle.append(" · ").append(order.getFormattedOrderDate());
+
+        if (order.getCustomer() != null) {
+            subtitle.append(" · ").append(order.getCustomer().getName());
+        }
+
+        return subtitle.toString();
+    }
+
+    private static String orderSubtitle(ProductionOrder order) {        StringBuilder subtitle = new StringBuilder(order.getLevelDisplayName());
 
         subtitle.append(" · ").append(order.getStatusDisplayName());
 

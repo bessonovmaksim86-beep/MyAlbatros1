@@ -98,31 +98,13 @@ public class B24TableParser {
      * Заголовок листа: «Чек-лист приборов по заказу покупателя № 469
      * от 20 ноября 2026».
      *
-     * Номер и дата нужны для сверки с 1С: в программе заказ получает
-     * собственный номер по шаблону ЗП-ГГГГ-NNN, поэтому значение из
-     * листа записывается отдельно, иначе при проверке карточки
-     * диспетчер не найдёт, из какого заказа 1С он исходит.
-     *
-     * Дата ищется отдельно от номера: в листах встречается и «№ 469
-     * от 20 ноября 2026», и «№ 469 от 20.11.2026», и «№ 469» вовсе без
-     * даты. Требовать оба значения одним шаблоном — значит потерять
-     * номер в последнем случае.
+     * Номер и дата разбираются общим {@link ChecklistHeader}: правила
+     * те же, что у файла чек-листа, и два похожих разбора разъехались
+     * бы при первой правке. Значение нужно для сверки с 1С: в
+     * программе заказ получает собственный номер по шаблону
+     * ЗП-ГГГГ-NNN, и без него диспетчер не найдёт, из какого заказа 1С
+     * исходит карточка.
      */
-    private static final Pattern SOURCE_ORDER_LINE = Pattern.compile(
-            "заказ[у]?\\s+покупателя\\s*(?:№|#)?\\s*(\\d+)",
-            REGEX_FLAGS);
-
-    /** Дата заголовка в числовом виде — «20.11.2026». */
-    private static final Pattern SOURCE_ORDER_DATE_DIGITS = Pattern.compile(
-            "от\\s*(\\d{1,2}[./]\\d{1,2}[./]\\d{4})", REGEX_FLAGS);
-
-    /** Дата заголовка словесно — «20 ноября 2026». */
-    private static final Pattern SOURCE_ORDER_DATE_WORDS = Pattern.compile(
-            "от\\s*(\\d{1,2})\\s+(январ[а-яё]*|феврал[а-яё]*|март[а-яё]*|"
-                    + "апрел[а-яё]*|ма[а-яё]*|июн[а-яё]*|июл[а-яё]*|август[а-яё]*|"
-                    + "сентябр[а-яё]*|октябр[а-яё]*|ноябр[а-яё]*|декабр[а-яё]*)"
-                    + "(?:\\s+(\\d{4}))?",
-            REGEX_FLAGS);
 
     /**
      * Дата в шапке: точка или слэш как разделитель, год — четыре цифры.
@@ -163,7 +145,16 @@ public class B24TableParser {
              * в чек-листе Б24 «Заказчик:» занимает колонку A, а
              * наименование — колонку B. Значение ищется сначала в той же
              * ячейке после двоеточия, затем в следующей непустой.
+             *
+             * Заголовок заказа 1С («Чек-лист приборов по заказу
+             * покупателя № 469 от 20 ноября 2026») собирается по всей
+             * строке, а не по отдельной ячейке: номер и дата нередко
+             * стоят в разных колонках, и поиск по одной ячейке терял бы
+             * дату заказа — карточка получала бы сегодняшнее число
+             * вместо даты из документа.
              */
+            String header = null;
+
             for (int i = 0; i < cells.length; i++) {
 
                 String value = cells[i];
@@ -173,11 +164,10 @@ public class B24TableParser {
                 }
 
                 /*
-                 * Заголовок листа («Чек-лист приборов по заказу
-                 * покупателя № 469 от 20 ноября 2026») — первая строка
-                 * с словом «чек-лист». По нему определяется род изделий
-                 * листа: в «Чек-листе приборов» позиции — приборы, и
-                 * ставить им тип «датчик» нельзя (см. isDeviceSheet()).
+                 * Заголовок листа — первая строка с словом «чек-лист».
+                 * По нему определяется род изделий листа: в
+                 * «Чек-листе приборов» позиции — приборы, и ставить им
+                 * тип «датчик» нельзя (см. isDeviceSheet()).
                  */
                 if (sheetTitle == null
                         && normalize(value).contains("чек-лист")) {
@@ -190,12 +180,22 @@ public class B24TableParser {
                 if (dueDate == null) {
                     dueDate = labelDate(DUE_DATE_LINE, cells, i);
                 }
+
+                if (ChecklistHeader.looksLikeOrderHeader(value)) {
+                    header = header == null
+                            ? value
+                            : header + " " + value;
+                }
+            }
+
+            if (header != null) {
+
                 if (sourceOrderNumber == null) {
-                    Matcher number = SOURCE_ORDER_LINE.matcher(value);
-                    if (number.find()) {
-                        sourceOrderNumber = number.group(1);
-                        sourceOrderDate = sourceOrderDateFrom(value);
-                    }
+                    sourceOrderNumber = ChecklistHeader.orderNumber(header);
+                }
+
+                if (sourceOrderDate == null) {
+                    sourceOrderDate = ChecklistHeader.orderDate(header);
                 }
             }
         }
@@ -298,81 +298,6 @@ public class B24TableParser {
             return null;
         }
     }
-
-    /**
-     * Дата заказа 1С из заголовка: числом или словом.
-     *
-     * Год может отсутствовать («от 20 ноября») — тогда дата не
-     * возвращается: придумывать год программа не вправе, а номер заказа
-     * при этом всё равно найден и записан.
-     */
-    private static LocalDate sourceOrderDateFrom(String header) {
-
-        Matcher digits = SOURCE_ORDER_DATE_DIGITS.matcher(header);
-
-        if (digits.find()) {
-            return parseDate(digits.group(1));
-        }
-
-        Matcher words = SOURCE_ORDER_DATE_WORDS.matcher(header);
-
-        if (words.find()) {
-            return parseMonthNameDate(
-                    words.group(1), words.group(2), words.group(3)
-            );
-        }
-
-        return null;
-    }
-
-    /**
-     * Дата, записанная словом: «20 ноября 2026».
-     *
-     * Месяц определяется по началу названия, поэтому «ноября», «ноябрю»
-     * и «ноябрь» читаются одинаково. Пустой год — не дата.
-     */
-    private static LocalDate parseMonthNameDate(
-            String day, String month, String year) {
-
-        if (year == null || year.isBlank()) {
-            return null;
-        }
-
-        String lower = month.toLowerCase(Locale.ROOT);
-
-        Integer number = null;
-
-        for (int i = 0; i < MONTHS.length; i++) {
-            if (lower.startsWith(MONTHS[i])) {
-                number = i + 1;
-                break;
-            }
-        }
-
-        if (number == null) {
-            return null;
-        }
-
-        try {
-            return LocalDate.of(
-                    Integer.parseInt(year),
-                    number,
-                    Integer.parseInt(day)
-            );
-        } catch (RuntimeException e) {
-            return null;
-        }
-    }
-
-    /**
-     * Начало названия месяца — окончание не учитывается.
-     *
-     * «мар» стоит раньше «ма»: иначе «март» был бы принят за май.
-     */
-    private static final String[] MONTHS = {
-            "янв", "фев", "мар", "апр", "ма", "июн",
-            "июл", "авг", "сен", "окт", "ноя", "дек"
-    };
 
     /**
      * Ячейки строки: нерегулярные разделители и неразрывные пробелы

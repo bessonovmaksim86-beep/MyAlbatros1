@@ -321,6 +321,26 @@ public interface ProductionOrderRepository
             @Param("customerOrderId") Long customerOrderId
     );
 
+    /**
+     * Все заказы на производство по заказу покупателя, включая
+     * неактивные.
+     *
+     * Нужен разделу «Очистка данных»: ключ заказа в этой таблице стоит
+     * с ограничением (V16), поэтому оставленный выпуск не дал бы
+     * удалить заказ покупателя — предпросмотр обязан показать, что
+     * именно мешает, а не отказать без причины.
+     */
+    @Query("""
+            select distinct ord
+            from ProductionOrder ord
+            left join fetch ord.customerOrder
+            where ord.customerOrder.id = :customerOrderId
+            order by ord.number
+            """)
+    List<ProductionOrder> findAllByCustomerOrderId(
+            @Param("customerOrderId") Long customerOrderId
+    );
+
     long countByActiveTrue();
 
     /**

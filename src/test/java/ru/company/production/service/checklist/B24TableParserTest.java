@@ -142,6 +142,29 @@ class B24TableParserTest {
     }
 
     @Test
+    @DisplayName("Номер и дата заголовка в разных колонках — оба читаются")
+    void headerPartsInSeparateCells() {
+
+        /*
+         * После Ctrl+C части заголовка нередко оказываются в разных
+         * ячейках. Дата заказа обязана найтись и там: карточка
+         * заводится по документу 1С, и подменять её сегодняшним числом
+         * нельзя.
+         */
+        String sheet = String.join("\n",
+                "Чек-лист приборов по заказу покупателя\t№ 487"
+                        + "\tот 27 ноября 2026",
+                "№ п/п\tНаименование",
+                "1\tСигнализатор С-1, 3 шт"
+        );
+
+        B24TableParser.ParsedTable parsed = parser.parse(sheet);
+
+        assertEquals("487", parsed.sourceOrderNumber());
+        assertEquals(LocalDate.of(2026, 11, 27), parsed.sourceOrderDate());
+    }
+
+    @Test
     @DisplayName("Дата без года не выдумывается, номер находится")
     void monthWithoutYearKeepsNumberOnly() {
 

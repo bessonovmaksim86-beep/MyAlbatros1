@@ -64,6 +64,7 @@ public class AdminDataCleanupController {
 
         model.addAttribute("query", query);
         model.addAttribute("orders", cleanupService.findOrders(query));
+        model.addAttribute("customerOrders", cleanupService.findCustomerOrders(query));
         model.addAttribute("batches", cleanupService.findBatches(query));
 
         model.addAttribute("deletions", cleanupService.history());
@@ -88,9 +89,11 @@ public class AdminDataCleanupController {
         try {
             targetKind = parseKind(kind);
 
-            preview = targetKind == DeletionTargetKind.PRODUCTION_ORDER
-                    ? cleanupService.previewOrder(id)
-                    : cleanupService.previewBatch(id);
+            preview = switch (targetKind) {
+                case PRODUCTION_ORDER -> cleanupService.previewOrder(id);
+                case RECEIVING_BATCH -> cleanupService.previewBatch(id);
+                case CUSTOMER_ORDER -> cleanupService.previewCustomerOrder(id);
+            };
         } catch (
                 IllegalArgumentException
                 | IllegalStateException
@@ -183,6 +186,56 @@ public class AdminDataCleanupController {
         return "redirect:/admin/cleanup";
     }
 
+    /**
+     * Жёсткое удаление заказа покупателя вместе с отмеченным составом.
+     *
+     * Номер после удаления свободен — ради этого операция и нужна:
+     * мягкое снятие заказа с работы (кнопка диспетчера) номер не
+     * отпускает, и завести заказ заново тем же номером нельзя.
+     */
+    @PostMapping("/customer-order/{id}/delete")
+    public String deleteCustomerOrder(
+            @PathVariable("id") Long id,
+            @RequestParam(value = "groups", required = false) List<String> groups,
+            @RequestParam(value = "confirmationToken", required = false) String token,
+            @RequestParam(value = "confirmed", required = false) boolean confirmed,
+            @RequestParam(value = "note", required = false) String note,
+            Authentication authentication,
+            HttpSession session,
+            RedirectAttributes redirectAttributes
+    ) {
+        try {
+            String number = cleanupService.deleteCustomerOrder(
+                    id,
+                    parseGroups(groups),
+                    confirmed,
+                    token,
+                    note,
+                    actor(authentication),
+                    impersonatedBy(session)
+            );
+
+            redirectAttributes.addFlashAttribute(
+                    "successMessage",
+                    "Заказ покупателя «" + number + "» удалён из базы: "
+                            + "номер свободен, заказ можно завести заново"
+            );
+        } catch (
+                IllegalArgumentException
+                | IllegalStateException
+                | EntityNotFoundException exception
+        ) {
+            redirectAttributes.addFlashAttribute(
+                    "errorMessage",
+                    exception.getMessage()
+            );
+
+            return "redirect:/admin/cleanup/preview/customer-order/" + id;
+        }
+
+        return "redirect:/admin/cleanup";
+    }
+
     /** Откат оприходования партии (или полное снятие заявки прихода). */
     @PostMapping("/batch/{id}/rollback")
     public String rollbackBatch(
@@ -242,6 +295,8 @@ public class AdminDataCleanupController {
         return switch (value.trim().toLowerCase(Locale.ROOT)) {
             case "order", "production-order" ->
                     DeletionTargetKind.PRODUCTION_ORDER;
+            case "customer-order", "customer" ->
+                    DeletionTargetKind.CUSTOMER_ORDER;
             case "batch", "receiving-batch" -> DeletionTargetKind.RECEIVING_BATCH;
             default -> throw new IllegalArgumentException(
                     "Неизвестный тип записи для очистки"

@@ -183,7 +183,9 @@
                     <form th:unless="${#lists.isEmpty(preview.groups)}"
                           th:action="${preview.kind.name() == 'PRODUCTION_ORDER'}
                               ? @{/admin/cleanup/order/{id}/delete(id=${preview.id})}
-                              : @{/admin/cleanup/batch/{id}/rollback(id=${preview.id})}"
+                              : (${preview.kind.name() == 'CUSTOMER_ORDER'}
+                                  ? @{/admin/cleanup/customer-order/{id}/delete(id=${preview.id})}
+                                  : @{/admin/cleanup/batch/{id}/rollback(id=${preview.id})})"
                           method="post"
                           th:attr="data-confirm=${
                               'Запись ' + preview.label

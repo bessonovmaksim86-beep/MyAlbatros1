@@ -123,6 +123,43 @@ public interface CustomerOrderRepository
             Pageable pageable
     );
 
+    /**
+     * Заказы покупателя по номеру для раздела «Очистка данных» —
+     * включая снятые с работы.
+     *
+     * Мягкое удаление диспетчера (active = false) номер не освобождает,
+     * и ошибочно заведённый заказ чаще всего уже снят с работы: фильтр
+     * active скрыл бы именно ту запись, которую администратор пришёл
+     * стереть, чтобы завести заказ заново.
+     */
+    @Query("""
+            select distinct ord
+            from CustomerOrder ord
+            join fetch ord.customer
+            where lower(ord.number) like lower(:pattern)
+            order by ord.orderDate desc, ord.number desc
+            """)
+    List<CustomerOrder> searchForCleanup(
+            @Param("pattern") String pattern,
+            Pageable pageable
+    );
+
+    /**
+     * Заказ покупателя по идентификатору без фильтра «действующий».
+     *
+     * Нужен предпросмотру и удалению в разделе «Очистка данных»:
+     * снятый с работы заказ обязан открываться, иначе освободить его
+     * номер было бы нечем.
+     */
+    @Query("""
+            select distinct ord
+            from CustomerOrder ord
+            left join fetch ord.customer
+            left join fetch ord.priority
+            where ord.id = :id
+            """)
+    Optional<CustomerOrder> findAnyById(@Param("id") Long id);
+
     boolean existsByNumberAndIdNot(String number, Long id);
 
     long countByActiveTrue();

@@ -226,6 +226,112 @@ class ZnpImportProductMatcherTest {
     }
 
     /* ================================================================
+     * Система ДТМ3 по исполнению
+     * ================================================================ */
+
+    /** Пять систем ДТМ3, как в классификаторе (миграция V68). */
+    private void expectSystemDtm3() {
+
+        table.put(ProductType.SYSTEM + "|ДТМ3", List.of(
+                classifier(3004L, 3004, ProductType.SYSTEM, "Система ДТМ3"),
+                classifier(3005L, 3005, ProductType.SYSTEM, "Система ДТМ3-01"),
+                classifier(3006L, 3006, ProductType.SYSTEM, "Система ДТМ3-02"),
+                classifier(3007L, 3007, ProductType.SYSTEM, "Система ДТМ3-03"),
+                classifier(3008L, 3008, ProductType.SYSTEM, "Система ДТМ3-04")
+        ));
+    }
+
+    @Test
+    @DisplayName("ДТМ3 Исполнение 0 — система ДТМ3 (3004)")
+    void dtm3ExecutionZero() {
+
+        expectSystemDtm3();
+
+        var result = matcher.match(
+                "Измеритель температуры многоканальный ДТМ3 Исполнение 0",
+                null
+        );
+
+        assertTrue(result.matched(),
+                "исполнение однозначно называет систему: «не расшифровано» "
+                        + "оставляло бы диспетчера угадывать код из пяти");
+        assertEquals(3004, result.code());
+        assertEquals(ProductType.SYSTEM, result.productType());
+    }
+
+    @Test
+    @DisplayName("ДТМ3 Исполнение 1 — система ДТМ3-01 (3005)")
+    void dtm3ExecutionOne() {
+
+        expectSystemDtm3();
+
+        var result = matcher.match(
+                "Измеритель температуры многоканальный ДТМ3 Исполнение 1",
+                null
+        );
+
+        assertTrue(result.matched());
+        assertEquals(3005, result.code());
+        assertEquals(ProductType.SYSTEM, result.productType());
+    }
+
+    @Test
+    @DisplayName("все исполнения до 4: система ДТМ3…ДТМ3-04 (3004–3008)")
+    void dtm3EveryExecution() {
+
+        expectSystemDtm3();
+
+        int[] codes = {3004, 3005, 3006, 3007, 3008};
+
+        for (int execution = 0; execution < codes.length; execution++) {
+
+            var result = matcher.match(
+                    "Измеритель температуры многоканальный ДТМ3 "
+                            + "Исполнение " + execution,
+                    null
+            );
+
+            assertTrue(result.matched(),
+                    "исполнение " + execution + " обязано разбираться");
+            assertEquals(codes[execution], result.code());
+            assertEquals(ProductType.SYSTEM, result.productType());
+        }
+    }
+
+    @Test
+    @DisplayName("исполнение вне справочника систем — подбор прежний")
+    void dtm3UnknownExecution() {
+
+        expectSystemDtm3();
+
+        var result = matcher.match(
+                "Измеритель температуры многоточечный ДТМ3 Исполнение 9",
+                null
+        );
+
+        assertFalse(result.matched(),
+                "системы ДТМ3-05 в классификаторе нет: код угадывать нельзя");
+        assertEquals(5, result.variants().size());
+    }
+
+    @Test
+    @DisplayName("ДТМ3 без исполнения — варианты остаются за диспетчером")
+    void dtm3WithoutExecutionKeepsVariants() {
+
+        expectSystemDtm3();
+
+        var result = matcher.match(
+                "Измеритель температуры многоточечный ДТМ3-10 · 1-16,00-I",
+                null
+        );
+
+        assertFalse(result.matched(),
+                "без исполнения правило не действует: код системы угадывать нельзя");
+        assertEquals(5, result.variants().size());
+        assertTrue(result.ambiguous());
+    }
+
+    /* ================================================================
      * Граница совпадения
      * ================================================================ */
 

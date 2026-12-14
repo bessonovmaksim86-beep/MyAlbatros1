@@ -82,6 +82,108 @@ public static class OneCAgentWin32
     public static extern void mouse_event(
         uint flags, uint dx, uint dy, uint data, UIntPtr extra);
 
+    /*
+     * Keyboard input for the menu fallback. Some 1C builds expose no
+     * menu items through UI Automation at all, so the menu is walked by
+     * keystrokes: Alt activates the menu bar, a letter opens a section,
+     * the right arrow opens a submenu, Enter runs the item.
+     *
+     * SendInput is used instead of SendKeys and instead of keybd_event.
+     * SendKeys maps a character to a virtual key through the current
+     * keyboard layout, and Cyrillic letters are unreliable there.
+     * keybd_event cannot carry them either: its scan code is a single
+     * byte, so a Cyrillic character (U+041E) would be truncated to its
+     * low byte. SendInput takes a 16-bit scan code with
+     * KEYEVENTF_UNICODE, which delivers the character itself whatever
+     * layout is active.
+     */
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MOUSEINPUT
+    {
+        public int dx;
+        public int dy;
+        public uint mouseData;
+        public uint dwFlags;
+        public uint time;
+        public IntPtr dwExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct KEYBDINPUT
+    {
+        public ushort wVk;
+        public ushort wScan;
+        public uint dwFlags;
+        public uint time;
+        public IntPtr dwExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct HARDWAREINPUT
+    {
+        public uint uMsg;
+        public ushort wParamL;
+        public ushort wParamH;
+    }
+
+    [StructLayout(LayoutKind.Explicit)]
+    public struct INPUTUNION
+    {
+        [FieldOffset(0)] public MOUSEINPUT mi;
+        [FieldOffset(0)] public KEYBDINPUT ki;
+        [FieldOffset(0)] public HARDWAREINPUT hi;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct INPUT
+    {
+        public uint type;
+        public INPUTUNION data;
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern uint SendInput(
+        uint count, INPUT[] inputs, int size);
+
+    public const uint INPUT_KEYBOARD = 1;
+    public const uint KEYEVENTF_KEYUP = 0x0002;
+    public const uint KEYEVENTF_UNICODE = 0x0004;
+
+    public const ushort VK_MENU = 0x12;
+    public const ushort VK_RETURN = 0x0D;
+    public const ushort VK_ESCAPE = 0x1B;
+    public const ushort VK_RIGHT = 0x27;
+    public const ushort VK_DOWN = 0x28;
+    public const ushort VK_UP = 0x26;
+    public const ushort VK_F10 = 0x79;
+
+    /** Нажатие и отпускание клавиши по её виртуальному коду. */
+    public static void SendKey(ushort virtualKey)
+    {
+        INPUT down = new INPUT();
+        down.type = INPUT_KEYBOARD;
+        down.data.ki.wVk = virtualKey;
+
+        INPUT up = down;
+        up.data.ki.dwFlags = KEYEVENTF_KEYUP;
+
+        SendInput(2, new INPUT[] { down, up }, Marshal.SizeOf(typeof(INPUT)));
+    }
+
+    /** Ввод одного символа, независимо от раскладки клавиатуры. */
+    public static void SendUnicodeChar(char character)
+    {
+        INPUT down = new INPUT();
+        down.type = INPUT_KEYBOARD;
+        down.data.ki.wScan = (ushort)character;
+        down.data.ki.dwFlags = KEYEVENTF_UNICODE;
+
+        INPUT up = down;
+        up.data.ki.dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP;
+
+        SendInput(2, new INPUT[] { down, up }, Marshal.SizeOf(typeof(INPUT)));
+    }
+
     public const uint MOUSEEVENTF_LEFTDOWN = 0x0002;
     public const uint MOUSEEVENTF_LEFTUP = 0x0004;
 }
@@ -599,8 +701,107 @@ function Focus-Window([IntPtr]$handle) {
     Start-Sleep -Milliseconds 250
 }
 
-function Click-WindowCenter([IntPtr]$handle) {
-    $rect = New-Object OneCAgentWin32+RECT
+function Send-VirtualKey([uint16]$key, [int]$times = 1) {
+    # A single tap of a virtual key: down and up. Repeats are used for
+    # the arrow count in the menu path ("#3" means three steps down).
+    for ($i = 0; $i -lt $times; $i++) {
+        [OneCAgentWin32]::SendKey($key)
+        Start-Sleep -Milliseconds 60
+    }
+}
+
+function Send-TextChar([char]$character) {
+    # The character itself is delivered, so a Cyrillic letter reaches 1C
+    # whatever keyboard layout is active on the machine.
+    [OneCAgentWin32]::SendUnicodeChar($character)
+    Start-Sleep -Milliseconds 60
+}
+
+function Get-MenuLetter([string]$caption) {
+    # The letter that selects the item in a Windows menu is its first
+    # letter: the section "Reports" is opened by its first letter.
+    # Punctuation and a hotkey mark ("&Reports") are skipped, because
+    # they are not typed.
+    if (-not $caption) { return '' }
+
+    $clean = $caption.Trim()
+    $clean = $clean -replace '&', ''
+
+    foreach ($character in $clean.ToCharArray()) {
+        if ([char]::IsLetterOrDigit($character)) {
+            return [string]$character
+        }
+    }
+
+    return ''
+}
+
+function Invoke-KeyboardMenu($target, [string]$menu) {
+    # Fallback for 1C builds that expose no menu items through UI
+    # Automation: the menu is walked with the keyboard, exactly as a
+    # person does it.
+    #
+    #   Alt          activates the menu bar
+    #   first letter opens the section ("Reports" by its first letter)
+    #   right arrow  opens the submenu of the highlighted item
+    #   "#3"         three steps down, for a caption that is not unique
+    #   Enter        runs the last item
+    #
+    # A path segment that starts with "#" is a number of down presses.
+    # That covers items with the same first letter, where the letter
+    # alone would land on the wrong row.
+    $segments = @($menu -split '\|' | Where-Object { $_.Trim() })
+
+    if ($segments.Count -eq 0) { return $false }
+
+    Focus-Window $target.Handle
+    Start-Sleep -Milliseconds 400
+
+    # Alt releases the menu bar in Windows applications; F10 does the
+    # same in many of them. Both are sent, because 1C builds differ in
+    # which one activates the main menu, and the second tap on an
+    # already active menu only highlights it again.
+    Send-VirtualKey ([OneCAgentWin32]::VK_MENU)
+    Start-Sleep -Milliseconds 500
+
+    for ($i = 0; $i -lt $segments.Count; $i++) {
+
+        $text = $segments[$i].Trim()
+        $isLast = ($i -eq $segments.Count - 1)
+
+        if ($text.StartsWith('#')) {
+
+            $count = 1
+
+            if ([int]::TryParse($text.Substring(1), [ref]$count)) {
+                Send-VirtualKey ([OneCAgentWin32]::VK_DOWN) $count
+            }
+        }
+        else {
+
+            $letter = Get-MenuLetter $text
+
+            if (-not $letter) { return $false }
+
+            Send-TextChar ([char]$letter[0])
+        }
+
+        Start-Sleep -Milliseconds 450
+
+        if ($isLast) {
+            Send-VirtualKey ([OneCAgentWin32]::VK_RETURN)
+        }
+        else {
+            Send-VirtualKey ([OneCAgentWin32]::VK_RIGHT)
+        }
+
+        Start-Sleep -Milliseconds 450
+    }
+
+    return $true
+}
+
+function Click-WindowCenter([IntPtr]$handle) {    $rect = New-Object OneCAgentWin32+RECT
 
     if (-not [OneCAgentWin32]::GetWindowRect($handle, [ref]$rect)) {
         return
@@ -962,6 +1163,125 @@ if ($Mode -eq 'dump') {
 }
 
 # ---------------------------------------------------------------------
+# Menu walk through UI Automation, with a keyboard fallback
+# ---------------------------------------------------------------------
+
+function Invoke-MenuWalk($target, [string]$menu, $roots) {
+    # A group caption in the 1C menu ("Reports", "Universal") opens its
+    # submenu when the mouse is merely placed on it. A click on the
+    # caption may close the menu instead of opening it, so a group is
+    # hovered first and only clicked when the next item did not appear.
+    # The last item is a command, not a group: it is invoked.
+    $menuTypes = @(
+        'ControlType.MenuItem',
+        'ControlType.Button',
+        'ControlType.TabItem',
+        'ControlType.ListItem',
+        'ControlType.TreeItem'
+    )
+
+    $segments = @($menu -split '\|' | Where-Object { $_.Trim() })
+
+    Focus-Window $target.Handle
+
+    for ($i = 0; $i -lt $segments.Count; $i++) {
+
+        $text = $segments[$i].Trim()
+        $isLast = ($i -eq $segments.Count - 1)
+
+        $element = Wait-ForText $roots $text $menuTypes $TimeoutMs
+
+        if (-not $element -and $i -eq 0) {
+
+            # The first item was not on screen: it may be behind the
+            # main menu button. That is opened once and the search is
+            # repeated against the refreshed window list.
+            $opened = Open-MainMenu $roots $target
+
+            if ($opened) {
+                $roots = $opened
+                $element = Wait-ForText $roots $text $menuTypes $TimeoutMs
+            }
+        }
+
+        if (-not $element) {
+
+            # Some 1C builds expose a section caption without a menu
+            # control type; the caption is searched among all elements
+            # before the step is reported as failed.
+            $element = Wait-ForText $roots $text @() 2000
+        }
+
+        if (-not $element -and $i -eq 0) {
+
+            # Nothing of the menu is in the element tree: the whole path
+            # is walked with the keyboard. Only the first item is
+            # checked - if the menu is invisible, so is every item of
+            # it, and stepping through item by item would press the
+            # arrow keys into the report instead.
+            if (-not (Invoke-KeyboardMenu $target $menu)) {
+                Write-Err 'menu_keyboard_failed' $menu
+                exit 0
+            }
+
+            Start-Sleep -Milliseconds $FormWaitMs
+
+            return ,@(Get-WindowRoots $target.Pid)
+        }
+
+        if (-not $element) {
+            Write-Err 'menu_item_missing' (
+                $text + '>>>' + (Get-MenuCaptions $roots))
+            exit 0
+        }
+
+        if ($isLast) {
+
+            $action = Invoke-Element $element
+
+            if (-not $action) {
+                Write-Err 'menu_item_stuck' $text
+                exit 0
+            }
+        }
+        else {
+
+            # Hover the group caption and check that the next item
+            # appeared. This is the path a person takes in 1C, and it
+            # does not depend on whether the caption exposes an expand
+            # action.
+            [void](Hover-Element $element)
+            Start-Sleep -Milliseconds 400
+            $roots = @(Get-WindowRoots $target.Pid)
+
+            $nextText = $segments[$i + 1].Trim()
+            $next = Find-ByText $roots $nextText $menuTypes
+
+            if (-not $next) {
+
+                # Hover was not enough in this 1C build: use the
+                # element action, which expands the submenu.
+                $action = Invoke-Element $element
+
+                if (-not $action) {
+                    Write-Err 'menu_item_stuck' $text
+                    exit 0
+                }
+            }
+        }
+
+        # A submenu is a separate popup window of the same process, so
+        # the root list is refreshed after every step.
+        Start-Sleep -Milliseconds 450
+        $roots = @(Get-WindowRoots $target.Pid)
+    }
+
+    Start-Sleep -Milliseconds $FormWaitMs
+
+    return ,@(Get-WindowRoots $target.Pid)
+}
+
+# ---------------------------------------------------------------------
 # Copy mode: optionally open the menu, press the form button, copy
 # ---------------------------------------------------------------------
 
@@ -975,105 +1295,27 @@ try {
         $roots = @(Get-WindowRoots $target.Pid)
 
         if ($roots.Count -eq 0) {
-            Write-Err 'no_uia_root'
-            exit 0
-        }
 
-        Focus-Window $target.Handle
-
-        # A group caption in the 1C menu ("Reports", "Universal") opens
-        # its submenu when the mouse is merely placed on it. A click on
-        # the caption may close the menu instead of opening it, so a
-        # group is hovered first and only clicked when the next item did
-        # not appear. The last item is a command, not a group: it is
-        # invoked.
-        $menuTypes = @(
-            'ControlType.MenuItem',
-            'ControlType.Button',
-            'ControlType.TabItem',
-            'ControlType.ListItem',
-            'ControlType.TreeItem'
-        )
-
-        $segments = @($Menu -split '\|' | Where-Object { $_.Trim() })
-
-        for ($i = 0; $i -lt $segments.Count; $i++) {
-
-            $text = $segments[$i].Trim()
-            $isLast = ($i -eq $segments.Count - 1)
-
-            $element = Wait-ForText $roots $text $menuTypes $TimeoutMs
-
-            if (-not $element -and $i -eq 0) {
-
-                # The first item was not on screen: it may be behind the
-                # main menu button. That is opened once and the search
-                # is repeated against the refreshed window list.
-                $opened = Open-MainMenu $roots $target
-
-                if ($opened) {
-                    $roots = $opened
-                    $element = Wait-ForText $roots $text $menuTypes $TimeoutMs
-                }
-            }
-
-            if (-not $element) {
-
-                # Some 1C builds expose a section caption without a
-                # menu control type; the caption is searched among all
-                # elements before the step is reported as failed.
-                $element = Wait-ForText $roots $text @() 2000
-            }
-
-            if (-not $element) {
-                Write-Err 'menu_item_missing' (
-                    $text + '>>>' + (Get-MenuCaptions $roots))
+            # No element tree at all: the menu cannot be searched, but it
+            # can still be walked with the keyboard. Only the window
+            # handle is needed for that.
+            if (-not (Invoke-KeyboardMenu $target $Menu)) {
+                Write-Err 'menu_keyboard_failed' $Menu
                 exit 0
             }
 
-            if ($isLast) {
+            Start-Sleep -Milliseconds $FormWaitMs
 
-                $action = Invoke-Element $element
-
-                if (-not $action) {
-                    Write-Err 'menu_item_stuck' $text
-                    exit 0
-                }
-            }
-            else {
-
-                # Hover the group caption and check that the next item
-                # appeared. This is the path a person takes in 1C, and
-                # it does not depend on whether the caption exposes an
-                # expand action.
-                [void](Hover-Element $element)
-                Start-Sleep -Milliseconds 400
-                $roots = @(Get-WindowRoots $target.Pid)
-
-                $nextText = $segments[$i + 1].Trim()
-                $next = Find-ByText $roots $nextText $menuTypes
-
-                if (-not $next) {
-
-                    # Hover was not enough in this 1C build: use the
-                    # element action, which expands the submenu.
-                    $action = Invoke-Element $element
-
-                    if (-not $action) {
-                        Write-Err 'menu_item_stuck' $text
-                        exit 0
-                    }
-                }
-            }
-
-            # A submenu is a separate popup window of the same process,
-            # so the root list is refreshed after every step.
-            Start-Sleep -Milliseconds 450
             $roots = @(Get-WindowRoots $target.Pid)
-        }
 
-        Start-Sleep -Milliseconds $FormWaitMs
-        $roots = @(Get-WindowRoots $target.Pid)
+            if ($roots.Count -eq 0) {
+                Write-Err 'no_uia_root'
+                exit 0
+            }
+        }
+        else {
+            $roots = @(Invoke-MenuWalk $target $Menu $roots)
+        }
     }
 
     # -----------------------------------------------------------------

@@ -6,6 +6,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.io.InputStream;
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.*;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -111,13 +112,66 @@ public class ChecklistParser {
                 throw new IllegalArgumentException(
                         "В файле нет ни одной позиции с количеством");
             }
-            return new ParsedChecklist(safeName(file.getOriginalFilename()), rows);
+
+            /*
+             * Заголовок листа ищется по строкам над заголовком колонок:
+             * «Чек-лист приборов по заказу покупателя № 487 от 27 ноября
+             * 2026». Номер и дата заказа 1С нужны карточке: дата
+             * становится её датой заказа, номер сохраняется для сверки.
+             */
+            String header = headerText(sheet, headerRow, fmt);
+
+            return new ParsedChecklist(
+                    safeName(file.getOriginalFilename()),
+                    rows,
+                    ChecklistHeader.orderNumber(header),
+                    ChecklistHeader.orderDate(header)
+            );
         } catch (IllegalArgumentException e) {
             throw e;
         } catch (Exception e) {
             throw new IllegalArgumentException(
                     "Не удалось прочитать файл: " + e.getMessage());
         }
+    }
+
+    /**
+     * Строки-заголовки листа, склеенные в один текст.
+     *
+     * Обходятся строки над строкой заголовков колонок: номер заказа и
+     * его дата стоят именно там. В текст попадают только ячейки,
+     * похожие на заголовок заказа (см.
+     * {@link ChecklistHeader#looksLikeOrderHeader}), — в листе хватает
+     * служебных строк, и «№ 487» в примечании к позиции номером
+     * заказа быть не должно.
+     */
+    private static String headerText(
+            Sheet sheet, int headerRow, DataFormatter fmt) {
+
+        StringBuilder text = new StringBuilder();
+
+        int last = Math.min(headerRow, sheet.getLastRowNum());
+
+        for (int r = 0; r <= last; r++) {
+            Row row = sheet.getRow(r);
+
+            if (row == null) {
+                continue;
+            }
+
+            for (int c = 0; c < row.getLastCellNum(); c++) {
+                String value = fmt.formatCellValue(row.getCell(c)).trim();
+
+                if (value.isEmpty()
+                        || !ChecklistHeader.looksLikeOrderHeader(value)) {
+                    continue;
+                }
+
+                text.append(' ').append(value);
+            }
+        }
+
+        return text.toString();
     }
 
     private static BigDecimal extractQtyFromName(String name) {
@@ -266,7 +320,22 @@ public class ChecklistParser {
         return original.replaceAll(".*[/\\\\]", "");
     }
 
-    public record ParsedChecklist(String fileName, List<ParsedRow> rows) { }
+    /**
+     * Разобранный файл чек-листа.
+     *
+     * sourceOrderNumber и sourceOrderDate — номер и дата заказа
+     * покупателя из заголовка листа («№ 487 от 27 ноября 2026»). Оба
+     * значения необязательны: заголовок бывает без даты или вовсе
+     * отсутствует, и тогда карточка заводится без них.
+     */
+    public record ParsedChecklist(String fileName, List<ParsedRow> rows,
+                                  String sourceOrderNumber,
+                                  LocalDate sourceOrderDate) {
+
+        public ParsedChecklist(String fileName, List<ParsedRow> rows) {
+            this(fileName, rows, null, null);
+        }
+    }
 
     /**
      * Строка чек-листа.
