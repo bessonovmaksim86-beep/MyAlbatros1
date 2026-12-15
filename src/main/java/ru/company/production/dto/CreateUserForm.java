@@ -49,6 +49,12 @@ public class CreateUserForm {
     @NotNull(message = "Выберите роль")
     private Role role;
 
+    /**
+     * Необязательная роль из конструктора интерфейсов: права остаются
+     * у основной роли, а меню строится по настройкам этой роли.
+     */
+    private Long customRoleId;
+
     @NotBlank(message = "Укажите пароль")
     @Size(
             min = 5,

@@ -450,9 +450,9 @@ class ZnpImportServiceBreakdownTest {
                     .thenReturn(false);
             when(productMatcher.match(any(), any(), any()))
                     .thenReturn(found(1010L, 1010, ProductType.SENSOR, 100L));
-            when(productSerialRepository.existsReleaseSerialOfProduct(
+            when(productSerialRepository.countFreeSerialsOfProduct(
                     120L, 1010L, 100L))
-                    .thenReturn(false);
+                    .thenReturn(0L);
 
             assertTrue(service.filterReleases(1L, false).releases().isEmpty());
         }
@@ -472,15 +472,50 @@ class ZnpImportServiceBreakdownTest {
                     .thenReturn(false);
             when(productMatcher.match(any(), any(), any()))
                     .thenReturn(found(1010L, 1010, ProductType.SENSOR, 100L));
-            when(productSerialRepository.existsReleaseSerialOfProduct(
+            when(productSerialRepository.countFreeSerialsOfProduct(
                     120L, 1010L, 100L))
-                    .thenReturn(true);
+                    .thenReturn(1L);
 
             ZnpImportService.ReleaseFilter filter =
                     service.filterReleases(1L, false);
 
             assertEquals(1, filter.releases().size());
             assertEquals(0, filter.hidden());
+        }
+
+        /**
+         * Заказ, где датчики этого изделия уже распределены по ЗНП,
+         * не предлагается: одна комплектовочная операция впускает
+         * один заказ, и привязывать к нему больше нечего.
+         *
+         * Без этого правила диспетчер выбирал заказ, а следующий шаг
+         * показывал пустой список номеров — и это читалось как сбой
+         * отбора, а не как «изделие уже распределено».
+         */
+        @Test
+        @DisplayName("выпуск без свободных датчиков скрыт")
+        void hidesReleaseWithoutFreeSerials() {
+
+            ZnpImportRow head = row(1L, "0000008138",
+                    "Датчик уровня ультразвуковой ДУУ2М");
+
+            when(importRowRepository.findById(1L))
+                    .thenReturn(Optional.of(head));
+            when(productionOrderRepository.findActiveRoots())
+                    .thenReturn(List.of(release(120L, "ЗП-2026-023")));
+            when(productionOrderRepository.existsActiveChildren(120L))
+                    .thenReturn(false);
+            when(productMatcher.match(any(), any(), any()))
+                    .thenReturn(found(1010L, 1010, ProductType.SENSOR, 100L));
+            when(productSerialRepository.countFreeSerialsOfProduct(
+                    120L, 1010L, 100L))
+                    .thenReturn(0L);
+
+            ZnpImportService.ReleaseFilter filter =
+                    service.filterReleases(1L, false);
+
+            assertTrue(filter.releases().isEmpty());
+            assertEquals(1, filter.hidden());
         }
 
         @Test
@@ -541,9 +576,9 @@ class ZnpImportServiceBreakdownTest {
                     .thenReturn(false);
             when(productMatcher.match(any(), any(), any()))
                     .thenReturn(found(1010L, 1010, ProductType.SENSOR, 100L));
-            when(productSerialRepository.existsReleaseSerialOfProduct(
+            when(productSerialRepository.countFreeSerialsOfProduct(
                     anyLong(), anyLong(), anyLong()))
-                    .thenReturn(true);
+                    .thenReturn(1L);
 
             assertEquals(1, service.filterReleases(1L, false).releases().size());
         }

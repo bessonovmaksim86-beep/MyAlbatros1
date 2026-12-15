@@ -5,6 +5,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.company.production.dto.ScheduleRowView;
+import ru.company.production.entity.AppUser;
 import ru.company.production.entity.CustomerOrder;
 import ru.company.production.entity.CustomerOrderItem;
 import ru.company.production.entity.EmployeeAbsence;
@@ -17,6 +18,8 @@ import ru.company.production.entity.OrganizationUnit;
 import ru.company.production.entity.ProductClassifier;
 import ru.company.production.entity.ProductType;
 import ru.company.production.entity.ProductionOrder;
+import ru.company.production.entity.ProductionService;
+import ru.company.production.entity.RoleUser;
 import ru.company.production.entity.ScheduleRowStatus;
 import ru.company.production.entity.TechProcess;
 import ru.company.production.entity.TechProcessClassifier;
@@ -30,6 +33,7 @@ import ru.company.production.repository.OrderScheduleRowRepository;
 import ru.company.production.repository.ProductionOrderRepository;
 import ru.company.production.repository.TechProcessClassifierRepository;
 import ru.company.production.repository.TechProcessRepository;
+import ru.company.production.repository.UserRepository;
 import ru.company.production.repository.WorkshopStaffBindingRepository;
 
 import java.math.BigDecimal;
@@ -41,6 +45,7 @@ import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -110,6 +115,7 @@ public class OrderSchedulingService {
     private final EmployeeAbsenceRepository employeeAbsenceRepository;
     private final HolidayDayRepository holidayDayRepository;
     private final OrderPriorityService orderPriorityService;
+    private final UserRepository userRepository;
 
     /**
      * Предварительный график заказа без записи в базу.
@@ -403,6 +409,7 @@ public class OrderSchedulingService {
         int instances = ProductionOrderService.instanceCount(order.getQuantity());
         int transitions = nullToZero(priority.getTransitionDays());
         List<PlannedRow> planned = new ArrayList<>();
+        Map<Long, List<Long>> unitPoolCache = new HashMap<>();
 
         for (int instance = 0; instance < instances; instance++) {
             for (TechProcessOperation node : route) {
@@ -447,7 +454,8 @@ public class OrderSchedulingService {
                         earliest,
                         occupancy,
                         maxLoadPercent,
-                        calendar
+                        calendar,
+                        unitPoolCache
                 );
 
                 PlannedRow row = new PlannedRow(
@@ -677,6 +685,7 @@ public class OrderSchedulingService {
         List<PlannedRow> planned = new ArrayList<>();
         List<ScheduleRowView> views = new ArrayList<>();
         List<String> warnings = new ArrayList<>();
+        Map<Long, List<Long>> unitPoolCache = new HashMap<>();
 
         /*
          * Этапы, поставленные в график, но не закреплённые ни за одним
@@ -746,7 +755,8 @@ public class OrderSchedulingService {
                             earliest,
                             occupancy,
                             maxLoadPercent,
-                            calendar
+                            calendar,
+                            unitPoolCache
                     );
 
                     /*
@@ -757,8 +767,18 @@ public class OrderSchedulingService {
                      * исполнителя там, где он нужен: цех получил бы
                      * строку, которую некому закрыть, а заказ уже
                      * числился бы запланированным.
+                     *
+                     * У подразделений-пулов (склады, бюро контроля,
+                     * метрология) закрепления по привязкам нет вовсе —
+                     * работу берёт любой сотрудник отдела. Поэтому
+                     * предупреждения «не закреплён исполнитель» и
+                     * блокировки плана им не нужны, а мощность и перенос
+                     * даты считаются по всем людям отдела и руководителю
+                     * службы (WorkshopDistributionPolicy#isUnitPool).
                      */
-                    if (!placement.executorBound) {
+                    boolean unitPool = isUnitPool(base);
+
+                    if (!unitPool && !placement.executorBound) {
                         warnings.add("Операция «" + operationName(base)
                                 + "» (позиция «" + itemLabel(item)
                                 + "»): за ней не закреплено ни одного "
@@ -1016,6 +1036,11 @@ public class OrderSchedulingService {
      * размещается по датам, но расчёт выдаёт предупреждение — план с
      * нулевой мощностью был бы либо вечным сдвигом, либо фиктивной
      * загрузкой, и то и другое хуже явной подсказки диспетчеру.
+     *
+     * Кэш способных нужен потому, что маршрут обходится по всем
+     * экземплярам позиции: без него каждый узел запросил бы людей
+     * подразделения заново, а отдел в расчёте одного заказа
+     * повторяется от узла к узлу.
      */
     private Placement placeOperation(
             Long operationId,
@@ -1025,16 +1050,50 @@ public class OrderSchedulingService {
             int maxLoadPercent,
             CalendarSnapshot calendar
     ) {
-        List<Long> placeIds = node.getWorkPlaces().stream()
-                .map(WorkPlace::getId)
-                .filter(Objects::nonNull)
-                .toList();
-
-        List<Long> capable = staffBindingRepository.findCapableEmployeeIds(
+        return placeOperation(
                 operationId,
-                placeIds,
-                !placeIds.isEmpty()
+                node,
+                earliest,
+                occupancy,
+                maxLoadPercent,
+                calendar,
+                new HashMap<>()
         );
+    }
+
+    private Placement placeOperation(
+            Long operationId,
+            TechProcessOperation node,
+            LocalDate earliest,
+            Map<StageDay, BigDecimal> occupancy,
+            int maxLoadPercent,
+            CalendarSnapshot calendar,
+            Map<Long, List<Long>> unitPoolCache
+    ) {
+        /*
+         * Склады, бюро контроля и метрология работу не распределяют:
+         * любой сотрудник подразделения выполняет всё, что на нём есть
+         * (WorkshopDistributionPolicy#isUnitPool). Способными для такого
+         * этапа считаются не привязки — их в этих подразделениях нет, —
+         * а все действующие сотрудники подразделения операции и
+         * руководитель его службы: операцию БТК выполняет и исполнитель
+         * БТК, и начальник БТК, и руководитель службы качества.
+         *
+         * Мощность и перенос даты считаются по этим же людям: если
+         * день перевыполнен у всех, операция встаёт на следующий
+         * рабочий, а не на перегруженный.
+         */
+        List<Long> capable = isUnitPool(node.getOperation())
+                ? unitPoolEmployees(
+                        node.getOperation(), unitPoolCache)
+                : staffBindingRepository.findCapableEmployeeIds(
+                        operationId,
+                        node.getWorkPlaces().stream()
+                                .map(WorkPlace::getId)
+                                .filter(Objects::nonNull)
+                                .toList(),
+                        !node.getWorkPlaces().isEmpty()
+                );
 
         BigDecimal labor = laborHours(node);
         BigDecimal limit = new BigDecimal(maxLoadPercent);
@@ -1341,6 +1400,83 @@ public class OrderSchedulingService {
                 || !WorkshopDistributionService
                         .SUPERVISOR_EXECUTOR_ROLE_CODES
                         .contains(operation.getExecutorRole().getCode());
+    }
+
+    /*
+     * Подразделение-пул: работу в нём не распределяют, и способность
+     * к операции определяется не привязками, а составом отдела.
+     *
+     * Склады (полуфабрикатов, комплектации, готовой продукции), бюро
+     * входного и технического контроля и отдел метрологии: любой
+     * сотрудник подразделения выполняет всё, что на нём есть
+     * (WorkshopDistributionPolicy#isUnitPool). Граница — код
+     * подразделения операции из справочника: роль здесь ни при чём,
+     * заказ считает диспетчер, а не сотрудник подразделения.
+     */
+    private static boolean isUnitPool(Operation operation) {
+        if (operation == null || operation.getOrganizationUnit() == null) {
+            return false;
+        }
+
+        return WorkshopDistributionPolicy.isUnitPoolUnit(
+                operation.getOrganizationUnit().getCode()
+        );
+    }
+
+    /*
+     * Способные сотрудники этапа подразделения-пула: все действующие
+     * люди отдела и руководитель его службы.
+     *
+     * Руководитель службы берётся по службе подразделения, а не по его
+     * коду: у руководителя службы качества нет подразделения, а
+     * закрывать он должен операцию обоих бюро — БТК и БВК. Склад и
+     * метрология попадают в этот же список, если руководитель службы
+     * числится за своей службой.
+     *
+     * Пустой список означает «в отделе никого нет»: мощность тогда
+     * условная (один человек), и расчёт выдаёт предупреждение, а не
+     * молча ставит операцию в перегруженный день.
+     */
+    private List<Long> unitPoolEmployees(
+            Operation operation,
+            Map<Long, List<Long>> cache
+    ) {
+        OrganizationUnit unit = operation.getOrganizationUnit();
+
+        if (unit == null || unit.getId() == null) {
+            return List.of();
+        }
+
+        List<Long> cached = cache.get(unit.getId());
+
+        if (cached != null) {
+            return cached;
+        }
+
+        Set<Long> ids = new LinkedHashSet<>();
+
+        for (AppUser employee : userRepository
+                .findByOrganizationUnitIdAndActiveTrueOrderByFullNameAscUsernameAsc(
+                        unit.getId())) {
+
+            ids.add(employee.getId());
+        }
+
+        ProductionService service = unit.getService();
+
+        if (service != null && service.getId() != null) {
+            for (AppUser head : userRepository
+                    .findByServiceIdAndRoleUserAndActiveTrueOrderByFullNameAscUsernameAsc(
+                            service.getId(), RoleUser.SERVICE_HEAD)) {
+
+                ids.add(head.getId());
+            }
+        }
+
+        List<Long> capable = List.copyOf(ids);
+        cache.put(unit.getId(), capable);
+
+        return capable;
     }
 
     /*

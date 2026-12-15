@@ -40,6 +40,7 @@ class OrderSchedulingServicePlacementTest {
     @Mock private EmployeeAbsenceRepository employeeAbsenceRepository;
     @Mock private HolidayDayRepository holidayDayRepository;
     @Mock private OrderPriorityService orderPriorityService;
+    @Mock private UserRepository userRepository;
 
     private OrderSchedulingService service;
 
@@ -54,7 +55,8 @@ class OrderSchedulingServicePlacementTest {
                 staffBindingRepository,
                 employeeAbsenceRepository,
                 holidayDayRepository,
-                orderPriorityService
+                orderPriorityService,
+                userRepository
         );
     }
 
@@ -497,6 +499,145 @@ class OrderSchedulingServicePlacementTest {
             assertEquals(LocalDate.of(2026, 10, 22),
                     getPlacementDate(placement));
         }
+    }
+
+    /* ======================== ПОДРАЗДЕЛЕНИЯ-ПУЛЫ ======================== */
+
+    @Nested
+    @DisplayName("Подразделения-пулы: мощность по всему отделу и руководителю службы")
+    class UnitPoolLoadTests {
+
+        @Test
+        @DisplayName("Склад комплектации: считаются все сотрудники отдела и руководитель службы")
+        void poolUnitCountsDepartmentAndServiceHead() throws Exception {
+            Long operationId = 1L;
+            TechProcessOperation node =
+                    techProcessOperationNode(operationId, new BigDecimal("8"));
+
+            ProductionService service = new ProductionService();
+            service.setId(7L);
+            service.setCode("SGD");
+
+            OrganizationUnit unit = new OrganizationUnit();
+            unit.setId(50L);
+            unit.setCode("ASSEMBLY_WAREHOUSE");
+            unit.setService(service);
+            node.getOperation().setOrganizationUnit(unit);
+
+            when(userRepository
+                    .findByOrganizationUnitIdAndActiveTrueOrderByFullNameAscUsernameAsc(
+                            50L))
+                    .thenReturn(List.of(user(101L), user(102L)));
+
+            when(userRepository
+                    .findByServiceIdAndRoleUserAndActiveTrueOrderByFullNameAscUsernameAsc(
+                            7L, RoleUser.SERVICE_HEAD))
+                    .thenReturn(List.of(user(103L)));
+
+            Map<OrderSchedulingService.StageDay, BigDecimal> occupancy =
+                    new HashMap<>();
+            occupancy.merge(
+                    new OrderSchedulingService.StageDay(
+                            operationId, LocalDate.of(2026, 10, 21)),
+                    new BigDecimal("100"), BigDecimal::add);
+
+            Object placement = callPlaceOperation(
+                    operationId, node,
+                    LocalDate.of(2026, 10, 21),
+                    occupancy,
+                    80, snapshotOf()
+            );
+
+            // 3 человека × 8 ч = 24 ч; (100 + 8) / 24 > 80% → перенос на 22.10
+            assertEquals(LocalDate.of(2026, 10, 22),
+                    getPlacementDate(placement));
+            assertEquals(33, getLoadPercent(placement));
+            assertFalse(getShiftedPastHorizon(placement));
+            verify(staffBindingRepository, never())
+                    .findCapableEmployeeIds(anyLong(), anyList(), anyBoolean());
+        }
+
+        @Test
+        @DisplayName("БТК: при переполнении всех сотрудников дата переносится")
+        void poolUnitShiftsWhenOverloaded() throws Exception {
+            Long operationId = 1L;
+            TechProcessOperation node =
+                    techProcessOperationNode(operationId, new BigDecimal("8"));
+
+            ProductionService service = new ProductionService();
+            service.setId(8L);
+            service.setCode("SQ");
+
+            OrganizationUnit unit = new OrganizationUnit();
+            unit.setId(51L);
+            unit.setCode("TECHNICAL_CONTROL_DEPARTMENT");
+            unit.setService(service);
+            node.getOperation().setOrganizationUnit(unit);
+
+            when(userRepository
+                    .findByOrganizationUnitIdAndActiveTrueOrderByFullNameAscUsernameAsc(
+                            51L))
+                    .thenReturn(List.of(user(201L), user(202L)));
+
+            when(userRepository
+                    .findByServiceIdAndRoleUserAndActiveTrueOrderByFullNameAscUsernameAsc(
+                            8L, RoleUser.SERVICE_HEAD))
+                    .thenReturn(List.of());
+
+            Map<OrderSchedulingService.StageDay, BigDecimal> occupancy =
+                    new HashMap<>();
+            occupancy.merge(
+                    new OrderSchedulingService.StageDay(
+                            operationId, LocalDate.of(2026, 10, 21)),
+                    new BigDecimal("8"), BigDecimal::add);
+
+            Object placement = callPlaceOperation(
+                    operationId, node,
+                    LocalDate.of(2026, 10, 21),
+                    occupancy,
+                    80, snapshotOf()
+            );
+
+            // 2 человека × 8 ч = 16 ч; (8 + 8) / 16 = 100% > 80% → 22.10: 8 / 16 = 50%
+            assertEquals(LocalDate.of(2026, 10, 22),
+                    getPlacementDate(placement));
+            assertEquals(50, getLoadPercent(placement));
+            assertFalse(getShiftedPastHorizon(placement));
+        }
+
+        @Test
+        @DisplayName("Цех сборки: загрузка считается по привязкам, как раньше")
+        void workshopStillTracksLoad() throws Exception {
+            Long operationId = 1L;
+            TechProcessOperation node =
+                    techProcessOperationNode(operationId, new BigDecimal("8"));
+            OrganizationUnit unit = new OrganizationUnit();
+            unit.setCode("WORKSHOP_ASSEMBLY");
+            node.getOperation().setOrganizationUnit(unit);
+
+            when(staffBindingRepository.findCapableEmployeeIds(
+                    eq(operationId), anyList(), anyBoolean()
+            )).thenReturn(List.of(101L));
+
+            Object placement = callPlaceOperation(
+                    operationId, node,
+                    LocalDate.of(2026, 10, 21),
+                    new HashMap<>(),
+                    80, snapshotOf()
+            );
+
+            assertTrue(getShiftedPastHorizon(placement));
+            verify(userRepository, never())
+                    .findByOrganizationUnitIdAndActiveTrueOrderByFullNameAscUsernameAsc(
+                            anyLong());
+        }
+    }
+
+    private static AppUser user(Long id) {
+        AppUser user = new AppUser();
+        user.setId(id);
+        user.setUsername("user" + id);
+        return user;
     }
 
     /* ======================== ВСПОМОГАТЕЛЬНЫЕ МЕТОДЫ ======================== */

@@ -73,21 +73,24 @@ final class AccessRoles {
 
     /**
      * Роли, которым распределение работ поручено по службе: мастера
-     * цехов и складов, руководители служб и диспетчерского отдела,
-     * руководитель службы качества.
+     * цехов СДП, руководители технологического бюро и диспетчерского
+     * отдела.
      *
-     * <p>Руководителей БВК и БТК здесь нет намеренно — в бюро строку
-     * берут из перечня подразделения, а не закрепляют за человеком
-     * (см. WorkshopDistributionService#isUnitPool).
+     * <p>Складов, бюро контроля, отдела метрологии и руководителя
+     * службы качества здесь нет намеренно. В этих подразделениях
+     * работу не распределяют: строку берут из перечня подразделения, а
+     * любой сотрудник выполняет всё, что на нём есть (см.
+     * {@code WorkshopDistributionPolicy#isUnitPool}). Закрепление за
+     * конкретным человеком отрезало бы остальным доступ к работе,
+     * поэтому раздела у них нет вовсе — ни пункта меню, ни адреса.
      */
     static final String[] DISTRIBUTION_MANAGERS = concat(
             SDP_WORKSHOP_MASTERS,
-            WAREHOUSE_HEADS,
-            Role.SGM_MASTER.name(),
-            Role.SK_GENERAL.name(),
-            Role.SDP_SERVICE_HEAD_TECHNOLOGY.name(),
-            Role.SDP_SERVICE_HEAD_DISPATCHER.name(),
-            Role.DISPATCHER.name());
+            new String[]{
+                    Role.SDP_SERVICE_HEAD_TECHNOLOGY.name(),
+                    Role.SDP_SERVICE_HEAD_DISPATCHER.name(),
+                    Role.DISPATCHER.name()
+            });
 
     /** Кладовщики: полуфабрикатов и комплектования. */
     static final String[] WAREHOUSE_EXECUTORS = {

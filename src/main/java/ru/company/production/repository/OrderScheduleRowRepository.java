@@ -3013,4 +3013,50 @@ public interface OrderScheduleRowRepository
      * основанием.
      */
     boolean existsByTechProcess_Id(Long techProcessId);
+
+    /*
+     * Непроведённые строки приёмки на склад подразделения СГП.
+     *
+     * Раздел «Приёмка на склад» склада готовой продукции: склад
+     * принимает готовые изделия (датчики и системы), дошедшие до конца
+     * маршрута. Операция приёмки в маршруте имеет тип RECEIVING и
+     * принадлежит подразделению FINISHED_PRODUCT_WAREHOUS — отбор идёт
+     * по паре «тип операции + подразделение», как и у приёмки склада
+     * полуфабрикатов (ZnpAcceptanceService).
+     *
+     * Берутся только строки в плане (CONFIRMED) с активным основанием:
+     * черновик расчёта диспетчер ещё не внёс в план, а снятый с работы
+     * заказ склад принимать не должен.
+     */
+    @EntityGraph(attributePaths = {
+            "operation",
+            "operation.operationName",
+            "operation.operationType",
+            "customerOrder",
+            "productionOrder",
+            "techProcess",
+            "workPlace",
+            "executor",
+            "organizationUnit"
+    })
+    @Query("""
+            select row
+            from OrderScheduleRow row
+            join row.operation operation
+            join operation.operationType operationType
+            join row.organizationUnit organizationUnit
+            where row.status = ru.company.production.entity.ScheduleRowStatus.CONFIRMED
+              and row.completedAt is null
+              and operationType.code = 'RECEIVING'
+              and organizationUnit.code = 'FINISHED_PRODUCT_WAREHOUS'
+              and (exists (select 1 from CustomerOrder co
+                           where co.id = row.customerOrder.id
+                             and co.active = true)
+                or exists (select 1 from ProductionOrder po
+                           where po.id = row.productionOrder.id
+                             and po.active = true))
+            order by row.plannedDate asc,
+                     row.itemPosition asc, row.instanceIndex asc
+            """)
+    List<OrderScheduleRow> findSgpReceivingRows();
 }

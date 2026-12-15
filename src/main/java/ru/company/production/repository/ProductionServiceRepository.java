@@ -14,4 +14,10 @@ public interface ProductionServiceRepository
     List<ProductionService> findAllByActiveTrueOrderByCodeAsc();
 
     List<ProductionService> findAllByActiveTrueOrderByNameAsc();
+
+    List<ProductionService> findAllByOrderByNameAsc();
+
+    boolean existsByCodeIgnoreCase(String code);
+
+    boolean existsByNameIgnoreCase(String name);
 }

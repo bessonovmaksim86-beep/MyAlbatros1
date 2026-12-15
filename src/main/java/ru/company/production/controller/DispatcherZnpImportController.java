@@ -15,6 +15,7 @@ import ru.company.production.config.OneCAgentProperties;
 import ru.company.production.entity.AppUser;
 import ru.company.production.entity.OneCReport;
 import ru.company.production.entity.OneCReportKind;
+import ru.company.production.entity.ProductType;
 import ru.company.production.entity.ZnpImportKind;
 import ru.company.production.repository.UserRepository;
 import ru.company.production.service.OneCAgentService;
@@ -24,6 +25,7 @@ import ru.company.production.service.ZnpImportService;
 
 import java.time.LocalDate;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -429,7 +431,25 @@ public class DispatcherZnpImportController {
 
             demand = importService.kittingDemand(id);
 
-            model.addAttribute("tree", importService.treeBreakdown(id));
+            List<ZnpImportService.TreeRow> tree =
+                    importService.treeBreakdown(id);
+
+            model.addAttribute("tree", tree);
+
+            /*
+             * Строка датчика дерева: с ней сопоставляется выбранный
+             * номер изделия, и диспетчер обязан видеть, к какому ЗНП
+             * дерева он привязывает номер, — иначе номер выпуска и
+             * номер ЗНП выглядят как одно и то же.
+             */
+            model.addAttribute(
+                    "sensorRow",
+                    tree.stream()
+                            .filter(line -> line.matched()
+                                    && line.productType() == ProductType.SENSOR)
+                            .findFirst()
+                            .orElse(null)
+            );
         } catch (
                 IllegalArgumentException
                 | IllegalStateException exception

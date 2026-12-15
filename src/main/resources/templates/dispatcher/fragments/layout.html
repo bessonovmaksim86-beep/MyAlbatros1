@@ -476,6 +476,12 @@
     <script th:src="@{/js/notifications.js}"></script>
     <!-- Справка о пунктах меню: окно строится из разметки сайдбара -->
     <script th:src="@{/js/app-help.js}"></script>
+    <!-- Настроенное администратором меню роли (см. /admin/interfaces) -->
+    <script th:if="${roleMenuConfigJson != null}"
+            type="application/json"
+            id="role-menu-config"
+            th:utext="${roleMenuConfigJson}"></script>
+    <script th:src="@{/js/role-menu.js}"></script>
 </th:block>
 
 </body>

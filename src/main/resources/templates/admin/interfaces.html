@@ -1,0 +1,492 @@
+<!DOCTYPE html>
+<html lang="ru"
+      xmlns:th="http://www.thymeleaf.org">
+
+<head>
+    <meta charset="UTF-8">
+
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1">
+
+    <title>Работа с интерфейсами</title>
+
+    <link rel="stylesheet"
+          th:href="@{/technology/css/technology.css}">
+
+    <link rel="stylesheet"
+          th:href="@{/technology/css/common.css}">
+
+    <link rel="stylesheet"
+          th:href="@{/admin/css/admin.css}">
+
+    <link rel="stylesheet"
+          th:href="@{/admin/css/interfaces.css}">
+</head>
+
+<body>
+
+<div class="app-shell">
+
+    <aside th:replace="~{admin/fragments/layout
+            :: sidebar('interfaces')}">
+    </aside>
+
+    <main class="main">
+
+        <header th:replace="~{admin/fragments/layout
+                :: topbar}">
+        </header>
+
+        <div class="page-content admin-page">
+
+            <div class="page-head">
+
+                <div>
+
+                    <h1>Работа с интерфейсами</h1>
+
+                    <p>
+                        Для каждой роли настраивается состав и порядок
+                        пунктов бокового меню. Пункты перетаскиваются из
+                        каталога в меню роли, внутри меню и обратно.
+                        Сохранённое меню применяется при открытии
+                        интерфейса этой роли.
+                    </p>
+                </div>
+
+                <span class="badge"
+                      th:text="${#lists.size(roles) + ' ролей'}">
+                    24 роли
+                </span>
+            </div>
+
+            <div class="alert success"
+                 th:if="${successMessage}"
+                 th:text="${successMessage}">
+            </div>
+
+            <div class="alert danger"
+                 th:if="${errorMessage}"
+                 th:text="${errorMessage}">
+            </div>
+
+            <div class="interface-layout">
+
+                <!-- =================================================
+                     СПИСОК РОЛЕЙ И СОЗДАНИЕ НОВОЙ РОЛИ
+                     ================================================= -->
+                <section class="card interface-roles">
+
+                    <div class="card-head">
+
+                        <div>
+
+                            <h2>Роли</h2>
+
+                            <p>
+                                Выберите роль, чтобы настроить её меню.
+                            </p>
+                        </div>
+                    </div>
+
+                    <div class="card-body">
+
+                        <div class="interface-roles__list">
+
+                            <div th:each="role : ${roles}"
+                                 class="interface-role"
+                                 th:classappend="${role.key == selectedRoleKey}
+                                     ? ' is-selected' : ''">
+
+                                <a class="interface-role__link"
+                                   th:href="@{/admin/interfaces(role=${role.key})}">
+
+                                    <strong th:text="${role.displayName}">
+                                        Диспетчерский отдел
+                                    </strong>
+
+                                    <small>
+                                        <span th:text="${role.moduleName}">
+                                            Диспетчерский отдел
+                                        </span>
+                                        <span th:if="${role.custom}">
+                                            · базовая:
+                                            <span th:text="${role.baseRoleDisplayName}">
+                                                Роль
+                                            </span>
+                                        </span>
+                                        <span th:if="${!role.active}">
+                                            · неактивна
+                                        </span>
+                                    </small>
+
+                                    <span class="interface-role__meta">
+
+                                        <span class="badge"
+                                              th:text="${role.userCount + ' польз.'}">
+                                            0 польз.
+                                        </span>
+
+                                        <span class="badge badge-warn"
+                                              th:if="${role.hasSavedMenu}">
+                                            своё меню
+                                        </span>
+                                    </span>
+                                </a>
+
+                                <form th:if="${role.custom}"
+                                      class="interface-role__delete"
+                                      th:action="@{/admin/interfaces/roles/{id}/delete(
+                                          id=${role.customId})}"
+                                      method="post"
+                                      onsubmit="return confirm('Удалить роль?')">
+
+                                    <input th:if="${_csrf != null}"
+                                           type="hidden"
+                                           th:name="${_csrf.parameterName}"
+                                           th:value="${_csrf.token}">
+
+                                    <button type="submit"
+                                            class="interface-role__delete-btn"
+                                            title="Удалить роль">
+                                        ×
+                                    </button>
+                                </form>
+                            </div>
+                        </div>
+
+                        <div class="interface-role-create">
+
+                            <h3>Новая роль</h3>
+
+                            <p class="field-hint">
+                                Права и интерфейс наследуются от базовой
+                                роли, меню настраивается отдельно.
+                            </p>
+
+                            <form th:action="@{/admin/interfaces/roles}"
+                                  method="post">
+
+                                <input th:if="${_csrf != null}"
+                                       type="hidden"
+                                       th:name="${_csrf.parameterName}"
+                                       th:value="${_csrf.token}">
+
+                                <div class="field">
+
+                                    <label for="newRoleName">
+                                        Название роли
+                                    </label>
+
+                                    <input type="text"
+                                           id="newRoleName"
+                                           name="name"
+                                           maxlength="255"
+                                           placeholder="Например, Кладовщик участка"
+                                           required>
+                                </div>
+
+                                <div class="field">
+
+                                    <label for="newRoleBase">
+                                        Базовая роль
+                                    </label>
+
+                                    <select id="newRoleBase"
+                                            name="baseRole"
+                                            required>
+
+                                        <option value="">
+                                            Выберите базовую роль
+                                        </option>
+
+                                        <option th:each="base : ${baseRoles}"
+                                                th:value="${base.name()}"
+                                                th:text="${base.displayName}">
+                                        </option>
+                                    </select>
+                                </div>
+
+                                <button type="submit"
+                                        class="btn primary">
+                                    Создать роль
+                                </button>
+                            </form>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- =================================================
+                     КОНСТРУКТОР МЕНЮ ВЫБРАННОЙ РОЛИ
+                     ================================================= -->
+                <section class="card interface-builder"
+                         th:if="${selectedRoleKey != null}">
+
+                    <div class="card-head">
+
+                        <div>
+
+                            <h2>
+                                Меню роли:
+                                <span th:each="role : ${roles}"
+                                      th:if="${role.key == selectedRoleKey}"
+                                      th:text="${role.displayName}">
+                                    Роль
+                                </span>
+                            </h2>
+
+                            <p>
+                                Перетащите пункт из каталога в меню роли.
+                                Внутри меню пункты меняются местами
+                                перетаскиванием; крестик убирает пункт.
+                            </p>
+                        </div>
+
+                        <span class="badge"
+                              th:text="${hasSavedMenu
+                                  ? 'меню настроено'
+                                  : 'стандартное меню'}">
+                            стандартное меню
+                        </span>
+                    </div>
+
+                    <div class="card-body">
+
+                        <form id="menuForm"
+                              th:action="@{/admin/interfaces/menu}"
+                              method="post">
+
+                            <input th:if="${_csrf != null}"
+                                   type="hidden"
+                                   th:name="${_csrf.parameterName}"
+                                   th:value="${_csrf.token}">
+
+                            <input type="hidden"
+                                   name="roleKey"
+                                   th:value="${selectedRoleKey}">
+
+                            <input type="hidden"
+                                   id="menuPayload"
+                                   name="payload"
+                                   value="[]">
+
+                            <div class="menu-builder">
+
+                                <div class="menu-builder__catalog">
+
+                                    <h3>Доступные пункты</h3>
+
+                                    <p class="field-hint">
+                                        Все пункты меню существующих
+                                        интерфейсов. В скобках указан
+                                        интерфейс (отдел), к которому
+                                        относится пункт.
+                                    </p>
+
+                                    <div class="menu-catalog"
+                                         id="menuCatalog">
+
+                                        <div th:each="module : ${catalogModules}"
+                                             class="menu-catalog__module">
+
+                                            <h4 th:text="${module.title}">
+                                                Интерфейс
+                                            </h4>
+
+                                            <div class="menu-catalog__items">
+
+                                                <div th:each="item : ${catalog}"
+                                                     th:if="${item.module == module.code}"
+                                                     class="menu-catalog__item"
+                                                     draggable="true"
+                                                     th:attr="data-key=${item.key},
+                                                              data-label=${item.label},
+                                                              data-display-label=${item.displayLabel},
+                                                              data-url=${item.url},
+                                                              data-icon=${item.icon},
+                                                              data-module=${item.module},
+                                                              data-module-title=${item.moduleTitle},
+                                                              data-section=${item.section}">
+
+                                                    <span class="menu-catalog__icon">
+                                                        <svg viewBox="0 0 24 24"
+                                                             aria-hidden="true">
+                                                            <path th:attr="d=${item.icon}"/>
+                                                        </svg>
+                                                    </span>
+
+                                                    <span class="menu-catalog__text">
+                                                        <span th:text="${item.displayLabel}">
+                                                            Пункт (интерфейс)
+                                                        </span>
+                                                        <small th:text="${item.url}">
+                                                            /url
+                                                        </small>
+                                                    </span>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div class="menu-builder__menu">
+
+                                    <h3>Меню роли</h3>
+
+                                    <p class="field-hint">
+                                        Порядок пунктов сверху вниз
+                                        соответствует порядку в боковом
+                                        меню. Пустой список — меню без
+                                        пунктов.
+                                    </p>
+
+                                    <ol class="menu-builder__list"
+                                        id="menuList">
+
+                                        <li th:each="item : ${menuItems}"
+                                            class="menu-builder__item"
+                                            draggable="true"
+                                            th:attr="data-key=${item.key},
+                                                     data-label=${item.label},
+                                                     data-display-label=${item.label + ' (' + item.moduleTitle + ')'},
+                                                     data-url=${item.url},
+                                                     data-icon=${item.icon},
+                                                     data-module=${item.module},
+                                                     data-module-title=${item.moduleTitle},
+                                                     data-section=${item.section}">
+
+                                            <span class="menu-builder__handle"
+                                                  aria-hidden="true">
+                                                ⋮⋮
+                                            </span>
+
+                                            <span class="menu-builder__icon">
+                                                <svg viewBox="0 0 24 24"
+                                                     aria-hidden="true">
+                                                    <path th:attr="d=${item.icon}"/>
+                                                </svg>
+                                            </span>
+
+                                            <span class="menu-builder__text">
+
+                                                <strong th:text="${item.label}">
+                                                    Пункт
+                                                </strong>
+
+                                                <small th:text="${item.moduleTitle}">
+                                                    Интерфейс
+                                                </small>
+                                            </span>
+
+                                            <button type="button"
+                                                    class="menu-builder__remove"
+                                                    title="Убрать пункт">
+                                                ×
+                                            </button>
+                                        </li>
+                                    </ol>
+
+                                    <div class="menu-builder__empty"
+                                         id="menuEmpty"
+                                         th:if="${#lists.isEmpty(menuItems)}">
+                                        Меню пустое — перетащите пункты
+                                        из каталога.
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="form-actions menu-builder__actions">
+
+                                <button type="submit"
+                                        class="btn primary">
+                                    Сохранить меню
+                                </button>
+
+                                <button type="button"
+                                        class="btn secondary"
+                                        id="previewButton">
+                                    Визуализация
+                                </button>
+                            </div>
+                        </form>
+
+                        <form th:action="@{/admin/interfaces/reset}"
+                              method="post"
+                              class="menu-builder__reset"
+                              onsubmit="return confirm('Вернуть стандартное меню роли?')">
+
+                            <input th:if="${_csrf != null}"
+                                   type="hidden"
+                                   th:name="${_csrf.parameterName}"
+                                   th:value="${_csrf.token}">
+
+                            <input type="hidden"
+                                   name="roleKey"
+                                   th:value="${selectedRoleKey}">
+
+                            <button type="submit"
+                                    class="btn secondary">
+                                Сбросить к стандартному
+                            </button>
+                        </form>
+
+                        <!-- =========================================
+                             ВИЗУАЛИЗАЦИЯ (ПРЕДПРОСМОТР) МЕНЮ
+                             ========================================= -->
+                        <div class="menu-preview"
+                             id="menuPreview"
+                             hidden>
+
+                            <div class="menu-preview__head">
+
+                                <h3>Предпросмотр бокового меню</h3>
+
+                                <button type="button"
+                                        class="btn secondary compact"
+                                        id="previewClose">
+                                    Закрыть
+                                </button>
+                            </div>
+
+                            <div class="menu-preview__body">
+
+                                <aside class="menu-preview__sidebar">
+
+                                    <div class="menu-preview__brand">
+                                        <span>Производственная система</span>
+                                        <strong th:each="role : ${roles}"
+                                                th:if="${role.key == selectedRoleKey}"
+                                                th:text="${role.displayName}">
+                                            Роль
+                                        </strong>
+                                    </div>
+
+                                    <nav class="menu-preview__nav"
+                                         id="previewNav">
+                                    </nav>
+                                </aside>
+
+                                <div class="menu-preview__hint">
+                                    Так меню увидят пользователи роли.
+                                    Пункты без иконки в шаблоне получат
+                                    иконку из каталога.
+                                </div>
+                            </div>
+                        </div>
+
+                    </div>
+                </section>
+            </div>
+
+        </div>
+    </main>
+</div>
+
+<th:block th:replace="~{admin/fragments/layout
+        :: commonScripts}">
+</th:block>
+
+<script th:src="@{/admin/js/interfaces.js}"></script>
+
+</body>
+</html>

@@ -186,25 +186,30 @@ class SecurityAccessMatrixTest {
         void qualityHeadEntersBeforeGeneralBlock() throws Exception {
             /*
              * Порядок правил (docs/security-access.md, раздел 1): если
-             * "/workshop/**" встанет выше, SK_GENERAL получит 403 — при
-             * том, что меню продолжит рисовать ему пункт раздела, и
-             * симптом выглядел бы как «кнопка есть, страница не
-             * открывается».
+             * "/workshop/**" встанет выше, SK_GENERAL получит 403 на
+             * разделах подразделения. Раздел распределения ему при этом
+             * закрыт: служба качества работает без распределения.
              */
-            expectAllowed(Role.SK_GENERAL.name(), "/workshop/distribution");
+            expectDenied(Role.SK_GENERAL.name(), "/workshop/distribution");
             expectAllowed(Role.SK_GENERAL.name(), "/workshop/staff/1");
             expectAllowed(Role.SK_GENERAL.name(), "/workshop/operations/1");
             expectAllowed(Role.SK_GENERAL.name(), "/workshop/calendar/1");
         }
 
         @Test
-        @DisplayName("руководителей БВК и БТК в наборе нет намеренно")
-        void bureauHeadsAreExcluded() throws Exception {
+        @DisplayName("руководителей складов, метрологии, службы качества, БВК и БТК в наборе нет намеренно")
+        void poolHeadsAreExcluded() throws Exception {
             /*
-             * В бюро работу не распределяют: строку берут из перечня
-             * подразделения. Если роль сюда вернётся — закрепление за
-             * человеком отрезит работу от остальных сотрудников бюро.
+             * В подразделениях-пулах работу не распределяют: строку
+             * берут из перечня подразделения, и любой сотрудник
+             * выполняет всё, что на нём есть. Если роль сюда вернётся —
+             * закрепление за человеком отрежет работу от остальных.
              */
+            expectDenied(Role.OMTSIK_MASTER.name(), "/workshop/distribution");
+            expectDenied(Role.OMTSIK_С_MASTER.name(), "/workshop/distribution");
+            expectDenied(Role.SGP_MASTER.name(), "/workshop/distribution");
+            expectDenied(Role.SGM_MASTER.name(), "/workshop/distribution");
+            expectDenied(Role.SK_GENERAL.name(), "/workshop/distribution");
             expectDenied(Role.BVK_MASTER.name(), "/workshop/distribution");
             expectDenied(Role.BTK_MASTER.name(), "/workshop/distribution");
         }
@@ -563,7 +568,7 @@ class SecurityAccessMatrixTest {
         @Test
         @DisplayName("настоящее имя склада комплектации даёт доступ")
         void realNameGrantsAccess() throws Exception {
-            expectAllowed(Role.OMTSIK_С_MASTER.name(), "/workshop/distribution");
+            expectAllowed(Role.OMTSIK_С_MASTER.name(), "/workshop/staff");
             expectAllowed(Role.OMTSIK_С_EXECUTOR.name(), "/warehouse");
         }
 
@@ -577,7 +582,7 @@ class SecurityAccessMatrixTest {
              * учётная запись с «не той» буквой молча не совпадают, и
              * единственный признак — «у кладовщика пропал раздел».
              */
-            expectDenied("OMTSIK_C_MASTER", "/workshop/distribution");
+            expectDenied("OMTSIK_C_MASTER", "/workshop/staff");
             expectDenied("OMTSIK_C_EXECUTOR", "/warehouse");
 
             assertFalse(Role.OMTSIK_С_MASTER.name()

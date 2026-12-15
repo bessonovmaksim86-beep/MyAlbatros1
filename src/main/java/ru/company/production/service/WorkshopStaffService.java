@@ -38,7 +38,8 @@ import java.util.stream.Collectors;
 public class WorkshopStaffService {
 
     /**
-     * Подразделение, которым руководит каждая из руководящих ролей.
+     * Подразделение, которым руководит каждая из руководящих ролей, и
+     * подразделение исполнителей подразделений-пулов.
      * Нужен как запасной вариант, когда у учётной записи подразделение
      * не указано, и для списка сотрудников: руководителю видны
      * исполнители своего подразделения.
@@ -93,6 +94,40 @@ public class WorkshopStaffService {
                     ),
                     Map.entry(
                             Role.BTK_MASTER,
+                            List.of("TECHNICAL_CONTROL_DEPARTMENT")
+                    ),
+
+                    /*
+                     * Исполнители тех же подразделений.
+                     *
+                     * В складах, бюро контроля и метрологии работу не
+                     * распределяют: «Мои операции» и право проведения
+                     * берут строку из перечня подразделения
+                     * (WorkshopDistributionPolicy#isUnitPool). Граница
+                     * тогда обязательна для каждого сотрудника, а не
+                     * только для руководителя: без записи в справочнике
+                     * unitScope кладовщика остался бы пустым, и он
+                     * увидел бы пустой список вместо работы своего
+                     * склада.
+                     */
+                    Map.entry(
+                            Role.OMTSIK_EXECUTOR,
+                            List.of("SEMI_FINISHED_PRODUCT_WAREHOUSE")
+                    ),
+                    Map.entry(
+                            Role.OMTSIK_С_EXECUTOR,
+                            List.of("ASSEMBLY_WAREHOUSE")
+                    ),
+                    Map.entry(
+                            Role.SGP_EXECUTOR,
+                            List.of("FINISHED_PRODUCT_WAREHOUS")
+                    ),
+                    Map.entry(
+                            Role.BVK_EXECUTOR,
+                            List.of("Input Control Bureau", "INPUT_CONTROL_BUREAU")
+                    ),
+                    Map.entry(
+                            Role.BTK_EXECUTOR,
                             List.of("TECHNICAL_CONTROL_DEPARTMENT")
                     )
             );

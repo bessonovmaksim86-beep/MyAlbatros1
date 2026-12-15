@@ -395,7 +395,7 @@ public final class ModuleRoutes {
                     ),
                     Map.entry(
                             Role.SK_GENERAL,
-                            List.of("/quality", "/workshop/distribution")
+                            List.of("/quality")
                     )
             );
 
@@ -434,6 +434,18 @@ public final class ModuleRoutes {
         }
 
         if (role == null) {
+            return false;
+        }
+
+        /*
+         * Раздел распределения закрыт подразделениям-пулам (склады, бюро
+         * контроля, метрология, служба качества), хотя общий префикс
+         * /workshop у них есть: иначе голосовая команда звала бы в 403
+         * (WorkshopDistributionPolicy#isUnitPool).
+         */
+        if ((url.equals("/workshop/distribution")
+                || url.startsWith("/workshop/distribution/"))
+                && WorkshopDistributionPolicy.isUnitPool(role)) {
             return false;
         }
 

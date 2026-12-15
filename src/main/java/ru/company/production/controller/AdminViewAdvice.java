@@ -30,6 +30,13 @@ import java.util.Locale;
         AdminDataCleanupController.class,
         AdminStartSerialsController.class,
         /*
+         * Конструктор интерфейсов и справочник служб: те же меню
+         * и верхняя панель администратора, поэтому разделы
+         * получают подписи администратора наравне с остальными.
+         */
+        AdminInterfaceController.class,
+        AdminStructureController.class,
+        /*
          * Смена техпроцесса заказа: страница модуля администрирования
          * рисует его меню и верхнюю панель, поэтому ей нужны те же
          * подписи администратора и список ролей.

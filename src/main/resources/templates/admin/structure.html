@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="ru"
+      xmlns:th="http://www.thymeleaf.org">
+
+<head>
+    <meta charset="UTF-8">
+
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1">
+
+    <title>Службы и отделы</title>
+
+    <link rel="stylesheet"
+          th:href="@{/technology/css/technology.css}">
+
+    <link rel="stylesheet"
+          th:href="@{/technology/css/common.css}">
+
+    <link rel="stylesheet"
+          th:href="@{/admin/css/admin.css}">
+
+    <link rel="stylesheet"
+          th:href="@{/admin/css/interfaces.css}">
+</head>
+
+<body>
+
+<div class="app-shell">
+
+    <aside th:replace="~{admin/fragments/layout
+            :: sidebar('structure')}">
+    </aside>
+
+    <main class="main">
+
+        <header th:replace="~{admin/fragments/layout
+                :: topbar}">
+        </header>
+
+        <div class="page-content admin-page">
+
+            <div class="page-head">
+
+                <div>
+
+                    <h1>Службы и отделы</h1>
+
+                    <p>
+                        Создание служб и отделов с привязкой отдела к
+                        службе. Отделы и службы используются в карточке
+                        пользователя и определяют границы подразделения.
+                    </p>
+                </div>
+
+                <span class="badge"
+                      th:text="${#lists.size(services) + ' служб · '
+                          + #lists.size(units) + ' отделов'}">
+                    5 служб · 12 отделов
+                </span>
+            </div>
+
+            <div class="alert success"
+                 th:if="${successMessage}"
+                 th:text="${successMessage}">
+            </div>
+
+            <div class="alert danger"
+                 th:if="${errorMessage}"
+                 th:text="${errorMessage}">
+            </div>
+
+            <div class="structure-grid">
+
+                <!-- =================================================
+                     СЛУЖБЫ
+                     ================================================= -->
+                <section class="card">
+
+                    <div class="card-head">
+
+                        <div>
+
+                            <h2>Службы</h2>
+
+                            <p>
+                                Код и название службы. Код используется
+                                в подписях пользователей и в карточке
+                                подразделения.
+                            </p>
+                        </div>
+                    </div>
+
+                    <div class="card-body">
+
+                        <form th:action="@{/admin/structure/services}"
+                              method="post"
+                              class="structure-form">
+
+                            <input th:if="${_csrf != null}"
+                                   type="hidden"
+                                   th:name="${_csrf.parameterName}"
+                                   th:value="${_csrf.token}">
+
+                            <div class="form-grid">
+
+                                <div class="field">
+
+                                    <label for="serviceCode">
+                                        Код службы
+                                    </label>
+
+                                    <input type="text"
+                                           id="serviceCode"
+                                           name="code"
+                                           maxlength="20"
+                                           placeholder="СДП"
+                                           required>
+                                </div>
+
+                                <div class="field">
+
+                                    <label for="serviceName">
+                                        Название службы
+                                    </label>
+
+                                    <input type="text"
+                                           id="serviceName"
+                                           name="name"
+                                           maxlength="255"
+                                           placeholder="Служба директора по производству"
+                                           required>
+                                </div>
+                            </div>
+
+                            <div class="form-actions">
+
+                                <button type="submit"
+                                        class="btn primary">
+                                    Создать службу
+                                </button>
+                            </div>
+                        </form>
+
+                        <div class="table-wrap structure-table">
+
+                            <table>
+                                <thead>
+                                <tr>
+                                    <th>Код</th>
+                                    <th>Название</th>
+                                    <th>Состояние</th>
+                                    <th></th>
+                                </tr>
+                                </thead>
+
+                                <tbody>
+                                <tr th:each="service : ${services}">
+
+                                    <td th:text="${service.code}">
+                                        СДП
+                                    </td>
+
+                                    <td th:text="${service.name}">
+                                        Служба директора по производству
+                                    </td>
+
+                                    <td>
+                                        <span class="badge"
+                                              th:classappend="${!service.active}
+                                                  ? ' badge-warn' : ''"
+                                              th:text="${service.active
+                                                  ? 'Активна' : 'Неактивна'}">
+                                            Активна
+                                        </span>
+                                    </td>
+
+                                    <td>
+                                        <form th:action="@{/admin/structure/services/{id}/toggle(
+                                              id=${service.id})}"
+                                              method="post">
+
+                                            <input th:if="${_csrf != null}"
+                                                   type="hidden"
+                                                   th:name="${_csrf.parameterName}"
+                                                   th:value="${_csrf.token}">
+
+                                            <button type="submit"
+                                                    class="btn secondary compact"
+                                                    th:text="${service.active
+                                                        ? 'Снять с работы'
+                                                        : 'Вернуть в работу'}">
+                                                Снять с работы
+                                            </button>
+                                        </form>
+                                    </td>
+                                </tr>
+
+                                <tr th:if="${#lists.isEmpty(services)}">
+                                    <td colspan="4">
+                                        Служб пока нет
+                                    </td>
+                                </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- =================================================
+                     ОТДЕЛЫ
+                     ================================================= -->
+                <section class="card">
+
+                    <div class="card-head">
+
+                        <div>
+
+                            <h2>Отделы</h2>
+
+                            <p>
+                                Отдел обязательно привязывается к службе.
+                                Если названия отделов совпадают, в
+                                подписи указывается служба в скобках.
+                            </p>
+                        </div>
+                    </div>
+
+                    <div class="card-body">
+
+                        <form th:action="@{/admin/structure/units}"
+                              method="post"
+                              class="structure-form">
+
+                            <input th:if="${_csrf != null}"
+                                   type="hidden"
+                                   th:name="${_csrf.parameterName}"
+                                   th:value="${_csrf.token}">
+
+                            <div class="form-grid">
+
+                                <div class="field">
+
+                                    <label for="unitCode">
+                                        Код отдела
+                                    </label>
+
+                                    <input type="text"
+                                           id="unitCode"
+                                           name="code"
+                                           maxlength="50"
+                                           placeholder="ASSEMBLY_SHOP"
+                                           required>
+                                </div>
+
+                                <div class="field">
+
+                                    <label for="unitName">
+                                        Название отдела
+                                    </label>
+
+                                    <input type="text"
+                                           id="unitName"
+                                           name="name"
+                                           maxlength="255"
+                                           placeholder="Цех сборки"
+                                           required>
+                                </div>
+
+                                <div class="field span-2">
+
+                                    <label for="unitService">
+                                        Служба
+                                    </label>
+
+                                    <select id="unitService"
+                                            name="serviceId"
+                                            required>
+
+                                        <option value="">
+                                            Выберите службу
+                                        </option>
+
+                                        <option th:each="service : ${services}"
+                                                th:if="${service.active}"
+                                                th:value="${service.id}"
+                                                th:text="|${service.code} — ${service.name}|">
+                                        </option>
+                                    </select>
+                                </div>
+                            </div>
+
+                            <div class="form-actions">
+
+                                <button type="submit"
+                                        class="btn primary">
+                                    Создать отдел
+                                </button>
+                            </div>
+                        </form>
+
+                        <div class="table-wrap structure-table">
+
+                            <table>
+                                <thead>
+                                <tr>
+                                    <th>Код</th>
+                                    <th>Отдел</th>
+                                    <th>Служба</th>
+                                    <th>Состояние</th>
+                                    <th></th>
+                                </tr>
+                                </thead>
+
+                                <tbody>
+                                <tr th:each="unit : ${units}">
+
+                                    <td th:text="${unit.code}">
+                                        ASSEMBLY_SHOP
+                                    </td>
+
+                                    <td th:text="${unit.name}">
+                                        Цех сборки
+                                    </td>
+
+                                    <td th:text="${unit.service.code
+                                        + ' — ' + unit.service.name}">
+                                        СДП — Служба директора по производству
+                                    </td>
+
+                                    <td>
+                                        <span class="badge"
+                                              th:classappend="${!unit.active}
+                                                  ? ' badge-warn' : ''"
+                                              th:text="${unit.active
+                                                  ? 'Активен' : 'Неактивен'}">
+                                            Активен
+                                        </span>
+                                    </td>
+
+                                    <td>
+                                        <form th:action="@{/admin/structure/units/{id}/toggle(
+                                              id=${unit.id})}"
+                                              method="post">
+
+                                            <input th:if="${_csrf != null}"
+                                                   type="hidden"
+                                                   th:name="${_csrf.parameterName}"
+                                                   th:value="${_csrf.token}">
+
+                                            <button type="submit"
+                                                    class="btn secondary compact"
+                                                    th:text="${unit.active
+                                                        ? 'Снять с работы'
+                                                        : 'Вернуть в работу'}">
+                                                Снять с работы
+                                            </button>
+                                        </form>
+                                    </td>
+                                </tr>
+
+                                <tr th:if="${#lists.isEmpty(units)}">
+                                    <td colspan="5">
+                                        Отделов пока нет
+                                    </td>
+                                </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </section>
+            </div>
+
+        </div>
+    </main>
+</div>
+
+<th:block th:replace="~{admin/fragments/layout
+        :: commonScripts}">
+</th:block>
+
+</body>
+</html>

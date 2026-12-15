@@ -41,6 +41,7 @@ class OrderSchedulingServiceDagAndResultTest {
     @Mock private EmployeeAbsenceRepository employeeAbsenceRepository;
     @Mock private HolidayDayRepository holidayDayRepository;
     @Mock private OrderPriorityService orderPriorityService;
+    @Mock private UserRepository userRepository;
 
     private OrderSchedulingService service;
 
@@ -55,7 +56,8 @@ class OrderSchedulingServiceDagAndResultTest {
                 staffBindingRepository,
                 employeeAbsenceRepository,
                 holidayDayRepository,
-                orderPriorityService
+                orderPriorityService,
+                userRepository
         );
     }
 

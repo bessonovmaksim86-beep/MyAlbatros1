@@ -9,6 +9,7 @@ public record AdminUserView(
         String organizationUnit,
         String roleUser,
         String roleName,
+        String customRoleName,
         boolean active
 ) {
 }

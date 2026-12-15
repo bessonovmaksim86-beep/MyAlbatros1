@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="ru"
+      xmlns:th="http://www.thymeleaf.org">
+
+<head>
+    <meta charset="UTF-8">
+
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1">
+
+    <title>Привязка пользователя</title>
+
+    <link rel="stylesheet"
+          th:href="@{/technology/css/technology.css}">
+
+    <link rel="stylesheet"
+          th:href="@{/technology/css/common.css}">
+
+    <link rel="stylesheet"
+          th:href="@{/admin/css/admin.css}">
+</head>
+
+<body>
+
+<div class="app-shell">
+
+    <aside th:replace="~{admin/fragments/layout
+            :: sidebar('users')}">
+    </aside>
+
+    <main class="main">
+
+        <header th:replace="~{admin/fragments/layout
+                :: topbar}">
+        </header>
+
+        <div class="page-content admin-page">
+
+            <div class="page-head">
+
+                <div>
+
+                    <h1>Привязка пользователя</h1>
+
+                    <p>
+                        Служба, отдел, тип пользователя и роль интерфейса.
+                        Основная роль не меняется — от неё зависят права
+                        и история.
+                    </p>
+                </div>
+
+                <a class="btn secondary"
+                   th:href="@{/admin/users}">
+                    К списку
+                </a>
+            </div>
+
+            <section class="card">
+
+                <div class="card-head">
+
+                    <div>
+
+                        <h2 th:text="${editUser.fullName != null
+                            ? editUser.fullName
+                            : editUser.username}">
+                        </h2>
+
+                        <p>
+                            Логин:
+                            <code th:text="${editUser.username}"></code>,
+                            основная роль:
+                            <strong th:text="${editUser.role.displayName}">
+                            </strong>
+                        </p>
+                    </div>
+                </div>
+
+                <div class="card-body">
+
+                    <form th:action="@{/admin/users/{id}/update(id=${editUser.id})}"
+                          method="post">
+
+                        <input th:if="${_csrf != null}"
+                               type="hidden"
+                               th:name="${_csrf.parameterName}"
+                               th:value="${_csrf.token}">
+
+                        <div class="form-grid">
+
+                            <div class="field">
+
+                                <label for="editServiceSelect">
+                                    Служба
+                                </label>
+
+                                <select id="editServiceSelect"
+                                        name="serviceId">
+
+                                    <option value="">
+                                        Не назначена
+                                    </option>
+
+                                    <option th:each="service : ${services}"
+                                            th:value="${service.id}"
+                                            th:selected="${editUser.service != null
+                                                and editUser.service.id == service.id}"
+                                            th:text="|${service.code}: ${service.name}|">
+                                    </option>
+                                </select>
+                            </div>
+
+                            <div class="field">
+
+                                <label for="editUnitSelect">
+                                    Цех/отдел
+                                </label>
+
+                                <select id="editUnitSelect"
+                                        name="organizationUnitId">
+
+                                    <option value="">
+                                        Не назначен
+                                    </option>
+
+                                    <option th:each="unit : ${organizationUnits}"
+                                            th:value="${unit.id}"
+                                            th:attr="data-service-id=${unit.service.id}"
+                                            th:selected="${editUser.organizationUnit != null
+                                                and editUser.organizationUnit.id == unit.id}"
+                                            th:text="|${unit.service.code}: ${unit.name}|">
+                                    </option>
+                                </select>
+                            </div>
+
+                            <div class="field">
+
+                                <label for="editRoleUserSelect">
+                                    Тип пользователя
+                                </label>
+
+                                <select id="editRoleUserSelect"
+                                        name="roleUser">
+
+                                    <option value="">
+                                        Не указан
+                                    </option>
+
+                                    <option th:each="type : ${userTypes}"
+                                            th:value="${type.name()}"
+                                            th:selected="${editUser.roleUser != null
+                                                and editUser.roleUser.name() == type.name()}"
+                                            th:text="${type.displayName}">
+                                    </option>
+                                </select>
+                            </div>
+
+                            <div class="field">
+
+                                <label for="editCustomRoleSelect">
+                                    Роль интерфейса (меню)
+                                </label>
+
+                                <select id="editCustomRoleSelect"
+                                        name="customRoleId"
+                                        th:attr="data-base-role=${editUser.role.name()}">
+
+                                    <option value="">
+                                        Стандартное меню роли
+                                    </option>
+
+                                    <option th:each="customRole : ${customRoles}"
+                                            th:value="${customRole.id}"
+                                            th:attr="data-base-role=${customRole.baseRole.name()}"
+                                            th:selected="${editUser.customRole != null
+                                                and editUser.customRole.id == customRole.id}"
+                                            th:text="|${customRole.name} (база: ${customRole.baseRole.displayName})|">
+                                    </option>
+                                </select>
+
+                                <small class="field-hint">
+                                    Необязательно. Меню из раздела
+                                    «Работа с интерфейсами» для этой роли.
+                                </small>
+                            </div>
+                        </div>
+
+                        <div class="form-actions">
+
+                            <button type="submit"
+                                    class="btn primary">
+                                Сохранить привязку
+                            </button>
+
+                            <a class="btn secondary"
+                               th:href="@{/admin/users}">
+                                Отмена
+                            </a>
+                        </div>
+                    </form>
+                </div>
+            </section>
+        </div>
+    </main>
+</div>
+
+<script>
+    (function () {
+        const serviceSelect =
+            document.getElementById("editServiceSelect");
+
+        const unitSelect =
+            document.getElementById("editUnitSelect");
+
+        const customRoleSelect =
+            document.getElementById("editCustomRoleSelect");
+
+        function filterCustomRoles() {
+            if (!customRoleSelect) {
+                return;
+            }
+
+            const baseRole =
+                customRoleSelect.dataset.baseRole || "";
+
+            Array.from(customRoleSelect.options)
+                .forEach(function (option) {
+                    if (!option.value) {
+                        option.hidden = false;
+                        option.disabled = false;
+                        return;
+                    }
+
+                    const optionBaseRole =
+                        option.dataset.baseRole || "";
+
+                    const isAvailable =
+                        optionBaseRole === baseRole;
+
+                    option.hidden = !isAvailable;
+                    option.disabled = !isAvailable;
+                });
+        }
+
+        function filterUnits() {
+            if (!serviceSelect || !unitSelect) {
+                return;
+            }
+
+            const serviceId = serviceSelect.value;
+
+            Array.from(unitSelect.options)
+                .forEach(function (option) {
+                    if (!option.value) {
+                        option.hidden = false;
+                        option.disabled = false;
+                        return;
+                    }
+
+                    const unitServiceId =
+                        option.dataset.serviceId || "";
+
+                    const isAvailable =
+                        serviceId === ""
+                        || unitServiceId === serviceId;
+
+                    option.hidden = !isAvailable;
+                    option.disabled = !isAvailable;
+                });
+
+            const selectedOption =
+                unitSelect.options[unitSelect.selectedIndex];
+
+            if (
+                selectedOption
+                && selectedOption.value
+                && selectedOption.dataset.serviceId !== serviceId
+            ) {
+                unitSelect.value = "";
+            }
+        }
+
+        if (serviceSelect) {
+            serviceSelect.addEventListener(
+                    "change",
+                    filterUnits
+            );
+        }
+
+        filterUnits();
+        filterCustomRoles();
+    })();
+</script>
+
+</body>
+</html>

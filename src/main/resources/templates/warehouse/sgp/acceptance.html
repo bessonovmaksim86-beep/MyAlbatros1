@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="ru"
+      xmlns:th="http://www.thymeleaf.org">
+
+<head>
+    <meta charset="UTF-8">
+
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1">
+
+    <title>Приёмка на склад ГП</title>
+
+    <link rel="stylesheet"
+          th:href="@{/technology/css/technology.css}">
+
+    <link rel="stylesheet"
+          th:href="@{/technology/css/common.css}">
+
+    <link rel="stylesheet"
+          th:href="@{/warehouse/css/warehouse.css}">
+</head>
+
+<body>
+
+<div class="app-shell">
+
+    <aside th:replace="~{warehouse/fragments/layout
+            :: sidebar('sgp-acceptance')}">
+    </aside>
+
+    <main class="main">
+
+        <header th:replace="~{warehouse/fragments/layout
+                :: topbar}">
+        </header>
+
+        <div class="page-content warehouse-page">
+
+            <div class="page-head">
+
+                <div class="page-title">
+
+                    <h1>Приёмка на склад ГП</h1>
+
+                    <p>
+                        Готовые изделия (датчики и системы), дошедшие до конца
+                        маршрута и ожидающие приёмки складом готовой продукции.
+                        После приёмки изделие считается принятым на склад и
+                        может быть выдано в состав заказ-наряда покупателя или
+                        под систему
+                    </p>
+
+                </div>
+
+                <div class="page-head-actions">
+
+                    <a class="btn secondary"
+                       th:href="@{/warehouse/sgp/stock}">
+                        Позиции на складе
+                    </a>
+
+                    <a class="btn secondary"
+                       th:href="@{/warehouse/sgp/transfer}">
+                        Перемещение на СГП
+                    </a>
+
+                </div>
+            </div>
+
+            <div class="alert success"
+                 th:if="${successMessage}"
+                 th:text="${successMessage}">
+            </div>
+
+            <div class="alert danger"
+                 th:if="${errorMessage}"
+                 th:text="${errorMessage}">
+            </div>
+
+            <div th:replace="~{fragments/sgp-flow :: panel('acceptance')}">
+            </div>
+
+            <section class="card">
+
+                <div class="card-head">
+
+                    <div>
+
+                        <h2>Строки к приёмке</h2>
+
+                        <small>
+                            Строка — одно готовое изделие, дошедшее до операции
+                            приёмки на склад. Проведите приёмку — изделие будет
+                            принято складом готовой продукции
+                        </small>
+
+                    </div>
+
+                </div>
+
+                <div class="card-body">
+
+                    <div class="alert danger"
+                         th:if="${rows == null or #lists.isEmpty(rows)}">
+
+                        <p>
+                            Нет строк, ожидающих приёмки на склад ГП. Изделия
+                            появляются в этом перечне, когда доходят до операции
+                            «Приёмка на склад» в своём маршруте
+                        </p>
+
+                    </div>
+
+                    <div th:unless="${rows == null or #lists.isEmpty(rows)}"
+                         class="table-wrap">
+
+                        <table class="data-table warehouse-batch-table warehouse-stock-table">
+
+                            <thead>
+
+                            <tr>
+                                <th>Дата плана</th>
+                                <th>Заказ</th>
+                                <th>Изделие</th>
+                                <th>Номер</th>
+                                <th>Операция</th>
+                                <th></th>
+                            </tr>
+
+                            </thead>
+
+                            <tbody>
+
+                            <tr th:each="row : ${rows}">
+
+                                <td th:text="${row.plannedDateLabel}">
+                                    15.12.2026
+                                </td>
+
+                                <td>
+                                    <span th:if="${row.customerOrderNumber != null and !row.customerOrderNumber.isEmpty()}"
+                                          th:text="${row.customerOrderNumber}">
+                                        ЗП-001
+                                    </span>
+                                    <span th:unless="${row.customerOrderNumber != null and !row.customerOrderNumber.isEmpty()}"
+                                          th:text="${row.productionOrderNumber}">
+                                        ЗНП-001
+                                    </span>
+                                </td>
+
+                                <td th:text="${row.productName}">
+                                    Прибор ЯПР56М
+                                </td>
+
+                                <td class="warehouse-number-cell">
+                                    <span class="mono" th:text="${row.serialNumber}">
+                                        512700022
+                                    </span>
+                                </td>
+
+                                <td th:text="${row.operationName}">
+                                    Приёмка на склад
+                                </td>
+
+                                <td>
+                                    <form method="post"
+                                          th:action="@{/warehouse/sgp/acceptance/{rowId}(rowId=${row.rowId})}"
+                                          style="display: inline;">
+
+                                        <input th:if="${_csrf != null}"
+                                               type="hidden"
+                                               th:name="${_csrf.parameterName}"
+                                               th:value="${_csrf.token}">
+
+                                        <button type="submit" class="btn primary">
+                                            Принять
+                                        </button>
+
+                                    </form>
+                                </td>
+
+                            </tr>
+
+                            </tbody>
+                        </table>
+
+                    </div>
+
+                </div>
+            </section>
+
+        </div>
+    </main>
+</div>
+
+<th:block th:replace="~{warehouse/fragments/layout
+        :: commonScripts}">
+</th:block>
+
+</body>
+</html>

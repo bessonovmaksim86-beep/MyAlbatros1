@@ -115,19 +115,34 @@ class WorkshopDistributionServicePolicyTest {
             Role.SK_GENERAL
     );
 
-    /** Бюро контроля и служба качества: работу берут из перечня подразделения. */
+    /**
+     * Склады, бюро контроля, отдел метрологии и служба качества:
+     * работу берут из перечня подразделения, обе роли каждого.
+     */
     private static final Set<Role> EXPECTED_UNIT_POOLS = EnumSet.of(
+            Role.OMTSIK_EXECUTOR,
+            Role.OMTSIK_MASTER,
+            Role.OMTSIK_С_EXECUTOR,
+            Role.OMTSIK_С_MASTER,
+            Role.SGP_EXECUTOR,
+            Role.SGP_MASTER,
             Role.BVK_EXECUTOR,
             Role.BVK_MASTER,
             Role.BTK_EXECUTOR,
             Role.BTK_MASTER,
+            Role.SGM_MASTER,
             Role.SK_GENERAL
     );
 
     /** Руководящие роли без собственной очереди распределения. */
     private static final Set<Role> EXPECTED_NO_DISTRIBUTION = EnumSet.of(
+            Role.OMTSIK_MASTER,
+            Role.OMTSIK_С_MASTER,
+            Role.SGP_MASTER,
             Role.BVK_MASTER,
-            Role.BTK_MASTER
+            Role.BTK_MASTER,
+            Role.SGM_MASTER,
+            Role.SK_GENERAL
     );
 
     @Nested
@@ -187,16 +202,31 @@ class WorkshopDistributionServicePolicyTest {
         }
 
         @Test
-        @DisplayName("руководителю службы качества раздел открыт")
-        void qualityHeadKeepsSection() {
+        @DisplayName("руководителю службы качества раздел закрыт: он тоже в пуле")
+        void qualityHeadHasNoSection() {
             /*
-             * Он входит в пул подразделения наравне с бюро, но отсекать
-             * ему раздел нельзя: службу качества в бюро не превращают.
-             * Это самое тонкое место набора — его легко «починить»
-             * неверно.
+             * Служба качества — тот же пул подразделения, что и бюро:
+             * начальник службы входит в него наравне с сотрудниками,
+             * поэтому и пункта «Распределение работ» у него нет.
              */
             assertTrue(service.isUnitPool(user(Role.SK_GENERAL)));
-            assertTrue(service.canDistribute(user(Role.SK_GENERAL)));
+            assertFalse(service.canDistribute(user(Role.SK_GENERAL)));
+        }
+
+        @Test
+        @DisplayName("руководителям складов и метрологии раздел закрыт")
+        void warehouseAndMetrologyHeadsExcluded() {
+            assertTrue(service.isSupervisor(user(Role.OMTSIK_MASTER)));
+            assertFalse(service.canDistribute(user(Role.OMTSIK_MASTER)));
+
+            assertTrue(service.isSupervisor(user(Role.OMTSIK_С_MASTER)));
+            assertFalse(service.canDistribute(user(Role.OMTSIK_С_MASTER)));
+
+            assertTrue(service.isSupervisor(user(Role.SGP_MASTER)));
+            assertFalse(service.canDistribute(user(Role.SGP_MASTER)));
+
+            assertTrue(service.isSupervisor(user(Role.SGM_MASTER)));
+            assertFalse(service.canDistribute(user(Role.SGM_MASTER)));
         }
 
         @Test
@@ -225,7 +255,28 @@ class WorkshopDistributionServicePolicyTest {
         @DisplayName("мастеру цеха пул не принадлежит: у него очередь закрепления")
         void workshopMasterIsNotPool() {
             assertFalse(service.isUnitPool(user(Role.SDP_SA_MASTER)));
-            assertFalse(service.isUnitPool(user(Role.SGP_MASTER)));
+            assertFalse(service.isUnitPool(user(Role.DISPATCHER)));
+        }
+
+        @Test
+        @DisplayName("коды подразделений пула распознаются без учёта регистра")
+        void unitCodes() {
+            assertTrue(WorkshopDistributionPolicy.isUnitPoolUnit(
+                    "ASSEMBLY_WAREHOUSE"));
+            assertTrue(WorkshopDistributionPolicy.isUnitPoolUnit(
+                    "semi_finished_product_warehouse"));
+            assertTrue(WorkshopDistributionPolicy.isUnitPoolUnit(
+                    "FINISHED_PRODUCT_WAREHOUS"));
+            assertTrue(WorkshopDistributionPolicy.isUnitPoolUnit(
+                    "Input Control Bureau"));
+            assertTrue(WorkshopDistributionPolicy.isUnitPoolUnit(
+                    "TECHNICAL_CONTROL_DEPARTMENT"));
+            assertTrue(WorkshopDistributionPolicy.isUnitPoolUnit(
+                    "METROLOGY_DEPARTMENT"));
+
+            assertFalse(WorkshopDistributionPolicy.isUnitPoolUnit(
+                    "WORKSHOP_ASSEMBLY"));
+            assertFalse(WorkshopDistributionPolicy.isUnitPoolUnit(null));
         }
 
         @Test

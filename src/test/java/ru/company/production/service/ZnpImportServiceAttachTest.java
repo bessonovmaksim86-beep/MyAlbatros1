@@ -351,61 +351,81 @@ class ZnpImportServiceAttachTest {
         }
 
         /**
-         * Система в дереве занимает заказ, но не комплектовочную
-         * операцию датчика: она комплектуется приборами своей
-         * операцией, и в маршруте датчика её нет.
+         * Операции маршрута датчика занимают только комплектующие:
+         * система и сам датчик операций не берут.
          *
-         * Отсюда правило «ЗНП = операции ТП датчика + 1». Пока система
-         * считалась ещё и операцией, привязка отказывала на верном
-         * дереве: три заказа против двух свободных операций.
+         * Система комплектуется приборами своей отдельной операцией, а
+         * маршрут датчика и есть список его операций — датчик в нём
+         * потребитель, а не работа. Отсюда правило «ЗНП = операции ТП
+         * датчика + 2»: пять заказов дерева ложатся в три операции.
+         *
+         * Пока датчик считался ещё и операцией, привязка отказывала на
+         * верном дереве.
          */
         @Test
-        @DisplayName("дерево с системой влезает в операции датчика")
-        void systemDoesNotTakeKittingOperation() {
+        @DisplayName("система и датчик не занимают операций датчика")
+        void systemAndSensorDoNotTakeKittingOperations() {
             ZnpImportRow system = row(1L, "0000009193", BigDecimal.ONE);
             ZnpImportRow sensor = row(2L, "0000009194", BigDecimal.ONE);
             ZnpImportRow element = row(3L, "0000009195", BigDecimal.ONE);
+            ZnpImportRow second = row(4L, "0000009196", BigDecimal.ONE);
+            ZnpImportRow third = row(5L, "0000009197", BigDecimal.ONE);
 
             system.setProductLabel(
                     "Измеритель температуры многоканальный ДТМ3 Исполнение 0");
             sensor.setProductLabel(
                     "Измеритель температуры многоточечный ДТМ3-10");
             element.setProductLabel("Элемент чувствительный в сборе");
+            second.setProductLabel("Элемент чувствительный в сборе");
+            third.setProductLabel("Элемент чувствительный в сборе");
 
             sensor.setParentRow(system);
             element.setParentRow(sensor);
+            second.setParentRow(sensor);
+            third.setParentRow(sensor);
 
             when(importRowRepository.findById(1L))
                     .thenReturn(Optional.of(system));
             when(importRowRepository.findByStatusOrdered(ZnpImportStatus.PENDING))
-                    .thenReturn(List.of(system, sensor, element));
+                    .thenReturn(
+                            List.of(system, sensor, element, second, third)
+                    );
 
             stubKittingTarget();
 
-            serialHasFreeOperations(operation1, operation2);
+            serialHasFreeOperations(operation1, operation2, operation3);
 
             service.attachToRelease(
                     1L, release.getId(), serial.getId(), null
             );
 
             assertEquals(ZnpImportStatus.DONE, system.getStatus());
-            assertEquals(ZnpImportStatus.DONE, element.getStatus());
 
             ArgumentCaptor<ProductionOrder> orders =
                     ArgumentCaptor.forClass(ProductionOrder.class);
 
-            verify(productionOrderRepository, times(3))
+            verify(productionOrderRepository, times(5))
                     .save(orders.capture());
 
-            assertEquals("0000009193", orders.getAllValues().get(0).getNumber());
+            List<ProductionOrder> saved = orders.getAllValues();
+
+            assertEquals("0000009193", saved.get(0).getNumber());
             assertNull(
-                    orders.getAllValues().get(0).getProductionOperation(),
+                    saved.get(0).getProductionOperation(),
                     "система не берёт операцию из маршрута датчика"
             );
-            assertNotNull(
-                    orders.getAllValues().get(1).getProductionOperation(),
-                    "датчик занимает первую свободную операцию"
+            assertEquals("0000009194", saved.get(1).getNumber());
+            assertNull(
+                    saved.get(1).getProductionOperation(),
+                    "датчик — потребитель операций, а не операция"
             );
+
+            for (int index = 2; index < saved.size(); index++) {
+                assertNotNull(
+                        saved.get(index).getProductionOperation(),
+                        "комплектующее занимает операцию датчика"
+                );
+            }
         }
 
         /**

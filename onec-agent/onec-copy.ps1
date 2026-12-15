@@ -73,6 +73,23 @@ public static class OneCAgentWin32
     public static extern bool IsIconic(IntPtr hWnd);
 
     [DllImport("user32.dll")]
+    public static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    public static extern bool BringWindowToTop(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    public static extern uint GetWindowThreadProcessId(
+        IntPtr hWnd, out uint processId);
+
+    [DllImport("user32.dll")]
+    public static extern bool AttachThreadInput(
+        uint idAttach, uint idAttachTo, bool fAttach);
+
+    [DllImport("kernel32.dll")]
+    public static extern uint GetCurrentThreadId();
+
+    [DllImport("user32.dll")]
     public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
 
     [DllImport("user32.dll")]
@@ -157,7 +174,7 @@ public static class OneCAgentWin32
     public const ushort VK_UP = 0x26;
     public const ushort VK_F10 = 0x79;
 
-    /** Нажатие и отпускание клавиши по её виртуальному коду. */
+    /* A tap of a virtual key: press and release. */
     public static void SendKey(ushort virtualKey)
     {
         INPUT down = new INPUT();
@@ -170,7 +187,7 @@ public static class OneCAgentWin32
         SendInput(2, new INPUT[] { down, up }, Marshal.SizeOf(typeof(INPUT)));
     }
 
-    /** Ввод одного символа, независимо от раскладки клавиатуры. */
+    /* One character, whatever the keyboard layout is. */
     public static void SendUnicodeChar(char character)
     {
         INPUT down = new INPUT();
@@ -182,6 +199,64 @@ public static class OneCAgentWin32
         up.data.ki.dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP;
 
         SendInput(2, new INPUT[] { down, up }, Marshal.SizeOf(typeof(INPUT)));
+    }
+
+    /*
+     * Windows refuses SetForegroundWindow from a background process: the
+     * taskbar button of the window flashes instead and the focus stays
+     * where it was. That is exactly the "1C blinks but nothing is typed
+     * into it" symptom, and every keystroke then goes to the wrong
+     * window.
+     *
+     * Attaching the input queues of the calling thread and of the thread
+     * that owns the foreground window lifts the restriction, so the call
+     * is made in two steps and the result is checked against
+     * GetForegroundWindow rather than trusted.
+     */
+    public static bool ForceForeground(IntPtr hWnd)
+    {
+        if (GetForegroundWindow() == hWnd) { return true; }
+
+        uint owner;
+
+        uint foregroundThread = GetWindowThreadProcessId(
+            GetForegroundWindow(), out owner);
+        uint targetThread = GetWindowThreadProcessId(hWnd, out owner);
+        uint ownThread = GetCurrentThreadId();
+
+        bool attachedForeground = false;
+        bool attachedTarget = false;
+
+        if (foregroundThread != 0 && foregroundThread != ownThread)
+        {
+            attachedForeground = AttachThreadInput(
+                ownThread, foregroundThread, true);
+        }
+
+        if (targetThread != 0 && targetThread != ownThread)
+        {
+            attachedTarget = AttachThreadInput(ownThread, targetThread, true);
+        }
+
+        try
+        {
+            BringWindowToTop(hWnd);
+            SetForegroundWindow(hWnd);
+
+            return GetForegroundWindow() == hWnd;
+        }
+        finally
+        {
+            if (attachedTarget)
+            {
+                AttachThreadInput(ownThread, targetThread, false);
+            }
+
+            if (attachedForeground)
+            {
+                AttachThreadInput(ownThread, foregroundThread, false);
+            }
+        }
     }
 
     public const uint MOUSEEVENTF_LEFTDOWN = 0x0002;
@@ -697,8 +772,25 @@ function Focus-Window([IntPtr]$handle) {
         Start-Sleep -Milliseconds 300
     }
 
-    [void][OneCAgentWin32]::SetForegroundWindow($handle)
+    # A plain SetForegroundWindow is refused by Windows for a background
+    # process: the window flashes and keeps its focus, so the keystrokes
+    # reach the window the user was working in. ForceForeground lifts
+    # the restriction, and a second attempt is made after the window is
+    # restored from a minimized state.
+    if (-not [OneCAgentWin32]::ForceForeground($handle)) {
+        [void][OneCAgentWin32]::ShowWindow($handle, 9)
+        Start-Sleep -Milliseconds 300
+        [void][OneCAgentWin32]::ForceForeground($handle)
+    }
+
     Start-Sleep -Milliseconds 250
+}
+
+function Test-Foreground([IntPtr]$handle) {
+    # Whether 1C really is the active window. Keystrokes are only sent
+    # when it is: otherwise they are typed into whatever the user has in
+    # the foreground.
+    return ([OneCAgentWin32]::GetForegroundWindow() -eq $handle)
 }
 
 function Send-VirtualKey([uint16]$key, [int]$times = 1) {
@@ -756,6 +848,14 @@ function Invoke-KeyboardMenu($target, [string]$menu) {
 
     Focus-Window $target.Handle
     Start-Sleep -Milliseconds 400
+
+    # Nothing is typed before 1C is the active window: a keystroke sent
+    # to a window without the focus goes to whatever the user is working
+    # in, and Alt or a letter there would do something unwanted.
+    if (-not (Test-Foreground $target.Handle)) {
+        Write-Err 'focus_not_acquired' ([string]$target.Pid)
+        exit 0
+    }
 
     # Alt releases the menu bar in Windows applications; F10 does the
     # same in many of them. Both are sent, because 1C builds differ in

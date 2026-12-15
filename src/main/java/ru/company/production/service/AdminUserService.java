@@ -7,6 +7,7 @@ import org.springframework.transaction.annotation.Transactional;
 import ru.company.production.dto.AdminUserView;
 import ru.company.production.dto.CreateUserForm;
 import ru.company.production.entity.*;
+import ru.company.production.repository.CustomRoleRepository;
 import ru.company.production.repository.OrganizationUnitRepository;
 import ru.company.production.repository.ProductionServiceRepository;
 import ru.company.production.repository.UserRepository;
@@ -24,6 +25,8 @@ public class AdminUserService {
     private final OrganizationUnitRepository unitRepository;
 
     private final ProductionServiceRepository serviceRepository;
+
+    private final CustomRoleRepository customRoleRepository;
 
     private final PasswordEncoder passwordEncoder;
     private final PasswordVaultService passwordVaultService;
@@ -70,6 +73,50 @@ public class AdminUserService {
         }
 
         return passwordVaultService.decrypt(ciphertext);
+    }
+
+    @Transactional(readOnly = true)
+    public AppUser findForEdit(Long id) {
+        return userRepository.findWithUnitsById(id)
+                .orElseThrow(() -> new IllegalArgumentException(
+                        "Пользователь не найден"
+                ));
+    }
+
+    /**
+     * Меняет привязку существующего пользователя: службу, отдел, тип и
+     * роль интерфейса. Основная роль не меняется — от неё зависят
+     * история и права, а новая роль заводится отдельно.
+     */
+    @Transactional
+    public AppUser updateAssignment(
+            Long id,
+            Long serviceId,
+            Long organizationUnitId,
+            RoleUser roleUser,
+            Long customRoleId
+    ) {
+        AppUser user = userRepository.findWithUnitsById(id)
+                .orElseThrow(() -> new IllegalArgumentException(
+                        "Пользователь не найден"
+                ));
+
+        if (user.getRole() == Role.ADMIN) {
+            throw new IllegalArgumentException(
+                    "Администратор не привязывается к службе и отделу"
+            );
+        }
+
+        CreateUserForm form = new CreateUserForm();
+        form.setRole(user.getRole());
+        form.setRoleUser(roleUser);
+        form.setServiceId(serviceId);
+        form.setOrganizationUnitId(organizationUnitId);
+        form.setCustomRoleId(customRoleId);
+
+        applyOrganizationData(user, form);
+
+        return userRepository.save(user);
     }
 
     @Transactional
@@ -187,6 +234,9 @@ public class AdminUserService {
                         ? null
                         : user.getRoleUser().getDisplayName(),
                 user.getRole().getDisplayName(),
+                user.getCustomRole() == null
+                        ? null
+                        : user.getCustomRole().getName(),
                 user.isActive()
         );
     }
@@ -212,8 +262,11 @@ public class AdminUserService {
             user.setService(null);
             user.setOrganizationUnit(null);
             user.setRoleUser(null);
+            user.setCustomRole(null);
             return;
         }
+
+        applyCustomRole(user, form);
 
         if (form.getRoleUser() == null) {
             throw new IllegalArgumentException(
@@ -350,6 +403,41 @@ public class AdminUserService {
         user.setService(service);
         user.setOrganizationUnit(unit);
         user.setRoleUser(form.getRoleUser());
+    }
+
+    /**
+     * Необязательная роль из конструктора интерфейсов. Она не меняет
+     * права: базовая роль учётной записи должна совпадать с базовой
+     * ролью новой роли, иначе меню предлагало бы пункты чужого модуля.
+     */
+    private void applyCustomRole(AppUser user, CreateUserForm form) {
+        if (form.getCustomRoleId() == null) {
+            user.setCustomRole(null);
+            return;
+        }
+
+        CustomRole customRole = customRoleRepository
+                .findById(form.getCustomRoleId())
+                .orElseThrow(() -> new IllegalArgumentException(
+                        "Выбранная роль интерфейса не найдена"
+                ));
+
+        if (!customRole.isActive()) {
+            throw new IllegalArgumentException(
+                    "Выбранная роль интерфейса неактивна"
+            );
+        }
+
+        if (customRole.getBaseRole() != form.getRole()) {
+            throw new IllegalArgumentException(
+                    "Роль интерфейса «" + customRole.getName()
+                            + "» относится к базовой роли «"
+                            + customRole.getBaseRole().getDisplayName()
+                            + "»"
+            );
+        }
+
+        user.setCustomRole(customRole);
     }
 
     private boolean isMetrologyService(ProductionService service) {

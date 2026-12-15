@@ -45,6 +45,7 @@
                           sgpActive=${
                               activePage == 'sgp-transfer'
                               or activePage == 'sgp-stock'
+                              or activePage == 'sgp-acceptance'
                               or activePage == 'sgp-issue'
                               or activePage == 'sgp-issue-system'
                           },
@@ -635,6 +636,18 @@
                 </a>
 
                 <a class="warehouse-submenu__item"
+                   th:classappend="${activePage == 'sgp-acceptance'} ? ' is-active' : ''"
+                   th:href="@{/warehouse/sgp/acceptance}"
+                   role="menuitem"
+                   title="Приёмка готовых изделий на склад ГП"
+                      data-help="Приёмка на склад ГП: склад готовой продукции принимает готовые изделия (датчики и системы), дошедшие до конца маршрута.&#10;Как провести:&#10;1) Откройте перечень строк, ожидающих приёмки.&#10;2) Нажмите «Принять» у нужной строки — изделие будет принято на склад.&#10;3) После приёмки изделие может быть выдано в состав заказ-наряда покупателя или под систему.&#10;Строки появляются в перечне, когда изделие доходит до операции «Приёмка на склад» в своём маршруте.">
+
+                    <span class="warehouse-submenu__text">
+                        Приёмка на склад
+                    </span>
+                </a>
+
+                <a class="warehouse-submenu__item"
                    th:classappend="${activePage == 'sgp-issue'} ? ' is-active' : ''"
                    th:href="@{/warehouse/sgp/issue}"
                    role="menuitem"
@@ -849,6 +862,12 @@
     <script th:src="@{/js/notifications.js}"></script>
     <!-- Справка о пунктах меню: окно строится из разметки сайдбара -->
     <script th:src="@{/js/app-help.js}"></script>
+    <!-- Настроенное администратором меню роли (см. /admin/interfaces) -->
+    <script th:if="${roleMenuConfigJson != null}"
+            type="application/json"
+            id="role-menu-config"
+            th:utext="${roleMenuConfigJson}"></script>
+    <script th:src="@{/js/role-menu.js}"></script>
 </th:block>
 
 </body>

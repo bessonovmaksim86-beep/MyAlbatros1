@@ -4,6 +4,7 @@ import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import ru.company.production.entity.AppUser;
 import ru.company.production.entity.Role;
+import ru.company.production.entity.RoleUser;
 
 import java.util.List;
 import java.util.Optional;
@@ -20,14 +21,26 @@ public interface UserRepository extends JpaRepository<AppUser, Long> {
     @EntityGraph(
             attributePaths = {
                     "service",
-                    "organizationUnit"
+                    "organizationUnit",
+                    "customRole"
             }
     )
     Optional<AppUser> findWithUnitsByUsernameIgnoreCase(String username);
 
+    @EntityGraph(
+            attributePaths = {
+                    "service",
+                    "organizationUnit",
+                    "customRole"
+            }
+    )
+    Optional<AppUser> findWithUnitsById(Long id);
+
     boolean existsByUsernameIgnoreCase(String username);
 
     long countByRole(Role role);
+
+    long countByCustomRoleId(Long customRoleId);
 
     /**
      * Активных администраторов: отключённая учётная запись доступ
@@ -43,7 +56,8 @@ public interface UserRepository extends JpaRepository<AppUser, Long> {
     @EntityGraph(
             attributePaths = {
                     "service",
-                    "organizationUnit"
+                    "organizationUnit",
+                    "customRole"
             }
     )
     List<AppUser> findAllByOrderByFullNameAscUsernameAsc();
@@ -91,4 +105,17 @@ public interface UserRepository extends JpaRepository<AppUser, Long> {
      * администратор разом на всех, поэтому выборка без границы цеха.
      */
     List<AppUser> findByActiveTrueOrderByFullNameAscUsernameAsc();
+
+    /*
+     * Действующие руководители службы. Нужны расчёту графика: работу в
+     * подразделениях-пулах (склады, бюро контроля, метрология) выполняет
+     * любой сотрудник отдела, а мощность этапа считается по всем людям
+     * отдела и по руководителю его службы — руководитель службы качества
+     * закрывает operation и БТК, и БВК, поэтому он берётся по службе,
+     * а не по подразделению.
+     */
+    List<AppUser> findByServiceIdAndRoleUserAndActiveTrueOrderByFullNameAscUsernameAsc(
+            Long serviceId,
+            RoleUser roleUser
+    );
 }

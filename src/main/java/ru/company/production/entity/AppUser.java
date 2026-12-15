@@ -84,6 +84,20 @@ public class AppUser {
     @Column(nullable = false, length = 50)
     private Role role;
 
+    /**
+     * Необязательная роль из справочника администратора: права и
+     * модуль остаются у {@link #role}, а боковое меню строится по
+     * настройкам этой роли.
+     */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(
+            name = "custom_role_id",
+            foreignKey = @ForeignKey(
+                    name = "fk_app_user_custom_role"
+            )
+    )
+    private CustomRole customRole;
+
     @Column(nullable = false)
     private boolean active = true;
 

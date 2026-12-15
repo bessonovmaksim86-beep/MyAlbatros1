@@ -159,6 +159,32 @@
                                 </select>
                             </div>
 
+                            <div class="field">
+
+                                <label for="customRoleSelect">
+                                    Роль интерфейса (меню)
+                                </label>
+
+                                <select th:field="*{customRoleId}"
+                                        id="customRoleSelect">
+
+                                    <option value="">
+                                        Стандартное меню роли
+                                    </option>
+
+                                    <option th:each="customRole : ${customRoles}"
+                                            th:value="${customRole.id}"
+                                            th:attr="data-base-role=${customRole.baseRole.name()}"
+                                            th:text="|${customRole.name} (база: ${customRole.baseRole.displayName})|">
+                                    </option>
+                                </select>
+
+                                <small class="field-hint">
+                                    Необязательно. Меню из раздела
+                                    «Работа с интерфейсами» для этой роли.
+                                </small>
+                            </div>
+
                             <div id="orgFields"
                                  class="span-2">
 
@@ -296,6 +322,7 @@
                                 <th>Цех/отдел</th>
                                 <th>Тип пользователя</th>
                                 <th>Роль</th>
+                                <th>Роль интерфейса</th>
                                 <th>Активен</th>
                                 <th>Действие</th>
                             </tr>
@@ -348,6 +375,11 @@
 
                                 <td th:text="${user.roleName}"></td>
 
+                                <td th:text="${user.customRoleName != null
+                                    ? user.customRoleName
+                                    : '—'}">
+                                </td>
+
                                 <td th:text="${user.active ? 'Да' : 'Нет'}"></td>
 
                                 <td>
@@ -360,6 +392,11 @@
                                                th:name="${_csrf.parameterName}"
                                                th:value="${_csrf.token}">
 
+                                        <a class="btn secondary compact"
+                                           th:href="@{/admin/users/{id}/edit(id=${user.id})}">
+                                            Изменить
+                                        </a>
+
                                         <button class="btn danger compact"
                                                 type="submit"
                                                 th:disabled="${!user.active}">
@@ -370,7 +407,7 @@
                             </tr>
 
                             <tr th:if="${#lists.isEmpty(users)}">
-                                <td colspan="11">
+                                <td colspan="12">
                                     Пользователей пока нет
                                 </td>
                             </tr>
@@ -491,6 +528,50 @@
     const orgFields =
         document.getElementById("orgFields");
 
+    const customRoleSelect =
+        document.getElementById("customRoleSelect");
+
+    /*
+     * В списке ролей интерфейса остаются только роли, базой которых
+     * является выбранная основная роль.
+     */
+    function filterCustomRoles() {
+        if (!customRoleSelect || !roleSelect) {
+            return;
+        }
+
+        const selectedRole = roleSelect.value;
+
+        Array.from(customRoleSelect.options)
+            .forEach(function (option) {
+                if (!option.value) {
+                    option.hidden = false;
+                    option.disabled = false;
+                    return;
+                }
+
+                const baseRole = option.dataset.baseRole || "";
+
+                const isAvailable =
+                    selectedRole !== ""
+                    && baseRole === selectedRole;
+
+                option.hidden = !isAvailable;
+                option.disabled = !isAvailable;
+            });
+
+        const selectedOption =
+            customRoleSelect.options[customRoleSelect.selectedIndex];
+
+        if (
+            selectedOption
+            && selectedOption.value
+            && selectedOption.dataset.baseRole !== selectedRole
+        ) {
+            customRoleSelect.value = "";
+        }
+    }
+
     function filterUnits() {
         if (!serviceSelect || !unitSelect) {
             return;
@@ -559,6 +640,7 @@
         }
 
         filterUnits();
+        filterCustomRoles();
     }
 
     if (serviceSelect) {
@@ -571,11 +653,15 @@
     if (roleSelect) {
         roleSelect.addEventListener(
                 "change",
-                toggleOrganizationFields
+                function () {
+                    toggleOrganizationFields();
+                    filterCustomRoles();
+                }
         );
     }
 
     toggleOrganizationFields();
+    filterCustomRoles();
 </script>
 
 <script>

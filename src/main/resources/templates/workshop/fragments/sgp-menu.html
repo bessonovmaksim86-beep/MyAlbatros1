@@ -43,6 +43,23 @@
         </a>
 
         <a class="workshop-navigation__item"
+           th:classappend="${activePage == 'sgp-acceptance'} ? ' is-active' : ''"
+           th:href="@{/warehouse/sgp/acceptance}"
+           title="Приёмка готовых изделий на склад ГП"
+              data-help="Приёмка на склад ГП: склад готовой продукции принимает готовые изделия (датчики и системы), дошедшие до конца маршрута.&#10;Как провести:&#10;1) Откройте перечень строк, ожидающих приёмки.&#10;2) Нажмите «Принять» у нужной строки — изделие будет принято на склад.&#10;3) После приёмки изделие может быть выдано в состав заказ-наряда покупателя или под систему.&#10;Строки появляются в перечне, когда изделие доходит до операции «Приёмка на склад» в своём маршруте.">
+
+            <span class="workshop-navigation__icon">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41L9 16.17Z"/>
+                </svg>
+            </span>
+
+            <span class="workshop-navigation__text">
+                Приёмка на склад
+            </span>
+        </a>
+
+        <a class="workshop-navigation__item"
            th:classappend="${activePage == 'sgp-issue'} ? ' is-active' : ''"
            th:href="@{/warehouse/sgp/issue}"
            title="Выдача позиций склада ГП в состав заказ-наряда покупателя"
