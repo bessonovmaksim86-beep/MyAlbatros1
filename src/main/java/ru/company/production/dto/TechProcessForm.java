@@ -145,6 +145,23 @@ public class TechProcessForm {
         private Long cellClassifierId;
 
         /*
+         * Адрес папки — для параметра типа FILES (V124). Технолог
+         * указывает, куда исполнитель скидывает файлы; приложение
+         * создаёт в этой папке подпапку с номером изделия.
+         */
+        @Size(
+                max = 1024,
+                message = "Адрес папки не должен превышать 1024 символа"
+        )
+        private String fileFolderPath;
+
+        /*
+         * Количество файлов — для параметра типа FILES (V124):
+         * сколько файлов должно лежать в папке изделия.
+         */
+        private Integer fileCount;
+
+        /*
          * Отметка «обязательное поле».
          */
         private boolean mandatory;

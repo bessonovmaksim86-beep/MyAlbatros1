@@ -102,6 +102,20 @@ public class ControlParam {
     }
 
     /**
+     * Параметр «Файлы» (V124): исполнитель вносит файлы, а не
+     * значение. Требование задаётся в операции — адрес папки и
+     * количество файлов
+     * ({@link TechProcessOperationControlParam#getFileFolderPath()},
+     * {@link TechProcessOperationControlParam#getFileCount()}),
+     * потому что у разных операций и разные папки с разным числом
+     * документов.
+     */
+    @Transient
+    public boolean isFileMode() {
+        return type == ControlParamType.FILES;
+    }
+
+    /**
      * Требуемый тип привязываемого изделия; null — параметр не
      * привязка.
      *

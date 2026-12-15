@@ -26,6 +26,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -855,37 +856,87 @@ public class ZnpImportService {
     @Transactional(readOnly = true)
     public ReleaseFilter filterReleases(Long rowId, boolean all) {
 
-        List<ProductionOrder> releases =
-                productionOrderRepository.findActiveRoots();
-
         if (all) {
-            return new ReleaseFilter(releases, 0);
+            return new ReleaseFilter(
+                    sortedReleases(productSerialRepository
+                            .findAllActiveForReleaseSelection()),
+                    0
+            );
         }
+
+        List<ProductionOrder> roots =
+                productionOrderRepository.findActiveRoots();
 
         ZnpImportRow root = requirePending(rowId);
 
         ZnpImportProductMatcher.ProductMatch match =
                 kittingTarget(collectTree(root));
 
-        List<ProductionOrder> fitting = new ArrayList<>();
-
-        for (ProductionOrder release : releases) {
-
-            if (productionOrderRepository
-                    .existsActiveChildren(release.getId())) {
-                continue;
-            }
-
-            if (match != null
-                    && match.matched()
-                    && !releaseHasFreeSerial(release, match)) {
-                continue;
-            }
-
-            fitting.add(release);
+        /*
+         * Изделие не расшифровано — сужать список нечем, отдаём все
+         * корни, как и раньше: пробел в классификаторе не имеет права
+         * лишать диспетчера работы.
+         */
+        if (match == null || !match.matched()) {
+            return new ReleaseFilter(roots, 0);
         }
 
-        return new ReleaseFilter(fitting, releases.size() - fitting.size());
+        /*
+         * Иерархия заказов здесь не участвует: берутся все активные
+         * заказы, где есть свободный датчик этого изделия. Выпуск, у
+         * которого уже заведены вложенные ЗНП, тоже остаётся —
+         * комплектовать его дальше можно, и именно так дерево и
+         * привязывается.
+         */
+        List<ProductionOrder> fitting = sortedReleases(
+                productSerialRepository.findOrdersWithFreeSerialOfProduct(
+                        match.classifierId(),
+                        match.sensorCatalogId()
+                )
+        );
+
+        Set<Long> fittingIds = new HashSet<>();
+
+        for (ProductionOrder release : fitting) {
+            fittingIds.add(release.getId());
+        }
+
+        int hidden = 0;
+
+        for (ProductionOrder release : roots) {
+            if (!fittingIds.contains(release.getId())) {
+                hidden++;
+            }
+        }
+
+        return new ReleaseFilter(fitting, hidden);
+    }
+
+    /** Свежие заказы сверху: по дате, затем по номеру. */
+    private static List<ProductionOrder> sortedReleases(
+            List<ProductionOrder> releases) {
+
+        List<ProductionOrder> sorted = new ArrayList<>(releases);
+
+        sorted.sort((left, right) -> {
+
+            Comparator<LocalDate> dates = Comparator.nullsLast(
+                    Comparator.reverseOrder()
+            );
+
+            int byDate = dates.compare(
+                    left.getOrderDate(), right.getOrderDate()
+            );
+
+            if (byDate != 0) {
+                return byDate;
+            }
+
+            return Comparator.nullsLast(Comparator.<String>reverseOrder())
+                    .compare(left.getNumber(), right.getNumber());
+        });
+
+        return sorted;
     }
 
     /**
@@ -952,31 +1003,10 @@ public class ZnpImportService {
     }
 
     /**
-     * Есть ли в выпуске свободный датчик подобранного изделия.
+     * Датчики выпуска, к которому можно привязать дерево заказов.
      *
-     * Свободный — ещё не вошедший ни в один ЗНП: одна комплектовочная
-     * операция впускает один заказ, поэтому занятый номер привязывать
-     * некуда. Заказ, где таких датчиков не осталось, в список не
-     * попадает — следующий шаг показал бы пустоту, а диспетчер прочёл
-     * бы её как ошибку отбора, а не как «изделие уже распределено».
-     */
-    private boolean releaseHasFreeSerial(
-            ProductionOrder release,
-            ZnpImportProductMatcher.ProductMatch match
-    ) {
-        return productSerialRepository.countFreeSerialsOfProduct(
-                release.getId(),
-                match.classifierId(),
-                match.sensorCatalogId()
-        ) > 0;
-    }
-
-    /**
-     * Датчики выпуска, к которым можно привязать дерево заказов.
-     *
-     * Номера, где уже заняты все комплектовочные операции, из списка
-     * исключаются: привязать к такому заказ нельзя, и показывать его в
-     * выборе значило бы заставлять диспетчера натыкаться на ошибку.
+     * Это все комплектовочные операции, из списка
+     * маршрута изделия, ещё не занятые привязанными заказ-комплектующими.
      */
     @Transactional(readOnly = true)
     public List<ProductSerial> availableSerials(Long releaseId, int needed) {
@@ -2130,13 +2160,12 @@ public class ZnpImportService {
             );
         }
 
-        if (!release.isRoot()) {
-            throw new IllegalStateException(
-                    "Заказ «" + release.getNumber()
-                            + "» не является выпуском (ЗП):"
-                            + " выбирайте заказ верхнего уровня"
-            );
-        }
+        /*
+         * Иерархия не важна: датчик может быть выпущен как корневым
+         * заказом, так и вложенным ЗНП — привязка идёт туда, где
+         * серийник этого датчика действительно есть (это проверяет
+         * requireSerial).
+         */
 
         return release;
     }

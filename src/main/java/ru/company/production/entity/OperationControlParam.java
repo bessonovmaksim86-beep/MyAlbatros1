@@ -79,6 +79,22 @@ public class OperationControlParam {
     @Column(name = "completed_at")
     private LocalDateTime completedAt;
 
+    /*
+     * Папка изделия, куда положены файлы (тип FILES, V124).
+     *
+     * Факт хранит не адрес из маршрута, а созданную подпапку: с
+     * номером изделия и суффиксом повторного контроля («_1», «_2»).
+     * По ней файлы можно найти и после правки маршрута.
+     */
+    @Column(name = "file_folder_path", length = 1024)
+    private String fileFolderPath;
+
+    /*
+     * Сколько файлов принято при проведении (тип FILES, V124).
+     */
+    @Column(name = "file_count")
+    private Integer fileCount;
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(
             name = "actual_classifier_id",

@@ -441,8 +441,13 @@ public class TechProcessService {
                     paramRow.setCellClassifierId(
                             param.getCellClassifier().getId()
                     );
-                } else {
+                } else if (!param.getControlParam().isFileMode()) {
                     paramRow.setTextValue(param.getTextValue());
+                }
+
+                if (param.getControlParam().isFileMode()) {
+                    paramRow.setFileFolderPath(param.getFileFolderPath());
+                    paramRow.setFileCount(param.getFileCount());
                 }
 
                 paramRow.setMandatory(param.isMandatory());
@@ -1179,6 +1184,24 @@ public class TechProcessService {
     private static String controlParamValueLabel(
             TechProcessOperationControlParam param
     ) {
+        /*
+         * Параметр «Файлы» (V124): значением служит требование
+         * технолога — адрес папки и число файлов, которые должны в
+         * ней оказаться.
+         */
+        if (param.getControlParam().isFileMode()) {
+            if (param.getFileFolderPath() == null
+                    || param.getFileFolderPath().isBlank()) {
+                return null;
+            }
+
+            return param.getFileFolderPath()
+                    + " — файлов: "
+                    + (param.getFileCount() == null
+                            ? "не задано"
+                            : param.getFileCount());
+        }
+
         if (param.getControlParamValue() != null) {
             return param.getControlParamValue().getValue();
         }
@@ -1662,6 +1685,8 @@ public class TechProcessService {
 
             if (param.isCellMode()) {
                 applyCellOption(controlParam, paramRow, cellOptions);
+            } else if (param.isFileMode()) {
+                applyFileOptions(controlParam, paramRow, operationName, param);
             } else if (param.getType() == ControlParamType.TEXT_INPUT) {
                 String text = paramRow.getTextValue() == null
                         ? ""
@@ -1741,6 +1766,54 @@ public class TechProcessService {
         }
 
         controlParam.setCellClassifier(cell);
+    }
+
+    /*
+     * Параметр «Файлы»: адрес папки и количество файлов (V124).
+     *
+     * Оба требования обязательны: без адреса приложение не знает,
+     * куда положить файлы, а без числа не может проверить полноту
+     * комплекта — «сколько положили, столько и хорошо» пропустило бы
+     * и один файл вместо пяти.
+     */
+    private void applyFileOptions(
+            TechProcessOperationControlParam controlParam,
+            TechProcessForm.ControlParamRow paramRow,
+            String operationName,
+            ControlParam param
+    ) {
+        String folder = paramRow.getFileFolderPath() == null
+                ? ""
+                : paramRow.getFileFolderPath().trim();
+
+        if (folder.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Операция «" + operationName + "», параметр «"
+                            + param.getName() + "»: укажите адрес папки "
+                            + "для файлов"
+            );
+        }
+
+        if (folder.length() > 1024) {
+            throw new IllegalArgumentException(
+                    "Операция «" + operationName + "», параметр «"
+                            + param.getName() + "»: адрес папки не должен "
+                            + "превышать 1024 символа"
+            );
+        }
+
+        Integer count = paramRow.getFileCount();
+
+        if (count == null || count <= 0) {
+            throw new IllegalArgumentException(
+                    "Операция «" + operationName + "», параметр «"
+                            + param.getName() + "»: укажите количество "
+                            + "файлов (не меньше одного)"
+            );
+        }
+
+        controlParam.setFileFolderPath(folder);
+        controlParam.setFileCount(count);
     }
 
     /*

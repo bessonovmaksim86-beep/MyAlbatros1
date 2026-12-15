@@ -215,9 +215,13 @@ public class ProductionOrderService {
      *
      * Операции берутся из базового техпроцесса классификатора серийника,
      * а не из выпуска: именно маршрут изделия-датчика задаёт, в каких
-     * операциях комплектования он участвует. Пустой список означает, что
-     * у серийника нет изделия или изделие не имеет базового маршрута —
-     * диспетчер увидит пустой выбор и поймёт, что маршрут не настроен.
+     * операциях комплектования он участвует. Учитываются ВСЕ
+     * комплектовочные виды — «Комплектовочная» (склад комплектации),
+     * «Комплектование ячеек» и «Комплектование подсборок»: заказ
+     * заводится на каждую такую операцию, и их число задаёт, сколько
+     * ЗНП войдёт в датчик. Пустой список означает, что у серийника нет
+     * изделия или изделие не имеет базового маршрута — диспетчер увидит
+     * пустой выбор и поймёт, что маршрут не настроен.
      */
     @Transactional(readOnly = true)
     public List<Operation> findSerialKittingOperations(Long serialId) {
@@ -239,7 +243,10 @@ public class ProductionOrderService {
                 : techProcessOperationRepository
                 .findBasicProcessKittingByClassifier(
                         serial.getProductClassifier().getId(),
-                        OperationTypeCode.KITTING.name())) {
+                        OperationTypeCode.kittingCodes()
+                                .stream()
+                                .map(Enum::name)
+                                .toList())) {
 
             if (node.getOperation() != null) {
                 operations.add(node.getOperation());
@@ -2468,7 +2475,19 @@ public class ProductionOrderService {
                 ? null
                 : operation.getOperationType().getCode();
 
-        if (!OperationTypeCode.KITTING.name().equals(code)) {
+        /*
+         * Допустимы все комплектовочные виды — «Комплектовочная»,
+         * «Комплектование ячеек» и «Комплектование подсборок»: заказ
+         * заводится на каждую операцию комплектования изделия, и если
+         * проверять только первый вид, ЗНП на ячейки не создать, хотя
+         * операция в маршруте датчика есть.
+         */
+        if (code == null
+                || !OperationTypeCode.kittingCodes()
+                .stream()
+                .map(Enum::name)
+                .anyMatch(code::equals)) {
+
             throw new IllegalArgumentException(
                     "Заказ на производство можно привязать только "
                             + "к комплектовочной операции"

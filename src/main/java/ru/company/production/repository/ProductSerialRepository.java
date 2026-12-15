@@ -11,6 +11,7 @@ import ru.company.production.entity.InputControlType;
 import ru.company.production.entity.ProductSerial;
 import ru.company.production.entity.ProductSerialStatus;
 import ru.company.production.entity.ProductType;
+import ru.company.production.entity.ProductionOrder;
 
 import java.util.Collection;
 import java.util.List;
@@ -811,26 +812,25 @@ public interface ProductSerialRepository
     );
 
     /**
-     * Сколько датчиков подобранного изделия в выпуске ещё свободны.
+     * Заказы, в которых есть свободный датчик подобранного изделия.
      *
-     * Свободен тот, что не вошёл ни в один ЗНП: одна комплектовочная
-     * операция датчика впускает один заказ, поэтому уже привязанный
-     * номер второй раз предлагать нельзя — изделие скомплектовали бы
-     * дважды.
+     * Иерархия заказов не учитывается намеренно: выпуск ищется там,
+     * где датчик действительно есть, — неважно, корневой это заказ
+     * или вложенный ЗНП и есть ли у него уже оформленные комплектующие.
+     * Раньше отбор смотрел только на корни каталога и отбрасывал
+     * заказ с активными детьми, поэтому выпуск, который начали
+     * комплектовать, пропадал из списка вместе со своим датчиком.
      *
-     * Соответствие шире, чем равенство классификатора: найден род
-     * датчика («ДУУ2М»), а выпуск может выпускать любое его
-     * исполнение, поэтому род принимается тоже. Род берётся из самой
-     * строки серийника (sensor_catalog_id), а не через классификатор:
-     * у датчика он продублирован именно для того, чтобы область
-     * нумерации читалась без разыменования связи (V27). Род
-     * передаётся null, когда подбор дал изделие не-датчика (ячейка,
-     * прибор, система): тогда сравнивается только классификатор.
+     * Свободен тот серийник, что не вошёл ни в один ЗНП: одна
+     * комплектовочная операция впускает один заказ. Отбор идёт по
+     * классификатору изделия или по роду датчика.
      */
     @Query("""
-            select count(serial)
+            select distinct ord
             from ProductSerial serial
-            where serial.issuedProductionOrder.id = :releaseId
+            join serial.issuedProductionOrder ord
+            left join fetch ord.customerOrder
+            where ord.active = true
               and (
                     serial.productClassifier.id = :classifierId
                  or (:sensorClassId is not null
@@ -842,11 +842,27 @@ public interface ProductSerialRepository
                     where link.serial = serial
                   )
             """)
-    long countFreeSerialsOfProduct(
-            @Param("releaseId") Long releaseId,
-            @Param("classifierId") Long classifierId,
-            @Param("sensorClassId") Long sensorClassId
-    );
+    List<ProductionOrder>
+            findOrdersWithFreeSerialOfProduct(
+                    @Param("classifierId") Long classifierId,
+                    @Param("sensorClassId") Long sensorClassId
+            );
+
+    /**
+     * Все действующие заказы для режима «Показать все заказы».
+     *
+     * Тот же список без отбора по изделию и без фильтра иерархии:
+     * диспетчеру нужен способ увидеть и вложенный ЗНП, если отбор
+     * почему-то пуст.
+     */
+    @Query("""
+            select distinct ord
+            from ProductionOrder ord
+            left join fetch ord.customerOrder
+            where ord.active = true
+            """)
+    List<ProductionOrder>
+            findAllActiveForReleaseSelection();
 
     /**
      * Строка глобального поиска среди серийных номеров.

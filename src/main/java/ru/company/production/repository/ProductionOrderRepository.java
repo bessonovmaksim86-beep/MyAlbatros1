@@ -45,6 +45,7 @@ public interface ProductionOrderRepository
                 ord.dueDate as dueDate,
                 customerOrder.number as customerOrderNumber,
                 parent.number as parentOrderNumber,
+                parent.id as parentOrderId,
                 ord.znpKind as znpKind,
                 classifier.code as classifierCode,
                 classifier.name as classifierName,

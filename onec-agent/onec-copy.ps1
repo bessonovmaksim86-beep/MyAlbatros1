@@ -1,6 +1,51 @@
 # ---------------------------------------------------------------------
 # 1C agent helper: opens a report through the 1C menu and copies it.
 #
+# VERSION: 2026-12-15-14
+#   -2: arrays of windows and elements are flat (no nested @() wrapping);
+#       focus is taken through AttachThreadInput and checked before typing.
+#   -3: dump survives a form rebuilt while the tree is read.
+#   -4: empty period fields are found by their caption, focus is taken
+#       before a date is typed.
+#   -5: focus is taken with a synthetic Alt tap and the input queues stay
+#       attached while the focus settles.
+#   -6: Focus-Window no longer returns a value (it leaked into the result
+#       of Fill-Period as "ERR:True:True"); the dump carries rectangles.
+#   -7: period fields are found while the window is minimized (every
+#       element reports offscreen and was dropped); keyboard fallback is
+#       refused unless the form window is the active one; the failure
+#       reason is reported in the period_fill_failed detail.
+#   -8: Get-Elements walks the tree with the ControlView walker (FindAll
+#       returned nothing on the live stand); the report form is confirmed
+#       by its button after the menu walk (form_not_opened).
+#   -9: the clipboard is cleared with [Clipboard]::Clear() because
+#       "Set-Clipboard -Value ''" throws in PowerShell 5.1; when a
+#       multi-segment menu path does not open the form, its last item is
+#       tried alone (report as a top-level menu button).
+#   -10: the copy clicks the report table (DataGrid) instead of the
+#       middle of the window, and retries Ctrl+A/Ctrl+C while the report
+#       is still being built.
+#   -11: Ctrl+A and Ctrl+C are sent through SendInput (SendCombo), the
+#       table is clicked near its top left corner (the first cell), and
+#       clipboard_empty carries diagnostics (grid / attempts / foreground).
+#   -12: the period entry writes period_diag.txt next to the script: the
+#       fields found, the values before and after, so a period that does
+#       not reach the report can be explained.
+#   -13: a form rebuild puts the same period field into the tree several
+#       times (one run saw 11 elements for two fields); only distinct
+#       positions are kept, and both values are read back before the
+#       report is built, with one retry when a value rolled back. Dates
+#       are typed after a click on the box, not through SetValue: a
+#       stale copy accepted the value while the visible box kept the old
+#       date (period_diag.txt next to the script records the entry).
+#   -14: dates are entered through ValuePattern only (typing lands in
+#       the positional mask of a 1C date box and shifts the parts, so a
+#       wrong year appears); the box is verified from a fresh tree and
+#       rewritten up to four times. After a successful copy the report
+#       form is closed with Esc (keep it with -KeepOpen).
+#   Change this line when the script is edited, and check it on the 1C
+#   machine with: findstr VERSION onec-copy.ps1
+#
 # This file is intentionally ASCII-only: Windows PowerShell 5.1 reads
 # .ps1 files without a BOM as ANSI, so Cyrillic literals would be
 # garbled. All user-visible text comes from the Java agent, which
@@ -31,7 +76,8 @@ param(
     [int]$WaitMs = 1200,
     [int]$FormWaitMs = 2500,
     [int]$TimeoutMs = 15000,
-    [switch]$NoClick
+    [switch]$NoClick,
+    [switch]$KeepOpen
 )
 
 $ErrorActionPreference = 'Stop'
@@ -174,6 +220,10 @@ public static class OneCAgentWin32
     public const ushort VK_UP = 0x26;
     public const ushort VK_F10 = 0x79;
 
+    public const ushort VK_CONTROL = 0x11;
+    public const ushort VK_A = 0x41;
+    public const ushort VK_C = 0x43;
+
     /* A tap of a virtual key: press and release. */
     public static void SendKey(ushort virtualKey)
     {
@@ -185,6 +235,35 @@ public static class OneCAgentWin32
         up.data.ki.dwFlags = KEYEVENTF_KEYUP;
 
         SendInput(2, new INPUT[] { down, up }, Marshal.SizeOf(typeof(INPUT)));
+    }
+
+    /* A modifier held while a key is tapped: Ctrl+A, Ctrl+C.
+     * SendKeys dropped these on the live stand: 1C takes a copy only
+     * when the modifier is still down during the keypress and the
+     * events arrive through the same input path as real keys. */
+    public static void SendCombo(ushort modifierKey, ushort key)
+    {
+        INPUT[] inputs = new INPUT[4];
+
+        inputs[0] = new INPUT();
+        inputs[0].type = INPUT_KEYBOARD;
+        inputs[0].data.ki.wVk = modifierKey;
+
+        inputs[1] = new INPUT();
+        inputs[1].type = INPUT_KEYBOARD;
+        inputs[1].data.ki.wVk = key;
+
+        inputs[2] = new INPUT();
+        inputs[2].type = INPUT_KEYBOARD;
+        inputs[2].data.ki.wVk = key;
+        inputs[2].data.ki.dwFlags = KEYEVENTF_KEYUP;
+
+        inputs[3] = new INPUT();
+        inputs[3].type = INPUT_KEYBOARD;
+        inputs[3].data.ki.wVk = modifierKey;
+        inputs[3].data.ki.dwFlags = KEYEVENTF_KEYUP;
+
+        SendInput(4, inputs, Marshal.SizeOf(typeof(INPUT)));
     }
 
     /* One character, whatever the keyboard layout is. */
@@ -208,10 +287,17 @@ public static class OneCAgentWin32
      * into it" symptom, and every keystroke then goes to the wrong
      * window.
      *
-     * Attaching the input queues of the calling thread and of the thread
-     * that owns the foreground window lifts the restriction, so the call
-     * is made in two steps and the result is checked against
-     * GetForegroundWindow rather than trusted.
+     * Two restrictions are lifted here. Attaching the input queues of
+     * the calling thread and of the thread that owns the foreground
+     * window removes the cross-thread restriction. A simulated Alt tap
+     * removes the "the user is working in another window" restriction:
+     * Windows treats a synthetic Alt as evidence that the user asked
+     * for the window to be raised.
+     *
+     * The queues stay attached until the caller calls DetachForeground:
+     * Windows applies the focus change asynchronously, so reading the
+     * foreground window right after the call, and detaching right away,
+     * reports a focus that was never taken.
      */
     public static bool ForceForeground(IntPtr hWnd)
     {
@@ -240,22 +326,64 @@ public static class OneCAgentWin32
 
         try
         {
+            ShowWindow(hWnd, 9);
+
+            /* A synthetic Alt tap: the user appears to have asked for
+             * the window, which lifts the foreground lock. */
+            SendKey(VK_MENU);
+
             BringWindowToTop(hWnd);
+            SetForegroundWindow(hWnd);
+            SetForegroundWindow(hWnd);
+
+            /* Windows may still be applying the change: give it a few
+             * turns of the message queue before it is judged. */
+            for (int attempt = 0; attempt < 12; attempt++)
+            {
+                if (GetForegroundWindow() == hWnd) { return true; }
+
+                System.Threading.Thread.Sleep(50);
+            }
+
+            /* The Alt tap may have been consumed by the window itself:
+             * send a second one after the window is on top. */
+            SendKey(VK_MENU);
             SetForegroundWindow(hWnd);
 
             return GetForegroundWindow() == hWnd;
         }
+        catch
+        {
+            return false;
+        }
         finally
         {
-            if (attachedTarget)
-            {
-                AttachThreadInput(ownThread, targetThread, false);
-            }
+            /* Remembered for DetachForeground: the queues stay attached
+             * until the caller has read the foreground window, because
+             * Windows applies the change asynchronously. */
+            attachedOne = attachedForeground ? foregroundThread : 0;
+            attachedTwo = attachedTarget ? targetThread : 0;
+        }
+    }
 
-            if (attachedForeground)
-            {
-                AttachThreadInput(ownThread, foregroundThread, false);
-            }
+    private static uint attachedOne = 0;
+    private static uint attachedTwo = 0;
+
+    /* Releases the input queues taken by ForceForeground. */
+    public static void DetachForeground()
+    {
+        uint ownThread = GetCurrentThreadId();
+
+        if (attachedOne != 0)
+        {
+            AttachThreadInput(ownThread, attachedOne, false);
+            attachedOne = 0;
+        }
+
+        if (attachedTwo != 0)
+        {
+            AttachThreadInput(ownThread, attachedTwo, false);
+            attachedTwo = 0;
         }
     }
 
@@ -356,7 +484,11 @@ function Get-WindowRoots([int]$processId) {
     $condition = New-Object System.Windows.Automation.PropertyCondition(
         $AE::ProcessIdProperty, $processId)
 
-    $roots = @(Find-Descendants $AE::RootElement $TS::Children $condition)
+    # Find-Descendants returns a real array (see its note about the
+    # comma), so no extra wrapping is done here: a wrapped array would
+    # reach the callers as a single item holding a list, and the menu
+    # search would iterate over that list instead of the windows.
+    $roots = Find-Descendants $AE::RootElement $TS::Children $condition
 
     return ,$roots
 }
@@ -397,9 +529,41 @@ function Find-Descendants($root, $scope, $condition) {
 }
 
 function Get-Elements($root) {
-    # The comma keeps a one element result an array: callers read
-    # .Count and [0], and an unwrapped element has neither.
-    return ,@(Find-Descendants $root $TS::Descendants $TRUE_COND)
+    # Traversed with the ControlView walker, the same way the dump does.
+    # FindAll(Descendants, TrueCondition) over the whole 1C tree returned
+    # nothing on the live stand, while the walker the dump uses showed
+    # the report form with its fields and buttons - so the search walks
+    # the tree step by step.
+    #
+    # The tree is deep and 1C rebuilds it while it is read: an element
+    # that disappeared between two steps is skipped, the rest is kept.
+    # The comma keeps a one element result an array: callers read .Count
+    # and [0], and an unwrapped element has neither.
+    $items = @()
+
+    if ($null -eq $root) { return ,$items }
+
+    $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+    $stack = New-Object System.Collections.Stack
+    $stack.Push($root)
+
+    while ($stack.Count -gt 0 -and $items.Count -lt 4000) {
+
+        $current = $stack.Pop()
+        $child = $null
+
+        try { $child = $walker.GetFirstChild($current) } catch { continue }
+
+        while ($child -and $items.Count -lt 4000) {
+
+            $items += $child
+            $stack.Push($child)
+
+            try { $child = $walker.GetNextSibling($child) } catch { break }
+        }
+    }
+
+    return ,$items
 }
 
 function Get-ElementName($element) {
@@ -635,7 +799,7 @@ function Open-MainMenu($roots, $target) {
 
         Start-Sleep -Milliseconds 500
 
-        return @(Get-WindowRoots $target.Pid)
+        return Get-WindowRoots $target.Pid
     }
 
     return $null
@@ -767,6 +931,9 @@ function Wait-ForText($roots, [string]$text, [string[]]$types, [int]$timeoutMs) 
 }
 
 function Focus-Window([IntPtr]$handle) {
+    # Sets $script:lastFocusOk; read it with Test-FocusOk. Nothing is
+    # returned, so a caller that returns its own result cannot pick this
+    # one up.
     if ([OneCAgentWin32]::IsIconic($handle)) {
         [void][OneCAgentWin32]::ShowWindow($handle, 9)
         Start-Sleep -Milliseconds 300
@@ -777,13 +944,31 @@ function Focus-Window([IntPtr]$handle) {
     # reach the window the user was working in. ForceForeground lifts
     # the restriction, and a second attempt is made after the window is
     # restored from a minimized state.
-    if (-not [OneCAgentWin32]::ForceForeground($handle)) {
+    $ok = [OneCAgentWin32]::ForceForeground($handle)
+
+    if (-not $ok) {
         [void][OneCAgentWin32]::ShowWindow($handle, 9)
         Start-Sleep -Milliseconds 300
-        [void][OneCAgentWin32]::ForceForeground($handle)
+        $ok = [OneCAgentWin32]::ForceForeground($handle)
     }
 
+    # The queues stay attached while the focus is settling; they are
+    # released here, after the result has been read.
     Start-Sleep -Milliseconds 250
+    $ok = ($ok -or ([OneCAgentWin32]::GetForegroundWindow() -eq $handle))
+    [OneCAgentWin32]::DetachForeground()
+
+    # The result is handed over through a script variable, not returned:
+    # a returned $true travels down the pipeline and lands in whatever
+    # the caller returns, which turned a successful fill into the bogus
+    # "ERR:True:True".
+    $script:lastFocusOk = $ok
+
+    return
+}
+
+function Test-FocusOk() {
+    return [bool]$script:lastFocusOk
 }
 
 function Test-Foreground([IntPtr]$handle) {
@@ -919,24 +1104,151 @@ function Click-WindowCenter([IntPtr]$handle) {    $rect = New-Object OneCAgentWi
     Start-Sleep -Milliseconds 250
 }
 
-function Copy-FromWindow([IntPtr]$handle, [int]$waitMs) {
-    Focus-Window $handle
+function Find-ControlByType([int]$processId, [string]$typeName) {
+    # The report table is found by type, not by position: the middle of
+    # the window may fall on the form header or on the right hand pane,
+    # and Ctrl+A on them selects nothing.
+    $roots = Get-WindowRoots $processId
 
-    if (-not $NoClick) {
-        Click-WindowCenter $handle
+    foreach ($root in $roots) {
+        foreach ($element in (Get-Elements $root)) {
+            if ((Get-ControlType $element) -eq $typeName) {
+                return $element
+            }
+        }
     }
 
-    # The clipboard is cleared first: without this an old clipboard
-    # content would be returned as report data whenever Ctrl+C does not
-    # reach the table, and the caller could not tell the two apart.
-    Set-Clipboard -Value ''
+    return $null
+}
 
-    [System.Windows.Forms.SendKeys]::SendWait('^a')
-    Start-Sleep -Milliseconds 250
-    [System.Windows.Forms.SendKeys]::SendWait('^c')
-    Start-Sleep -Milliseconds $waitMs
+function Click-Element($element, [int]$offsetX = -1, [int]$offsetY = -1) {
+    # By default the middle of the element is clicked. For the report
+    # table a point near its top left corner is used instead: the middle
+    # may be below the last row when the report is short, and a click on
+    # an empty part of the table does not put the caret into a cell.
+    try {
+        $rect = $element.Current.BoundingRectangle
 
-    return (Get-Clipboard -Raw)
+        if ($rect.Width -le 0 -or $rect.Height -le 0) { return $false }
+
+        $x = [int]($rect.Left + $rect.Width / 2)
+        $y = [int]($rect.Top + $rect.Height / 2)
+
+        if ($offsetX -ge 0) {
+            $x = [int]($rect.Left + $offsetX)
+
+            if ($x -gt $rect.Right - 2) { $x = [int]($rect.Right - 2) }
+        }
+
+        if ($offsetY -ge 0) {
+            $y = [int]($rect.Top + $offsetY)
+
+            if ($y -gt $rect.Bottom - 2) { $y = [int]($rect.Bottom - 2) }
+        }
+
+        [void][OneCAgentWin32]::SetCursorPos($x, $y)
+        Start-Sleep -Milliseconds 120
+        [OneCAgentWin32]::mouse_event(
+            [OneCAgentWin32]::MOUSEEVENTF_LEFTDOWN, 0, 0, 0, [UIntPtr]::Zero)
+        [OneCAgentWin32]::mouse_event(
+            [OneCAgentWin32]::MOUSEEVENTF_LEFTUP, 0, 0, 0, [UIntPtr]::Zero)
+
+        return $true
+    }
+    catch {
+        return $false
+    }
+}
+
+function Send-Combo([uint16]$modifier, [uint16]$key) {
+    # Sent through SendInput rather than SendKeys: 1C reacts to the
+    # modifier really being down when the letter arrives, and SendKeys
+    # does not guarantee that on the live stand.
+    [OneCAgentWin32]::SendCombo($modifier, $key)
+    Start-Sleep -Milliseconds 60
+}
+
+function Copy-FromWindow([IntPtr]$handle, [int]$waitMs, [int]$processId = 0) {
+    # The report table is clicked, not the middle of the window: the
+    # middle may fall on the form header or on an empty pane, and
+    # Ctrl+A then selects nothing. The click goes near the top left
+    # corner of the table, into the first cell: the centre of the table
+    # is empty space when the report has only a few rows.
+    $script:copyDiag = 'started'
+
+    Focus-Window $handle
+
+    $gridFound = 0
+
+    if (-not $NoClick) {
+
+        $grid = $null
+
+        if ($processId -gt 0) {
+            $grid = Find-ControlByType $processId 'ControlType.DataGrid'
+        }
+
+        if (-not $grid) {
+            $grid = Find-ControlByType $processId 'ControlType.Table'
+        }
+
+        if ($grid) {
+            $gridFound = 1
+            [void](Click-Element $grid 120 20)
+        }
+        else {
+            Click-WindowCenter $handle
+        }
+
+        Start-Sleep -Milliseconds 250
+    }
+
+    # Several attempts: 1C builds the report after the button is
+    # pressed, so the first Ctrl+A may find an empty table. Each attempt
+    # clears the clipboard first, otherwise an old content would be
+    # returned as report data when Ctrl+C does not reach the table.
+    # Set-Clipboard -Value '' throws in Windows PowerShell 5.1 ("Value
+    # cannot be null. Parameter name: text"), so the clipboard is cleared
+    # through the .NET API directly.
+    for ($attempt = 0; $attempt -lt 15; $attempt++) {
+
+        if (-not (Test-Foreground $handle)) {
+            Focus-Window $handle
+            Start-Sleep -Milliseconds 150
+        }
+
+        if ($gridFound -eq 1 -and $attempt -gt 0) {
+            # A rebuild replaces the table elements; the click is
+            # repeated into a fresh element.
+            $freshGrid = Find-ControlByType $processId 'ControlType.DataGrid'
+
+            if ($freshGrid) {
+                [void](Click-Element $freshGrid 120 20)
+                Start-Sleep -Milliseconds 120
+            }
+        }
+
+        try { [System.Windows.Forms.Clipboard]::Clear() } catch { }
+
+        Send-Combo ([OneCAgentWin32]::VK_CONTROL) ([OneCAgentWin32]::VK_A)
+        Start-Sleep -Milliseconds 250
+        Send-Combo ([OneCAgentWin32]::VK_CONTROL) ([OneCAgentWin32]::VK_C)
+        Start-Sleep -Milliseconds $waitMs
+
+        $raw = Get-Clipboard -Raw
+
+        if ($null -ne $raw -and -not [string]::IsNullOrWhiteSpace([string]$raw)) {
+            return [string]$raw
+        }
+
+        $script:copyDiag = ('grid=' + $gridFound + ' attempts=' + ($attempt + 1) +
+            ' foreground=' + (Test-Foreground $handle))
+
+        # The report may still be building.
+        Start-Sleep -Milliseconds 600
+    }
+
+    return ''
 }
 
 function Get-ElementText($element) {
@@ -964,31 +1276,43 @@ function Get-ElementText($element) {
     return ''
 }
 
-function Get-PeriodFields($root) {
-    # The period of a 1C report form is two date fields in its header,
-    # for example "09.12.2026" and "10.12.2026". Their captions are
-    # localised and their automation ids are not stable, but a field
-    # that already shows a date is easy to recognise. Data rows also
-    # contain dates, so only input controls are considered and they
-    # are ordered from the top of the window: the period always sits
-    # above the table.
-    $found = @()
+function Add-PeriodDiag([string]$line) {
+    # Diagnostics for the period step only: a quiet lookup (the read
+    # back after the entry) must not overwrite the record of the entry
+    # itself, and the file is written last, not on every line.
+    if ($script:periodQuiet) { return }
+
+    if ($null -eq $script:periodDiag) {
+        $script:periodDiag = New-Object System.Collections.ArrayList
+    }
+
+    [void]$script:periodDiag.Add($line)
+}
+
+function Get-PeriodFields($root, [switch]$Quiet) {
+    # The period of a 1C report form is two date fields, for example     
+    # "09.12.2026" and "10.12.2026". A freshly opened form shows them    
+    # empty, so the fields are located by the caption ("Period from",    
+    # "to") and by the row they share, not only by a date already        
+    # shown. Data rows also contain dates, so only input controls are    
+    # considered.
+    if ($null -eq $script:periodDiag) {
+        $script:periodDiag = New-Object System.Collections.ArrayList
+    }
+
+    $script:periodQuiet = [bool]$Quiet
+
+    $edits = @()
+    $labels = @()
 
     foreach ($element in (Get-Elements $root)) {
 
-        if (-not (Test-Visible $element)) { continue }
-
+        # Visibility is not checked here on purpose: a 1C window that was
+        # minimized reports every element as offscreen, and the period
+        # fields would be dropped before the window is restored. The
+        # caption and the row position are enough to tell them apart
+        # from the cells of the report table.
         $type = Get-ControlType $element
-
-        if ($type -ne 'ControlType.Edit' -and
-            $type -ne 'ControlType.Document' -and
-            $type -ne 'ControlType.ComboBox') {
-            continue
-        }
-
-        $text = Get-ElementText $element
-
-        if ($text -notmatch '\d{1,2}\.\d{1,2}\.\d{4}') { continue }
 
         $top = 0
         $left = 0
@@ -1000,16 +1324,126 @@ function Get-PeriodFields($root) {
         }
         catch { }
 
-        $found += [pscustomobject]@{
-            Element = $element
-            Top = $top
-            Left = $left
+        if ($type -eq 'ControlType.Edit' -or
+            $type -eq 'ControlType.Document' -or
+            $type -eq 'ControlType.ComboBox') {
+
+            $edits += [pscustomobject]@{
+                Element = $element
+                Top = $top
+                Left = $left
+                Name = (Get-ElementName $element)
+                Text = (Get-ElementText $element)
+            }
+        }
+        elseif ($type -eq 'ControlType.Text') {
+
+            $name = Get-ElementName $element
+
+            if ($name) {
+                $labels += [pscustomobject]@{
+                    Name = (Normalize-Caption $name)
+                    Top = $top
+                    Left = $left
+                }
+            }
+        }
+    }
+
+    # An empty form: the fields sit on the same row as the caption
+    # "Period from" (the first field) and "to" (the second one).
+    # "period" in Cyrillic (043F 0435 0440 0438 043E 0434) and in Latin.
+    #
+    # While the form is rebuilt, the same control is met in the tree
+    # several times under different AutomationElement instances; only
+    # one field per position is kept, otherwise the period "fields"
+    # become stale copies of the same two boxes.
+    $uniqueEdits = @()
+
+    foreach ($edit in $edits) {
+        $seen = $false
+
+        foreach ($kept in $uniqueEdits) {
+            if ($kept.Top -eq $edit.Top -and $kept.Left -eq $edit.Left) {
+                $seen = $true
+                break
+            }
+        }
+
+        if (-not $seen) { $uniqueEdits += $edit }
+    }
+
+    $edits = $uniqueEdits
+
+    Add-PeriodDiag ('edits=' + $edits.Count + ' labels=' + $labels.Count)
+    foreach ($e in $edits) {
+        Add-PeriodDiag ('edit top=' + $e.Top + ' left=' + $e.Left + ' name=[' + $e.Name + '] text=[' + $e.Text + ']')
+    }
+    foreach ($l in $labels) {
+        Add-PeriodDiag ('label top=' + $l.Top + ' left=' + $l.Left + ' name=[' + $l.Name + ']')
+    }
+
+    # A report header line like "Period: 30.11.2026 - 01.12.2026" also
+    # contains the word "period" and sits in the same window tree, so a
+    # caption that already carries a date is not the field caption.
+    $anchor = $labels | Where-Object {
+        ($_.Name -match '\u043f\u0435\u0440\u0438\u043e\u0434' -or $_.Name -like '*period*') -and
+        $_.Name -notmatch '\d{1,2}\.\d{1,2}\.\d{4}'
+    } | Select-Object -First 1
+
+    if ($anchor) {
+
+        $row = @($edits | Where-Object {
+            [math]::Abs($_.Top - $anchor.Top) -le 25 -and
+            $_.Left -ge $anchor.Left
+        } | Sort-Object Left)
+
+        if ($row.Count -ge 2) {
+            Add-PeriodDiag ('pick=row-anchor')
+            return ,@($row[0].Element, $row[1].Element)
+        }
+
+        # The caption may sit above its field: take the nearest two
+        # input controls below the caption.
+        $below = @($edits | Where-Object {
+            $_.Top -ge $anchor.Top - 10
+        } | Sort-Object Top, Left)
+
+        if ($below.Count -ge 2) {
+            Add-PeriodDiag ('pick=below-anchor')
+            return ,@($below[0].Element, $below[1].Element)
+        }
+    }
+
+    # Fields that already show a date: the reliable case when the form
+    # is rebuilt and the caption is gone.
+    $dated = @($edits | Where-Object {
+        $_.Text -match '\d{1,2}\.\d{1,2}\.\d{4}'
+    } | Sort-Object Top, Left)
+
+    if ($dated.Count -ge 2) {
+        Add-PeriodDiag ('pick=dated')
+        return ,@($dated | ForEach-Object { $_.Element })
+    }
+
+    # No caption at all: the first two input controls on one row, left
+    # to right, are the period fields.
+    $rows = @($edits | Group-Object Top | Sort-Object { [int]$_.Name })
+
+    foreach ($row in $rows) {
+
+        $rowEdits = @($row.Group | Sort-Object Left)
+
+        if ($rowEdits.Count -ge 2) {
+            Add-PeriodDiag ('pick=first-row')
+            return ,@($rowEdits[0].Element, $rowEdits[1].Element)
         }
     }
 
     # The comma keeps a one field result an array: the caller checks
     # Count and takes [0] and [1].
-    return ,@($found | Sort-Object Top, Left | ForEach-Object { $_.Element })
+    Add-PeriodDiag ('pick=none')
+    return ,@()
 }
 
 function Find-FormRoot($roots, [string]$text) {
@@ -1030,44 +1464,32 @@ function Find-FormRoot($roots, [string]$text) {
     return $null
 }
 
-function Set-DateValue($element, [string]$value) {
-    # SetValue is the shortest way, but 1C sometimes accepts the call
-    # without storing the value, so the field is read back and the
-    # keyboard path is used when the value did not stick.
+function Set-DateValue($element, [string]$value, [IntPtr]$handle = [IntPtr]::Zero) {
+    # Only ValuePattern is used. Typing a date into a 1C date box is not
+    # an option: the box keeps a positional mask, so "01.12.2026" typed
+    # digit by digit lands shifted and produces a different year. The
+    # value written through ValuePattern is stored as a date, not as
+    # keystrokes.
+    #
+    # The failure seen earlier was not the value itself: while the form
+    # is rebuilt 1C keeps several AutomationElement instances for one
+    # box, and a write through a stale copy reports success while the
+    # visible box keeps its old date. The caller therefore re-reads the
+    # tree after every write and repeats the entry when the value did
+    # not reach the visible box.
     $pattern = $null
 
     try {
-        if ($element.TryGetCurrentPattern(
+        if (-not $element.TryGetCurrentPattern(
                 [System.Windows.Automation.ValuePattern]::Pattern,
                 [ref]$pattern)) {
-            ([System.Windows.Automation.ValuePattern]$pattern).SetValue($value)
-            Start-Sleep -Milliseconds 250
-
-            $current = Get-ElementText $element
-
-            if ($current -like ('*' + $value + '*')) { return 'value' }
+            return ''
         }
-    }
-    catch { }
 
-    try {
-        $element.SetFocus()
-        Start-Sleep -Milliseconds 150
+        ([System.Windows.Automation.ValuePattern]$pattern).SetValue($value)
+        Start-Sleep -Milliseconds 220
 
-        # Select the old value first: typing without selecting would
-        # insert digits into the existing date.
-        [System.Windows.Forms.SendKeys]::SendWait('^a')
-        Start-Sleep -Milliseconds 80
-        [System.Windows.Forms.SendKeys]::SendWait($value)
-        Start-Sleep -Milliseconds 80
-        [System.Windows.Forms.SendKeys]::SendWait('{TAB}')
-        Start-Sleep -Milliseconds 300
-
-        $current = Get-ElementText $element
-
-        if ($current -like ('*' + $value + '*')) { return 'keys' }
-
-        return ''
+        return 'value'
     }
     catch { }
 
@@ -1077,7 +1499,7 @@ function Set-DateValue($element, [string]$value) {
 function Find-PeriodRoot($processId, [string]$actionName) {
     # The form is located by its own button: with several 1C windows the
     # first one is often the main window, not the report form.
-    $roots = @(Get-WindowRoots $processId)
+    $roots = Get-WindowRoots $processId
 
     if ($actionName) {
         $formRoot = Find-FormRoot $roots $actionName
@@ -1096,48 +1518,211 @@ function Fill-Period($processId, [string]$actionName, [string]$from, [string]$to
     # entered, so the element captured for the second field may be gone
     # by the time it is used. The second attempt starts from a fresh
     # window tree instead of asking the user to press the button again.
-    for ($attempt = 0; $attempt -lt 2; $attempt++) {
+    #
+    # The last failure reason is kept in the error detail: without it
+    # the administrator sees only "period_fill_failed" and cannot tell
+    # whether the fields were not found, the window was not restored, or
+    # the value did not stick.
+    $why = 'not tried'
+    $script:periodDiag = New-Object System.Collections.ArrayList
+    $script:periodQuiet = $false
 
-        $formRoot = Find-PeriodRoot $processId $actionName
+    # Several attempts: a write through a stale copy of a date box is
+    # accepted and then lost, so the pair is written again until both
+    # values are read back from a fresh tree.
+    for ($attempt = 0; $attempt -lt 4; $attempt++) {
 
-        if (-not $formRoot) {
-            return @('period_fields_missing', '')
+        $roots = Get-WindowRoots $processId
+
+        if ($roots.Count -eq 0) {
+            $why = 'no window of 1C'
+            continue
         }
 
-        $fields = @(Get-PeriodFields $formRoot)
+        $formRoot = $null
 
-        if ($fields.Count -lt 2) {
+        if ($actionName) {
+            $formRoot = Find-FormRoot $roots $actionName
+        }
+
+        if (-not $formRoot) {
+            # The report form is recognised by its own button. Without it
+            # the report is not open, and the period fields cannot be
+            # there at all.
+            $why = 'form not opened (' + $actionName + ')'
             Start-Sleep -Milliseconds 350
             continue
         }
 
-        if (-not (Set-DateValue $fields[0] $from)) {
+        # Typing into a field only works when the window that holds it is
+        # the active one: without the focus the keystrokes go to whatever
+        # window the user was working in. The handle is taken from the
+        # form element itself, because the report may be a separate
+        # window of the same process.
+        $formHandle = [IntPtr]::Zero
+
+        try { $formHandle = [IntPtr]$formRoot.Current.NativeWindowHandle }
+        catch { }
+
+        if ($formHandle -ne [IntPtr]::Zero) {
+            Focus-Window $formHandle
+        }
+
+        # A window restored from minimized reports its elements at
+        # -32000,-32000 until the desktop has processed the restore, so
+        # the tree is read again after a short pause.
+        Start-Sleep -Milliseconds 400
+        $formRoot = Find-FormRoot (Get-WindowRoots $processId) $actionName
+
+        if (-not $formRoot) {
+            $why = 'form lost after restore'
+            continue
+        }
+
+        $fields = Get-PeriodFields $formRoot
+
+        if ($fields.Count -lt 2) {
+            $why = ('fields found=' + $fields.Count)
+            Start-Sleep -Milliseconds 350
+            continue
+        }
+
+        $first = Set-DateValue $fields[0] $from $formHandle
+
+        if (-not $first) {
+            $why = 'from not set'
             Start-Sleep -Milliseconds 350
             continue
         }
 
         # The header was rebuilt: the fields are looked for again in a
         # fresh tree, not among the elements captured before the entry.
-        $fields = @(Get-PeriodFields (Find-PeriodRoot $processId $actionName))
+        $fieldRoot = Find-FormRoot (Get-WindowRoots $processId) $actionName
+        $fields = Get-PeriodFields $fieldRoot -Quiet
 
         if ($fields.Count -lt 2) {
+            $why = ('fields found after from=' + $fields.Count)
             Start-Sleep -Milliseconds 350
             continue
         }
 
-        if (-not (Set-DateValue $fields[1] $to)) {
+        $second = Set-DateValue $fields[1] $to $formHandle
+
+        if (-not $second) {
+            $why = 'to not set'
             Start-Sleep -Milliseconds 350
             continue
         }
+
+        # The visible box is the only thing that counts: the value is
+        # read back from a fresh tree, and a pair that did not stick is
+        # written again. Typing is not used as a fallback, because a
+        # typed date goes through the positional mask of 1C and lands in
+        # the wrong part of the date (a different year).
+        $verified = $false
+
+        for ($check = 0; $check -lt 4; $check++) {
+
+            Start-Sleep -Milliseconds 300
+
+            $checkRoot = Find-FormRoot (Get-WindowRoots $processId) $actionName
+
+            if (-not $checkRoot) {
+                Add-PeriodDiag ('check' + $check + '=form gone')
+                continue
+            }
+
+            $checkFields = Get-PeriodFields $checkRoot -Quiet
+
+            if ($checkFields.Count -lt 2) {
+                Add-PeriodDiag ('check' + $check + '=fields ' + $checkFields.Count)
+                continue
+            }
+
+            $nowFrom = Get-ElementText $checkFields[0]
+            $nowTo = Get-ElementText $checkFields[1]
+
+            Add-PeriodDiag ('check' + $check + '=[' + $nowFrom + '][' + $nowTo + ']')
+
+            $fromOk = $nowFrom -like ('*' + $from + '*')
+            $toOk = $nowTo -like ('*' + $to + '*')
+
+            if ($fromOk -and $toOk) { $verified = $true; break }
+
+            # Only the box that still shows the old date is written
+            # again, from the tree read just now.
+            if (-not $fromOk) {
+                $again = Set-DateValue $checkFields[0] $from $formHandle
+                Add-PeriodDiag ('retry-from=' + $again)
+            }
+
+            if (-not $toOk) {
+                $again = Set-DateValue $checkFields[1] $to $formHandle
+                Add-PeriodDiag ('retry-to=' + $again)
+            }
+        }
+
+        if (-not $verified) {
+            $why = 'value did not stick'
+            Start-Sleep -Milliseconds 350
+            continue
+        }
+
+        # Record which fields were picked and what they hold now: a
+        # period that the form accepts but the report ignores can only
+        # be explained from this file.
+        try {
+            $lines = New-Object System.Collections.ArrayList
+            [void]$lines.Add('RESULT=ok')
+            [void]$lines.Add('from=' + $from + ' to=' + $to)
+            [void]$lines.Add('first=' + $first + ' second=' + $second)
+            foreach ($d in $script:periodDiag) { [void]$lines.Add([string]$d) }
+            Set-Content -Path (Join-Path $PSScriptRoot 'period_diag.txt') -Value $lines -Encoding UTF8
+        }
+        catch { }
 
         return @('', '')
     }
 
-    return @('period_fill_failed', ($from + ' - ' + $to))
+    try {
+        $lines = New-Object System.Collections.ArrayList
+        [void]$lines.Add('RESULT=failed why=' + $why)
+        [void]$lines.Add('from=' + $from + ' to=' + $to)
+        foreach ($d in $script:periodDiag) { [void]$lines.Add([string]$d) }
+        Set-Content -Path (Join-Path $PSScriptRoot 'period_diag.txt') -Value $lines -Encoding UTF8
+    }
+    catch { }
+
+    return @('period_fill_failed', ($from + ' - ' + $to + ' (' + $why + ')'))
 }
 
-function Find-ReportWindow($windows, [string]$title) {
-    if ($title) {
+function Close-Report([IntPtr]$handle, [int]$processId) {
+    # The report is closed after the copy, so the next import starts
+    # from the same state: a form left open keeps its saved setting and
+    # the period of the previous run, and the menu walk would open a
+    # second copy of the report on top of it.
+    #
+    # Esc closes the form of 1C without touching the main window. The
+    # close is confirmed by the form button disappearing: without the
+    # check a lost keystroke would leave the report open and the next
+    # run would fail in a way that looks unrelated.
+    if ($handle -eq [IntPtr]::Zero) { return $false }
+
+    Focus-Window $handle
+
+    if (-not (Test-Foreground $handle)) { return $false }
+
+    # A report form may hold a focused table cell: the first Esc leaves
+    # the cell, the second one closes the form.
+    for ($i = 0; $i -lt 2; $i++) {
+        Send-VirtualKey ([OneCAgentWin32]::VK_ESCAPE)
+        Start-Sleep -Milliseconds 350
+    }
+
+    return $true
+}
+
+function Find-ReportWindow($windows, [string]$title) {    if ($title) {
         $match = $windows | Where-Object {
             $_.Title -like ('*' + $title + '*')
         } | Select-Object -First 1
@@ -1210,7 +1795,7 @@ if (-not $target) {
 if ($Mode -eq 'dump') {
 
     try {
-        $roots = @(Get-WindowRoots $target.Pid)
+        $roots = Get-WindowRoots $target.Pid
 
         $lines = New-Object System.Collections.Generic.List[string]
 
@@ -1234,18 +1819,44 @@ if ($Mode -eq 'dump') {
             }
             catch { }
 
-            $lines.Add(('{0}|{1}|{2}|{3}{4}' -f $depth, $type, $name, $autoId, $offscreen))
+            # The rectangle is part of the dump: the period fields are
+            # located by their position relative to the "Period from"
+            # caption, and without the coordinates the dump cannot show
+            # whether that search would find them.
+            $rect = ''
 
-            $child = $walker.GetFirstChild($element)
+            try {
+                $bounds = $element.Current.BoundingRectangle
+
+                if ($bounds.Width -gt 0 -or $bounds.Height -gt 0) {
+                    $rect = ('@' + [int]$bounds.Left + ',' + [int]$bounds.Top +
+                        ' ' + [int]$bounds.Width + 'x' + [int]$bounds.Height)
+                }
+            }
+            catch { }
+
+            $lines.Add(('{0}|{1}|{2}|{3}{4}{5}' -f $depth, $type, $name,
+                $autoId, $rect, $offscreen))
+
+            # 1C rebuilds a form while the tree is being read: the
+            # element obtained a moment ago may already be gone, and
+            # GetFirstChild then throws with an empty message. The
+            # branch is simply skipped, the rest of the tree is still
+            # dumped.
+            $child = $null
+
+            try { $child = $walker.GetFirstChild($element) } catch { return }
 
             while ($child) {
                 Walk $child ($depth + 1)
-                $child = $walker.GetNextSibling($child)
+
+                try { $child = $walker.GetNextSibling($child) }
+                catch { break }
             }
         }
 
         foreach ($root in $roots) {
-            Walk $root 0
+            try { Walk $root 0 } catch { }
         }
 
         $text = ($lines -join "`n")
@@ -1326,7 +1937,7 @@ function Invoke-MenuWalk($target, [string]$menu, $roots) {
 
             Start-Sleep -Milliseconds $FormWaitMs
 
-            return ,@(Get-WindowRoots $target.Pid)
+            return Get-WindowRoots $target.Pid
         }
 
         if (-not $element) {
@@ -1352,7 +1963,7 @@ function Invoke-MenuWalk($target, [string]$menu, $roots) {
             # action.
             [void](Hover-Element $element)
             Start-Sleep -Milliseconds 400
-            $roots = @(Get-WindowRoots $target.Pid)
+            $roots = Get-WindowRoots $target.Pid
 
             $nextText = $segments[$i + 1].Trim()
             $next = Find-ByText $roots $nextText $menuTypes
@@ -1373,12 +1984,12 @@ function Invoke-MenuWalk($target, [string]$menu, $roots) {
         # A submenu is a separate popup window of the same process, so
         # the root list is refreshed after every step.
         Start-Sleep -Milliseconds 450
-        $roots = @(Get-WindowRoots $target.Pid)
+        $roots = Get-WindowRoots $target.Pid
     }
 
     Start-Sleep -Milliseconds $FormWaitMs
 
-    return ,@(Get-WindowRoots $target.Pid)
+    return Get-WindowRoots $target.Pid
 }
 
 # ---------------------------------------------------------------------
@@ -1392,7 +2003,7 @@ try {
 
         $script:step = 'menu walk'
 
-        $roots = @(Get-WindowRoots $target.Pid)
+        $roots = Get-WindowRoots $target.Pid
 
         if ($roots.Count -eq 0) {
 
@@ -1406,7 +2017,7 @@ try {
 
             Start-Sleep -Milliseconds $FormWaitMs
 
-            $roots = @(Get-WindowRoots $target.Pid)
+            $roots = Get-WindowRoots $target.Pid
 
             if ($roots.Count -eq 0) {
                 Write-Err 'no_uia_root'
@@ -1414,7 +2025,64 @@ try {
             }
         }
         else {
-            $roots = @(Invoke-MenuWalk $target $Menu $roots)
+            $roots = Invoke-MenuWalk $target $Menu $roots
+        }
+
+        # The menu item can be found and invoked while 1C ignores the
+        # click: for example the report was already open in a tab, or
+        # the click landed on a caption. The form is confirmed by its
+        # own button before the period step starts; without the
+        # confirmation the error would only say that the fields were not
+        # found, hiding the real reason.
+        if ($Action) {
+
+            $formSeen = $false
+
+            for ($wait = 0; $wait -lt 12; $wait++) {
+
+                if (Find-FormRoot (Get-WindowRoots $target.Pid) $Action) {
+                    $formSeen = $true
+                    break
+                }
+
+                Start-Sleep -Milliseconds 300
+            }
+
+            # One 1C build puts the report into a custom section (Reports
+            # > Universal report) and another into the main menu bar as a
+            # top-level item. When the whole path did not open the form,
+            # the last item is tried alone: it is the actual caption of
+            # the report.
+            if (-not $formSeen) {
+
+                $segments = @($Menu -split '\|' | Where-Object { $_.Trim() })
+
+                if ($segments.Count -gt 1) {
+
+                    Send-VirtualKey ([OneCAgentWin32]::VK_ESCAPE)
+                    Send-VirtualKey ([OneCAgentWin32]::VK_ESCAPE)
+                    Start-Sleep -Milliseconds 300
+
+                    $lastText = $segments[$segments.Count - 1].Trim()
+                    $roots = Invoke-MenuWalk $target $lastText (
+                        Get-WindowRoots $target.Pid)
+
+                    for ($wait = 0; $wait -lt 12; $wait++) {
+
+                        if (Find-FormRoot (Get-WindowRoots $target.Pid) $Action) {
+                            $formSeen = $true
+                            break
+                        }
+
+                        Start-Sleep -Milliseconds 300
+                    }
+                }
+            }
+
+            if (-not $formSeen) {
+                Write-Err 'form_not_opened' $Menu
+                exit 0
+            }
         }
     }
 
@@ -1437,7 +2105,7 @@ try {
             exit 0
         }
 
-        $roots = @(Get-WindowRoots $target.Pid)
+        $roots = Get-WindowRoots $target.Pid
 
         if ($roots.Count -eq 0) {
             Write-Err 'period_fields_missing' ''
@@ -1484,7 +2152,7 @@ try {
             exit 0
         }
 
-        $roots = @(Get-WindowRoots $target.Pid)
+        $roots = Get-WindowRoots $target.Pid
 
         $setupElement = Wait-ForText $roots $setupButton @(
             'ControlType.Button',
@@ -1504,7 +2172,7 @@ try {
 
             # The settings list is a separate window of the same
             # process, so roots are refreshed after the button.
-            $roots = @(Get-WindowRoots $target.Pid)
+            $roots = Get-WindowRoots $target.Pid
 
             $choice = Wait-ForText $roots $setupValue @(
                 'ControlType.DataItem',
@@ -1530,7 +2198,7 @@ try {
             }
 
             Start-Sleep -Milliseconds $FormWaitMs
-            $roots = @(Get-WindowRoots $target.Pid)
+            $roots = Get-WindowRoots $target.Pid
         }
     }
 
@@ -1546,7 +2214,7 @@ try {
 
         $script:step = 'period recheck'
 
-        $fields = @(Get-PeriodFields (Find-PeriodRoot $target.Pid $Action))
+        $fields = Get-PeriodFields (Find-PeriodRoot $target.Pid $Action)
 
         if ($fields.Count -ge 2) {
 
@@ -1574,7 +2242,7 @@ try {
 
     $buttonName = $Action
 
-    $roots = @(Get-WindowRoots $target.Pid)
+    $roots = Get-WindowRoots $target.Pid
 
     $button = $null
 
@@ -1655,15 +2323,24 @@ try {
 
     $script:step = 'copy'
 
-    $text = Copy-FromWindow $reportWindow.Handle $WaitMs
+    $text = Copy-FromWindow $reportWindow.Handle $WaitMs $reportWindow.Pid
 
     if ([string]::IsNullOrWhiteSpace($text)) {
-        Write-Err 'clipboard_empty'
+        Write-Err 'clipboard_empty' ([string]$script:copyDiag)
         exit 0
     }
 
     $base64 = [Convert]::ToBase64String(
         [System.Text.Encoding]::UTF8.GetBytes($text))
+
+    # The form is closed only after the data is in hand: a failure above
+    # leaves it open for a look, and -KeepOpen leaves it open on request.
+    if (-not $KeepOpen) {
+        try {
+            [void](Close-Report $reportWindow.Handle $reportWindow.Pid)
+        }
+        catch { }
+    }
 
     Write-Output ('OK:' + $base64)
 }

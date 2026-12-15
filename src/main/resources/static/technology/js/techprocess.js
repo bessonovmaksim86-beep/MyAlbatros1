@@ -529,6 +529,14 @@
         return paramRow.querySelector('[data-tp-param-cell]');
     }
 
+    function paramFolderInput(paramRow) {
+        return paramRow.querySelector('[data-tp-param-folder]');
+    }
+
+    function paramFileCountInput(paramRow) {
+        return paramRow.querySelector('[data-tp-param-file-count]');
+    }
+
     /*
      * Режим значения строки параметра: 'list', 'cell' или 'text'.
      *
@@ -556,6 +564,10 @@
 
         const type = (option && option.dataset.paramType) || 'LIST';
 
+        if (type === 'FILES') {
+            return 'files';
+        }
+
         return type === 'TEXT_INPUT' ? 'text' : 'list';
     }
 
@@ -577,26 +589,29 @@
         const mode = paramModeOf(paramRow);
 
         const controls = {
-            cell: paramCellSelect(paramRow),
-            text: paramTextInput(paramRow)
+            cell: [paramCellSelect(paramRow)],
+            text: [paramTextInput(paramRow)],
+            files: [paramFolderInput(paramRow), paramFileCountInput(paramRow)]
         };
 
-        Object.entries(controls).forEach(([name, control]) => {
-            if (!control) {
-                return;
-            }
+        Object.entries(controls).forEach(([name, group]) => {
+            group.forEach(control => {
+                if (!control) {
+                    return;
+                }
 
-            const shown = name === mode;
+                const shown = name === mode;
 
-            control.hidden = !shown;
+                control.hidden = !shown;
 
-            /*
-             * Скрытый контрол очищают: иначе в сохранение ушло бы
-             * значение, которое технолог не видел и не выбирал.
-             */
-            if (!shown) {
-                control.value = '';
-            }
+                /*
+                 * Скрытый контрол очищают: иначе в сохранение ушло бы
+                 * значение, которое технолог не видел и не выбирал.
+                 */
+                if (!shown) {
+                    control.value = '';
+                }
+            });
         });
     }
 
@@ -664,13 +679,16 @@
             const kind = paramKindSelect(paramRow);
             const cell = paramCellSelect(paramRow);
             const text = paramTextInput(paramRow);
+            const folder = paramFolderInput(paramRow);
+            const fileCount = paramFileCountInput(paramRow);
             const mandatory =
                 paramRow.querySelector('[data-tp-param-mandatory]');
             const mandatoryFlag =
                 paramRow.querySelector('[data-tp-param-mandatory-flag]');
 
             const fields =
-                [kind, cell, text, mandatory, mandatoryFlag]
+                [kind, cell, text, folder, fileCount,
+                    mandatory, mandatoryFlag]
                     .filter(Boolean);
 
             if (
@@ -698,24 +716,23 @@
              */
             const mode = paramModeOf(paramRow);
 
-            [cell, text].forEach(control => {
+            [
+                [cell, 'cell', `${prefix}.cellClassifierId`],
+                [text, 'text', `${prefix}.textValue`],
+                [folder, 'files', `${prefix}.fileFolderPath`],
+                [fileCount, 'files', `${prefix}.fileCount`]
+            ].forEach(([control, ownMode, fieldName]) => {
                 if (!control) {
                     return;
                 }
 
-                const own =
-                    (mode === 'cell' && control === cell)
-                    || (mode === 'text' && control === text);
-
-                if (!own) {
+                if (mode !== ownMode) {
                     control.removeAttribute('name');
 
                     return;
                 }
 
-                control.name = mode === 'cell'
-                    ? `${prefix}.cellClassifierId`
-                    : `${prefix}.textValue`;
+                control.name = fieldName;
             });
 
             if (mandatory) {
@@ -897,7 +914,8 @@
              * мест: обработчик один на всё поле операций.
              */
             const paramField = event.target.closest(
-                '[data-tp-param-kind], [data-tp-param-cell]'
+                '[data-tp-param-kind], [data-tp-param-cell], '
+                + '[data-tp-param-folder], [data-tp-param-file-count]'
             );
 
             if (paramField) {

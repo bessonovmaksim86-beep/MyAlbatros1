@@ -118,6 +118,7 @@
                                     <ul class="param-values-list"
                                         th:if="${
                                             cpItem.type.name() != 'TEXT_INPUT'
+                                            and cpItem.type.name() != 'FILES'
                                             and !cpItem.cellMode
                                             and !#lists.isEmpty(cpItem.values)
                                         }">
@@ -147,6 +148,18 @@
                                     <small th:if="${cpItem.cellMode}">
                                         Значение выбирают из ячеек,
                                         входящих в изделие
+                                    </small>
+
+                                    <!--
+                                        Параметр «Файлы» (V124):
+                                        вариантов нет, требование
+                                        задают адрес папки и число
+                                        файлов в операции маршрута.
+                                    -->
+                                    <small th:if="${cpItem.type.name() == 'FILES'}">
+                                        Исполнитель прикладывает файлы;
+                                        адрес папки и их количество
+                                        задаются в операции маршрута
                                     </small>
                                 </td>
                             </tr>

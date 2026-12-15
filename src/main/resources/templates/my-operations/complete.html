@@ -110,6 +110,7 @@
                     <form th:action="@{/my-operations/complete/{rowId}(rowId=${rowId})}"
                           th:object="${completionForm}"
                           method="post"
+                          enctype="multipart/form-data"
                           class="control-params-form">
 
                         <input th:if="${_csrf != null}"
@@ -290,6 +291,54 @@
                                 </th:block>
 
                                 <!--
+                                    Файлы (V124): технолог задал адрес
+                                    папки и количество файлов.
+                                    Исполнитель выбирает файлы, а
+                                    приложение кладёт их в подпапку
+                                    изделия. Число файлов обязано
+                                    совпасть с заданным.
+                                -->
+                                <th:block th:if="${cp.fileMode}">
+
+                                    <p class="control-param-row__cell">
+                                        <span>Адрес папки:</span>
+                                        <strong th:text="${
+                                            cp.fileFolderPath != null
+                                                ? cp.fileFolderPath
+                                                : 'не задан'
+                                        }">
+                                            \\server\share\files
+                                        </strong>
+                                    </p>
+
+                                    <p class="control-param-row__cell">
+                                        <span>Требуется файлов:</span>
+                                        <strong th:text="${
+                                            cp.fileCount != null
+                                                ? cp.fileCount
+                                                : 'не задано'
+                                        }">
+                                            3
+                                        </strong>
+                                    </p>
+
+                                    <p class="control-param-row__cell"
+                                       th:if="${cp.fileTargetFolder != null}">
+                                        <span>Папка изделия:</span>
+                                        <strong th:text="${cp.fileTargetFolder}">
+                                            121200022
+                                        </strong>
+                                    </p>
+
+                                    <p class="control-param-row__verdict is-bad"
+                                       th:if="${cp.fileTargetFolder == null}">
+                                        У изделия ещё нет номера — папку
+                                        для файлов не создать
+                                    </p>
+
+                                </th:block>
+
+                                <!--
                                     Привязка состава: значением
                                     параметра служит сама система,
                                     поэтому поля ввода у строки нет —
@@ -346,6 +395,36 @@
                                         1 слойная 14мм
                                     </option>
                                 </select>
+
+                                <div th:if="${cp.fileMode}"
+                                     class="control-param-row__value">
+
+                                    <!--
+                                        Имя поля задаётся вручную, а не
+                                        через th:field: Spring собирает
+                                        список файлов values[i].files по
+                                        имени, и th:field на списке
+                                        MultipartFile подставил бы в
+                                        value непечатное значение.
+                                    -->
+                                    <input type="file"
+                                           th:id="'files-' + ${cp.id}"
+                                           th:name="|values[${stat.index}].files|"
+                                           multiple>
+
+                                    <small class="control-param-row__hint">
+                                        Выберите ровно
+                                        <span th:text="${
+                                            cp.fileCount != null
+                                                ? cp.fileCount
+                                                : '—'
+                                        }">3</span>
+                                        файл(ов): приложение создаст
+                                        папку изделия по адресу и
+                                        положит файлы туда.
+                                    </small>
+
+                                </div>
 
                                 <input type="text"
                                        th:if="${cp.textMode}"

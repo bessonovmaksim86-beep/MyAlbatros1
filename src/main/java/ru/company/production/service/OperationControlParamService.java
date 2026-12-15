@@ -4,6 +4,7 @@ import jakarta.persistence.EntityNotFoundException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
 import ru.company.production.dto.ControlParamView;
 import ru.company.production.dto.ControlParamValueForm;
 import ru.company.production.dto.SystemCompositionRow;
@@ -26,6 +27,7 @@ import ru.company.production.repository.ProductSerialRepository;
 import ru.company.production.repository.SerialProductionOrderRepository;
 import ru.company.production.repository.TechProcessOperationControlParamRepository;
 
+import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -67,6 +69,7 @@ public class OperationControlParamService {
     private final WorkshopDistributionService distributionService;
     private final DeviceCellBindingService deviceBindingService;
     private final SystemBindingService systemBindingService;
+    private final ControlParamFileService fileService;
 
     /**
      * Есть ли у операции строки графика контролируемые параметры.
@@ -189,7 +192,10 @@ public class OperationControlParamService {
                 labelOf(classifier),
                 cell.getFullNumber(),
                 labelOf(classifier),
-                view.bindingTypeName()
+                view.bindingTypeName(),
+                view.fileFolderPath(),
+                view.fileCount(),
+                view.fileTargetFolder()
         );
     }
 
@@ -402,22 +408,60 @@ public class OperationControlParamService {
 
         LocalDateTime moment = LocalDateTime.now();
 
-        for (TechProcessOperationControlParam link : links) {
-            ControlParamValueForm form = submitted.get(link.getId());
-            ProductSerial effective = effectiveSerial(
-                    link, serial, boundByParam);
+        /*
+         * Файловые папки создаются после успешного проведения, но до
+         * фиксации транзакции: если запись оборвётся, папки будут
+         * убраны, а работа останется непроведённой.
+         */
+        List<Path> createdFolders = new ArrayList<>();
 
-            if (!isMarked(link, form, effective)) {
-                /*
-                 * Пустая отметка необязательного параметра — не факт
-                 * контроля: в журнале остаётся только то, что
-                 * исполнитель действительно внёс или подтвердил.
-                 */
-                continue;
+        try {
+            for (TechProcessOperationControlParam link : links) {
+                ControlParamValueForm form = submitted.get(link.getId());
+                ProductSerial effective = effectiveSerial(
+                        link, serial, boundByParam);
+
+                if (!isMarked(link, form, effective)) {
+                    /*
+                     * Пустая отметка необязательного параметра — не факт
+                     * контроля: в журнале остаётся только то, что
+                     * исполнитель действительно внёс или подтвердил.
+                     */
+                    continue;
+                }
+
+                OperationControlParam fact = toFact(link, form, row,
+                        classifierOf(effective), effective, moment);
+
+                if (modeOf(link.getControlParam())
+                        == ControlParamView.Mode.FILES) {
+                    int required = link.getFileCount() == null
+                            ? 0
+                            : link.getFileCount();
+
+                    Path folder = fileService.storeFiles(
+                            link.getFileFolderPath(),
+                            effective == null
+                                    ? null
+                                    : effective.getFullNumber(),
+                            filesOf(form),
+                            required
+                    );
+
+                    createdFolders.add(folder);
+
+                    fact.setFileFolderPath(folder.toString());
+                    fact.setFileCount(required);
+                }
+
+                ocpRepo.save(fact);
+            }
+        } catch (RuntimeException ex) {
+            for (Path folder : createdFolders) {
+                fileService.deleteQuietly(folder);
             }
 
-            ocpRepo.save(toFact(link, form, row,
-                    classifierOf(effective), moment));
+            throw ex;
         }
     }
 
@@ -428,12 +472,19 @@ public class OperationControlParamService {
      * ячейка вошла в это изделие, тогда как матрица заказа знает
      * только состав на весь ЗНП разом.
      */
-    private static ProductSerial effectiveSerial(
+    private ProductSerial effectiveSerial(
             TechProcessOperationControlParam link,
             ProductSerial serial,
             Map<Long, ProductSerial> boundByParam
     ) {
-        if (boundByParam.isEmpty()) {
+        /*
+         * Привязка ячейки есть только у самих ячеечных параметров:
+         * для остальных (текст, список, файлы) изделием строки
+         * остаётся экземпляр — прибор или система.
+         */
+        if (boundByParam.isEmpty()
+                || modeOf(link.getControlParam())
+                        != ControlParamView.Mode.CELL) {
             return serial;
         }
 
@@ -534,6 +585,17 @@ public class OperationControlParamService {
         }
 
         /*
+         * Файлы (V124): технолог требует ровно заданное число файлов,
+         * а приложение кладёт их в подпапку изделия. Проверка папки
+         * и количества — здесь, до проведения работы: иначе цех
+         * закрыл бы операцию, не сверив документы.
+         */
+        if (mode == ControlParamView.Mode.FILES) {
+            validateFiles(link, param, form, serial);
+            return;
+        }
+
+        /*
          * Соответствие ячейки проверяет сервер, а не подтверждает
          * исполнитель: галка «ячейка подходит» при несовпадении была
          * бы либо ложью, либо блокированной кнопкой без объяснения
@@ -603,6 +665,70 @@ public class OperationControlParamService {
         }
     }
 
+    /*
+     * Проверка файлового параметра перед проведением.
+     *
+     * Обязательный параметр требует ровно заданное технологом число
+     * файлов; необязательный молчит, пока файлов нет, но если
+     * исполнитель что-то приложил — количество всё равно обязано
+     * совпасть: иначе в папке изделия лежал бы неполный комплект.
+     */
+    private void validateFiles(
+            TechProcessOperationControlParam link,
+            ControlParam param,
+            ControlParamValueForm form,
+            ProductSerial serial
+    ) {
+        int required = link.getFileCount() == null
+                ? 0
+                : link.getFileCount();
+
+        if (required <= 0) {
+            throw new IllegalStateException(
+                    "Параметр «" + param.getName() + "»: технолог не указал "
+                            + "количество файлов"
+            );
+        }
+
+        long actual = filesOf(form).size();
+
+        if (!link.isMandatory() && actual == 0) {
+            return;
+        }
+
+        if (serial == null) {
+            throw new IllegalStateException(
+                    "Параметр «" + param.getName() + "»: у изделия ещё нет "
+                            + "номера — папку для файлов не создать"
+            );
+        }
+
+        if (actual != required) {
+            throw new IllegalStateException(
+                    "Параметр «" + param.getName() + "»: файлов должно быть "
+                            + "ровно " + required + ", выбрано " + actual
+            );
+        }
+
+        /*
+         * Папка проверяется на диске до проведения: если адрес
+         * технолога недоступен, исполнитель должен узнать об этом
+         * сразу, а не после закрытия операции.
+         */
+        fileService.requireBase(link.getFileFolderPath());
+    }
+
+    private static List<MultipartFile>
+            filesOf(ControlParamValueForm form) {
+        if (form == null || form.getFiles() == null) {
+            return List.of();
+        }
+
+        return form.getFiles().stream()
+                .filter(file -> file != null && !file.isEmpty())
+                .toList();
+    }
+
     private void requireClassifierMatches(
             ControlParam param,
             TechProcessOperationControlParam link,
@@ -643,6 +769,7 @@ public class OperationControlParamService {
             ControlParamValueForm form,
             OrderScheduleRow row,
             ProductClassifier actualClassifier,
+            ProductSerial serial,
             LocalDateTime moment
     ) {
         ControlParam param = link.getControlParam();
@@ -679,6 +806,7 @@ public class OperationControlParamService {
              */
             fact.setActualClassifier(actualClassifier);
         }
+        /* FILES: путь папки и число файлов проставляет вызывающий. */
 
         return fact;
     }
@@ -719,7 +847,17 @@ public class OperationControlParamService {
                  */
                 null,
                 null,
-                param.getBindingTypeName()
+                param.getBindingTypeName(),
+                mode == ControlParamView.Mode.FILES
+                        ? link.getFileFolderPath()
+                        : null,
+                mode == ControlParamView.Mode.FILES
+                        ? link.getFileCount()
+                        : null,
+                mode == ControlParamView.Mode.FILES
+                        ? fileService.targetFolderName(
+                                link.getFileFolderPath(), actualNumber)
+                        : null
         );
     }
 
@@ -739,6 +877,15 @@ public class OperationControlParamService {
     private ControlParamView.Mode modeOf(ControlParam param) {
         if (param.isBindingMode()) {
             return ControlParamView.Mode.BINDING;
+        }
+
+        /*
+         * «Файлы» — явный тип (V124), он важнее эвристики по слову в
+         * наименовании: даже если параметр назвали «Файлы ячейки»,
+         * исполнитель выбирает файлы, а не получает отметку ячейки.
+         */
+        if (param.isFileMode()) {
+            return ControlParamView.Mode.FILES;
         }
 
         if (param.isCellMode()) {
@@ -785,6 +932,16 @@ public class OperationControlParamService {
          */
         if (mode == ControlParamView.Mode.BINDING) {
             return serial != null;
+        }
+
+        /*
+         * Файлы отмечены, когда исполнитель приложил хотя бы один:
+         * необязательный параметр без файлов не попадает в журнал
+         * фактов, а обязательный с пустым набором не пройдёт
+         * проверку количества.
+         */
+        if (mode == ControlParamView.Mode.FILES) {
+            return !filesOf(form).isEmpty();
         }
 
         return mode == ControlParamView.Mode.LIST

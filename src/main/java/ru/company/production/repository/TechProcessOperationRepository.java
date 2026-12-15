@@ -5,6 +5,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
+import ru.company.production.entity.OperationTypeCode;
 import ru.company.production.entity.TechProcessOperation;
 
 import java.util.Collection;
@@ -76,8 +77,11 @@ public interface TechProcessOperationRepository
      *
      * Нужны при создании ЗНП для конкретного серийника: список операций
      * берётся из маршрута изделия-датчика, а не из выпуска. Учитывается
-     * только базовый активный маршрут, только операции типа KITTING,
-     * порядок — по позиции в маршруте.
+     * только базовый активный маршрут, только комплектовочные виды
+     * операций ({@code :typeCodes} — см.
+     * {@link OperationTypeCode#kittingCodes()}), порядок — по позиции в
+     * маршруте, чтобы ЗНП вносились в том же порядке, в котором
+     * операции идут в техпроцессе.
      */
     @EntityGraph(attributePaths = {
             "operation",
@@ -95,12 +99,12 @@ public interface TechProcessOperationRepository
             where link.classifier.id = :classifierId
               and link.basic = true
               and techProcess.active = true
-              and operationType.code = :typeCode
+              and operationType.code in :typeCodes
             order by node.position asc
             """)
     List<TechProcessOperation> findBasicProcessKittingByClassifier(
             @Param("classifierId") Long classifierId,
-            @Param("typeCode") String typeCode
+            @Param("typeCodes") Collection<String> typeCodes
     );
 
     /**

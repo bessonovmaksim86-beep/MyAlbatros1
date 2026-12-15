@@ -8,7 +8,8 @@
  * значило бы иметь два источника правды о дереве.
  *
  * Связь «родитель → ребёнок» читается из data-атрибутов строки по
- * НОМЕРУ заказа: проекция списка идентификатор родителя не отдаёт.
+ * ИДЕНТИФИКАТОРУ заказа: номер вводит диспетчер, и два заказа могут
+ * получить одинаковый номер, а идентификатор уникален всегда.
  */
 (() => {
     'use strict';
@@ -33,12 +34,12 @@
     }
 
     /*
-     * Строки, входящие в заказ с указанным номером (непосредственные
-     * дети, без рекурсии).
+     * Строки, входящие в заказ с указанным идентификатором
+     * (непосредственные дети, без рекурсии).
      */
-    function childrenOf(rows, nodeNumber) {
+    function childrenOf(rows, nodeId) {
         return rows.filter(
-            (row) => row.getAttribute('data-parent') === nodeNumber
+            (row) => row.getAttribute('data-parent') === nodeId
         );
     }
 
@@ -49,8 +50,8 @@
      * уровнями, но рекурсия на произвольных данных из базы читалась бы
      * как потенциальный stack overflow.
      */
-    function hideBranch(rows, nodeNumber) {
-        const pending = childrenOf(rows, nodeNumber);
+    function hideBranch(rows, nodeId) {
+        const pending = childrenOf(rows, nodeId);
 
         while (pending.length > 0) {
 
@@ -74,8 +75,8 @@
      * дети, их собственные ветви остаются свёрнутыми — так стрелка
      * работает ступенчато и диспетчер не теряет ориентировку.
      */
-    function expandBranch(rows, nodeNumber, toggle) {
-        childrenOf(rows, nodeNumber).forEach((row) => {
+    function expandBranch(rows, nodeId, toggle) {
+        childrenOf(rows, nodeId).forEach((row) => {
             row.classList.remove('row-hidden');
         });
 
@@ -153,13 +154,13 @@
                 return;
             }
 
-            const nodeNumber = toggle.getAttribute('data-node');
+            const nodeId = toggle.getAttribute('data-node');
 
             if (toggle.classList.contains('expanded')) {
-                hideBranch(rows, nodeNumber);
+                hideBranch(rows, nodeId);
                 toggle.classList.remove('expanded');
             } else {
-                expandBranch(rows, nodeNumber, toggle);
+                expandBranch(rows, nodeId, toggle);
             }
         });
     }

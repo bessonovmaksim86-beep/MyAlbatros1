@@ -197,9 +197,9 @@ public class ControlParamService {
                             .existsByControlParamId(param.getId())) {
 
                 throw new IllegalArgumentException(
-                        "Нельзя превратить параметр «"
+                        "Нельзя сменить тип параметра «"
                                 + param.getName()
-                                + "» в текстовый — его варианты уже "
+                                + "» — его варианты уже "
                                 + "используются в маршрутах"
                 );
             }

@@ -104,11 +104,40 @@ public class ProductionOrderListInterceptor implements HandlerInterceptor {
         modelAndView.addObject(TREE, tree);
 
         /*
+         * Счётчики для подписи списка.
+         *
+         * «Показано записей: 94» ничего не говорило о содержимом: в
+         * выдаче лежали и выпуски, и их ЗНП одной кучей. Диспетчеру
+         * нужно число заказов верхнего уровня (ЗП) и сколько входящих
+         * ЗНП показано под ними, поэтому считаем их по уже
+         * построенному дереву: отдельный проход по строкам дал бы те же
+         * числа, но второй раз.
+         */
+        modelAndView.addObject("treeRootCount", rootCountOf(tree));
+        modelAndView.addObject("treeComponentCount",
+                tree.size() - rootCountOf(tree));
+
+        /*
          * Верх диапазона ползунка берётся из уже посчитанных глубин:
          * дерево строится одним проходом, и второй обход тех же связей
          * только плодил бы код.
          */
         modelAndView.addObject("treeMaxDepth", maxDepthOf(tree));
+    }
+
+    /* Заказы верхнего уровня: узел без родителя в списке. */
+    private static int rootCountOf(List<Map<String, Object>> tree) {
+
+        int count = 0;
+
+        for (Map<String, Object> node : tree) {
+
+            if (node.get("parent") == null) {
+                count++;
+            }
+        }
+
+        return count;
     }
 
     private static int maxDepthOf(List<Map<String, Object>> tree) {
@@ -130,10 +159,10 @@ public class ProductionOrderListInterceptor implements HandlerInterceptor {
     /*
      * Плоский перечень узлов дерева.
      *
-     * Связь родитель → ребёнок держится ПО НОМЕРУ заказа, а не по
-     * идентификатору: проекция строки (ProductionOrderListItemView)
-     * отдаёт parentOrderNumber, но не id родителя — тот же разбор, что
-     * у фильтра по выпуску в сервисе обогащения.
+     * Связь родитель → ребёнок держится ИДЕНТИФИКАТОРОМ заказа
+     * (parentOrderId): номер вводит диспетчер и он же приходит строкой
+     * из выгрузки 1С, поэтому одинаковый номер у двух заказов подвесил
+     * бы чужие ЗНП под одним выпуском. Идентификатор уникален всегда.
      *
      * Порядок строк сохранён как в списке, иерархию из него строит
      * скрипт: так фильтр по статусу или выпуску, убравший родителя, не
@@ -148,10 +177,10 @@ public class ProductionOrderListInterceptor implements HandlerInterceptor {
         }
 
         /*
-         * Строим Map номер → узел, чтобы потом быстро найти детей.
+         * Строим Map идентификатор → узел, чтобы потом быстро найти детей.
          */
         List<Map<String, Object>> nodes = new ArrayList<>();
-        Map<String, Map<String, Object>> byNumber = new LinkedHashMap<>();
+        Map<Long, Map<String, Object>> byId = new LinkedHashMap<>();
 
         for (ProductionOrderListItemView row : rows) {
 
@@ -159,7 +188,7 @@ public class ProductionOrderListInterceptor implements HandlerInterceptor {
 
             node.put("id", row.getId());
             node.put("number", row.getNumber());
-            node.put("parent", blankToNull(row.getParentOrderNumber()));
+            node.put("parent", row.getParentOrderId());
             node.put("kind", row.getKindColumn());
             node.put("component", row.isComponent());
             node.put("serials", serialsOf(serialsByOrder, row.getId()));
@@ -179,7 +208,7 @@ public class ProductionOrderListInterceptor implements HandlerInterceptor {
             node.put("deleteConfirmText", row.getDeleteConfirmText());
 
             nodes.add(node);
-            byNumber.put(row.getNumber(), node);
+            byId.put(row.getId(), node);
         }
 
         /*
@@ -189,11 +218,11 @@ public class ProductionOrderListInterceptor implements HandlerInterceptor {
          * чтение depth у родителя: порядок строк в списке задан датой и
          * номером, поэтому родитель обязан стоять раньше ребёнка.
          */
-        Set<String> parents = new HashSet<>();
+        Set<Long> parents = new HashSet<>();
 
         for (Map<String, Object> node : nodes) {
 
-            String parent = (String) node.get("parent");
+            Long parent = (Long) node.get("parent");
 
             if (parent != null) {
                 parents.add(parent);
@@ -202,8 +231,8 @@ public class ProductionOrderListInterceptor implements HandlerInterceptor {
 
         for (Map<String, Object> node : nodes) {
 
-            node.put("depth", depthOf((String) node.get("parent"), byNumber));
-            node.put("hasChildren", parents.contains(node.get("number")));
+            node.put("depth", depthOf((Long) node.get("parent"), byId));
+            node.put("hasChildren", parents.contains(node.get("id")));
         }
 
         return orderDepthFirst(nodes, parents);
@@ -217,7 +246,7 @@ public class ProductionOrderListInterceptor implements HandlerInterceptor {
      * строка ребёнка выше строки родителя выглядела бы ошибкой
      * вложенности.
      *
-     * Корнями считают узлы без родителя И узлы, чей родителя в списке
+     * Корнями считают узлы без родителя И узлы, чьего родителя в списке
      * нет, — последний отсеян фильтром или снят с активности. Иначе
      * такая ветвь исчезла бы из выдачи целиком: обход идёт от корней,
      * и без этого допущения отфильтрованный список показал бы пустую
@@ -225,14 +254,14 @@ public class ProductionOrderListInterceptor implements HandlerInterceptor {
      */
     private List<Map<String, Object>> orderDepthFirst(
             List<Map<String, Object>> nodes,
-            Set<String> parentNumbers) {
+            Set<Long> parentIds) {
 
-        Map<String, List<Map<String, Object>>> childrenOf =
+        Map<Long, List<Map<String, Object>>> childrenOf =
                 new LinkedHashMap<>();
 
         for (Map<String, Object> node : nodes) {
 
-            String parent = (String) node.get("parent");
+            Long parent = (Long) node.get("parent");
 
             childrenOf
                     .computeIfAbsent(parent, key -> new ArrayList<>())
@@ -240,14 +269,14 @@ public class ProductionOrderListInterceptor implements HandlerInterceptor {
         }
 
         List<Map<String, Object>> ordered = new ArrayList<>(nodes.size());
-        Set<String> visited = new HashSet<>();
+        Set<Long> visited = new HashSet<>();
         Deque<Map<String, Object>> stack = new ArrayDeque<>();
 
         for (Map<String, Object> node : nodes) {
 
-            String parent = (String) node.get("parent");
+            Long parent = (Long) node.get("parent");
 
-            if (parent == null || !parentNumbers.contains(parent)) {
+            if (parent == null || !parentIds.contains(parent)) {
                 stack.push(node);
             }
         }
@@ -255,17 +284,17 @@ public class ProductionOrderListInterceptor implements HandlerInterceptor {
         while (!stack.isEmpty()) {
 
             Map<String, Object> node = stack.pop();
-            String number = (String) node.get("number");
+            Long id = (Long) node.get("id");
 
             /* Цикл «родитель ↔ ребёнок» не должен зациклить обход. */
-            if (!visited.add(number)) {
+            if (!visited.add(id)) {
                 continue;
             }
 
             ordered.add(node);
 
             List<Map<String, Object>> children =
-                    childrenOf.getOrDefault(number, List.of());
+                    childrenOf.getOrDefault(id, List.of());
 
             /*
              * Дети кладутся в стек в обратном порядке: стек разворачивает
@@ -283,7 +312,7 @@ public class ProductionOrderListInterceptor implements HandlerInterceptor {
          */
         for (Map<String, Object> node : nodes) {
 
-            if (!visited.contains((String) node.get("number"))) {
+            if (!visited.contains((Long) node.get("id"))) {
                 ordered.add(node);
             }
         }
@@ -292,29 +321,29 @@ public class ProductionOrderListInterceptor implements HandlerInterceptor {
     }
 
     /*
-     * Глубина узла по номеру его родителя: 0 у заказа без родителя.
+     * Глубина узла по идентификатору его родителя: 0 у заказа без родителя.
      *
      * Родитель, отсутствующий в списке (снят с активности или отсеян
      * фильтром), глубину не увеличивает — узел становится корнем.
-     * Множество посещённых номеров держит обход на случай цикла в
-     * ссылках «родитель ↔ ребёнок».
+     * Множество посещённых идентификаторов держит обход на случай цикла
+     * в ссылках «родитель ↔ ребёнок».
      */
-    private int depthOf(String parentNumber,
-                        Map<String, Map<String, Object>> byNumber) {
+    private int depthOf(Long parentId,
+                        Map<Long, Map<String, Object>> byId) {
 
         int depth = 0;
-        Set<String> visited = new HashSet<>();
+        Set<Long> visited = new HashSet<>();
 
-        while (parentNumber != null && visited.add(parentNumber)) {
+        while (parentId != null && visited.add(parentId)) {
 
-            Map<String, Object> parent = byNumber.get(parentNumber);
+            Map<String, Object> parent = byId.get(parentId);
 
             if (parent == null) {
                 break;
             }
 
             depth++;
-            parentNumber = (String) parent.get("parent");
+            parentId = (Long) parent.get("parent");
         }
 
         return depth;
@@ -329,15 +358,6 @@ public class ProductionOrderListInterceptor implements HandlerInterceptor {
         String serials = serialsByOrder.get(orderId);
 
         return serials == null || serials.isBlank() ? "—" : serials;
-    }
-
-    private String blankToNull(String value) {
-
-        if (value == null || value.isBlank() || "—".equals(value)) {
-            return null;
-        }
-
-        return value;
     }
 
     /*

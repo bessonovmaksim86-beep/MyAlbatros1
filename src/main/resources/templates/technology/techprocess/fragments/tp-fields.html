@@ -544,6 +544,36 @@
                                        }"
                                        hidden>
 
+                                <!--
+                                    Параметр «Файлы» (V124): адрес папки,
+                                    куда исполнитель кладёт файлы, и
+                                    сколько файлов там должно оказаться.
+                                -->
+                                <input type="text"
+                                       class="form-control tp-param-folder"
+                                       data-tp-param-folder
+                                       maxlength="1024"
+                                       placeholder="Адрес папки, например \\server\share\files"
+                                       th:value="${
+                                           paramItem.fileFolderPath != null
+                                               ? paramItem.fileFolderPath
+                                               : ''
+                                       }"
+                                       hidden>
+
+                                <input type="number"
+                                       class="form-control tp-param-file-count"
+                                       data-tp-param-file-count
+                                       min="1"
+                                       step="1"
+                                       placeholder="Количество файлов"
+                                       th:value="${
+                                           paramItem.fileCount != null
+                                               ? paramItem.fileCount
+                                               : ''
+                                       }"
+                                       hidden>
+
                                 <label class="tp-param-mandatory"
                                        title="Значение обязательно для внесения исполнителем">
                                     <input type="checkbox"
@@ -930,6 +960,26 @@
                            data-tp-param-text
                            maxlength="255"
                            placeholder="Введите значение"
+                           hidden>
+
+                    <!--
+                        Параметр «Файлы» (V124): адрес папки и
+                        количество файлов. Показываются только у
+                        параметра типа FILES.
+                    -->
+                    <input type="text"
+                           class="form-control tp-param-folder"
+                           data-tp-param-folder
+                           maxlength="1024"
+                           placeholder="Адрес папки, например \\server\share\files"
+                           hidden>
+
+                    <input type="number"
+                           class="form-control tp-param-file-count"
+                           data-tp-param-file-count
+                           min="1"
+                           step="1"
+                           placeholder="Количество файлов"
                            hidden>
 
                     <label class="tp-param-mandatory"

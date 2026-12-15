@@ -380,15 +380,10 @@
                         <h2>Список заказов на производство</h2>
 
                         <small>
-                            Показано записей:
-
-                            <strong th:text="${
-                                productionOrders != null
-                                    ? #lists.size(productionOrders)
-                                    : 0
-                            }">
-                                0
-                            </strong>
+                            Заказов на производство:
+                            <strong th:text="${treeRootCount != null ? treeRootCount : 0}">0</strong>,
+                            входящих ЗНП:
+                            <strong th:text="${treeComponentCount != null ? treeComponentCount : 0}">0</strong>.
                         </small>
 
                     </div>
@@ -457,25 +452,27 @@
                                 заказ стоит сразу перед входящими в него
                                 ЗНП, и разметке не нужно ничего сортировать.
 
-                                data-node — номер заказа, data-parent —
-                                номер родителя: связь держится номером,
-                                потому что проекция строки идентификатор
-                                родителя не отдаёт.
+                                data-node — идентификатор заказа,
+                                data-parent — идентификатор родителя:
+                                связь держится идентификатором, потому
+                                что номер заказа вводит диспетчер, и два
+                                заказа теоретически могут получить
+                                одинаковый номер.
                             -->
                             <tr th:each="node : ${znpTree}"
                                 class="tree-row"
                                 th:classappend="'row-depth-' + ${node['depth']}"
-                                th:attr="data-node=${node['number']},
+                                th:attr="data-node=${node['id']},
                                          data-parent=${node['parent']},
                                          data-depth=${node['depth']},
-                                         data-expandable=${node['hasChildren']}">
+                                         data-expandable=${node['hasChildren']}>
 
                                 <td class="col-tree-expand">
 
                                     <button type="button"
                                             class="tree-toggle"
                                             th:if="${node['hasChildren']}"
-                                            th:attr="data-node=${node['number']}"
+                                            th:attr="data-node=${node['id']}"
                                             th:title="'Показать входящие в ' + ${node['number']}">
                                     </button>
 

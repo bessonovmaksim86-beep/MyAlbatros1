@@ -66,10 +66,23 @@ public record ControlParamView(
          * Тип изделия, которое привязывает параметр (BINDING):
          * «Датчик», «Прибор». Нужен форме, чтобы подписать поле.
          */
-        String bindingTypeName
+        String bindingTypeName,
+
+        /** Адрес папки из требования технолога (FILES). */
+        String fileFolderPath,
+
+        /** Сколько файлов требует технолог (FILES). */
+        Integer fileCount,
+
+        /**
+         * Подпапка изделия, которая будет создана в адресе (FILES):
+         * «<номер>», а при повторном контроле — «<номер>_1» и далее.
+         * Пусто — номер изделия ещё не определён.
+         */
+        String fileTargetFolder
 ) {
 
-    public enum Mode { LIST, TEXT, CELL, BINDING }
+    public enum Mode { LIST, TEXT, CELL, BINDING, FILES }
 
     public record Option(Long id, String value) {}
 
@@ -137,6 +150,14 @@ public record ControlParamView(
      */
     public boolean isBindingMode() {
         return mode == Mode.BINDING;
+    }
+
+    /**
+     * Параметр «Файлы» (V124): исполнитель выбирает файлы, а
+     * приложение кладёт их в подпапку изделия.
+     */
+    public boolean isFileMode() {
+        return mode == Mode.FILES;
     }
 
 }
