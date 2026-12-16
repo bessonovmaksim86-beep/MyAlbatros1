@@ -308,12 +308,35 @@ public interface OrderScheduleRowRepository
     );
 
     /**
+     * Дата окончания плана всего заказа покупателя — максимум плановой
+     * даты его строк.
+     *
+     * Нужна списку заказов на производство: у выпуска верхнего уровня
+     * собственной комплектовочной операции нет, и его срок — конец
+     * плана заказа покупателя целиком (последняя операция маршрута).
+     * Черновик (DRAFT) планом не считается, как и в остальных
+     * запросах планирования.
+     */
+    @Query("""
+            select row.customerOrder.id as orderId,
+                   max(row.plannedDate) as endDate
+            from OrderScheduleRow row
+            where row.status = :status
+              and row.customerOrder.id in :customerOrderIds
+            group by row.customerOrder.id
+            """)
+    List<PlanEndDateView> findPlanEndDatesOfCustomerOrders(
+            @Param("status") ScheduleRowStatus status,
+            @Param("customerOrderIds") Collection<Long> customerOrderIds
+    );
+
+    /**
      * Дата окончания плана вложенного ЗНП: строки его комплектовочной
      * операции в графике заказа покупателя.
      *
      * Заказ-комплектующий, вложенный в выпуск, собственной ветви плана
      * не имеет (V56) — его работу планирует заказ покупателя, и ключом
-     * служат пара «заказ покупателя + операция заказа».
+     * служат пара «заказ покупателя + операция».
      */
     @Query("""
             select row.customerOrder.id as orderId,

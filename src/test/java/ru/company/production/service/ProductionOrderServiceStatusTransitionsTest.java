@@ -177,6 +177,107 @@ class ProductionOrderServiceStatusTransitionsTest {
                     () -> service.plan(1L));
             assertTrue(ex.getMessage().contains("ЗНП"));
         }
+
+        /*
+         * Атомарность позиции заказа покупателя.
+         *
+         * Позиция — это система, датчик внутри неё и номера ЗНП в
+         * датчике. У корня своих привязанных серийников нет (система
+         * помечается выпущенной заказом, а не входит в него), поэтому
+         * проверка по одному заказу молча прошла бы как выполненная и
+         * каскад увёл бы в работу датчик с незакрытыми операциями.
+         */
+        @Test
+        @DisplayName("plan: неполные ЗНП датчика не дают взять в работу корень")
+        void planRefusesWhenNestedZnpIncomplete() {
+
+            ProductionOrder head = createOrder(1L, ProductionOrderStatus.NEW);
+            ProductionOrder sensor = createOrder(2L, ProductionOrderStatus.NEW,
+                    head);
+            ProductSerial sensorSerial = createSensorSerial(288L, 1081L);
+
+            when(productionOrderRepository.findDetailedById(1L))
+                    .thenReturn(Optional.of(head));
+            when(productionOrderItemRepository.countByOrderId(1L))
+                    .thenReturn(0L);
+            when(productionOrderItemRepository.countWithoutZnpByOrderId(1L))
+                    .thenReturn(0L);
+            when(productionOrderRepository.findActiveChildren(1L))
+                    .thenReturn(List.of(sensor));
+            when(productionOrderRepository.findActiveChildren(2L))
+                    .thenReturn(List.of());
+
+            /*
+             * У корня привязанных серийников нет, у датчика — один.
+             * Из двух операций маршрута закрыта одна: второй ЗНП нет.
+             */
+            when(serialKittingService.findAttachedSerials(1L))
+                    .thenReturn(List.of());
+            when(serialKittingService.findAttachedSerials(2L))
+                    .thenReturn(List.of(sensorSerial));
+            when(productSerialRepository.findById(288L))
+                    .thenReturn(Optional.of(sensorSerial));
+            when(techProcessOperationRepository.findBasicProcessKittingByClassifier(
+                    eq(1081L), anyList()))
+                    .thenReturn(List.of(
+                            createKittingNode(500L),
+                            createKittingNode(501L)
+                    ));
+            when(serialProductionOrderRepository
+                    .findCoveredOperationIdsBySerialId(288L))
+                    .thenReturn(Set.of(500L));
+
+            IllegalStateException ex = assertThrows(IllegalStateException.class,
+                    () -> service.plan(1L));
+
+            assertTrue(ex.getMessage().contains("не все номера ЗНП"),
+                    ex.getMessage());
+            assertEquals(ProductionOrderStatus.NEW, head.getStatus(),
+                    "отказ обязан вернуться до смены статуса");
+        }
+
+        @Test
+        @DisplayName("plan: все ЗНП датчика заведены — корень берётся в работу")
+        void planAllowsWhenNestedZnpComplete() {
+
+            ProductionOrder head = createOrder(1L, ProductionOrderStatus.NEW);
+            ProductionOrder sensor = createOrder(2L, ProductionOrderStatus.NEW,
+                    head);
+            ProductSerial sensorSerial = createSensorSerial(288L, 1081L);
+
+            when(productionOrderRepository.findDetailedById(1L))
+                    .thenReturn(Optional.of(head));
+            when(productionOrderRepository.save(any()))
+                    .thenAnswer(i -> i.getArgument(0));
+            when(productionOrderItemRepository.countByOrderId(1L))
+                    .thenReturn(0L);
+            when(productionOrderItemRepository.countWithoutZnpByOrderId(1L))
+                    .thenReturn(0L);
+            when(productionOrderRepository.findActiveChildren(1L))
+                    .thenReturn(List.of(sensor));
+            when(productionOrderRepository.findActiveChildren(2L))
+                    .thenReturn(List.of());
+
+            when(serialKittingService.findAttachedSerials(1L))
+                    .thenReturn(List.of());
+            when(serialKittingService.findAttachedSerials(2L))
+                    .thenReturn(List.of(sensorSerial));
+            when(productSerialRepository.findById(288L))
+                    .thenReturn(Optional.of(sensorSerial));
+            when(techProcessOperationRepository.findBasicProcessKittingByClassifier(
+                    eq(1081L), anyList()))
+                    .thenReturn(List.of(
+                            createKittingNode(500L),
+                            createKittingNode(501L)
+                    ));
+            when(serialProductionOrderRepository
+                    .findCoveredOperationIdsBySerialId(288L))
+                    .thenReturn(Set.of(500L, 501L));
+
+            service.plan(1L);
+
+            assertEquals(ProductionOrderStatus.IN_WORK, head.getStatus());
+        }
     }
 
     /* ======================== ВЫПОЛНЕНИЕ ======================== */
@@ -550,5 +651,36 @@ class ProductionOrderServiceStatusTransitionsTest {
         item.setStatus(status);
         item.setPosition(1);
         return item;
+    }
+
+    /**
+     * Серийник датчика заказа покупателя.
+     *
+     * Маршрут комплектования ищется по классификатору изделия,
+     * поэтому серийнику достаточно классификатора.
+     */
+    private ProductSerial createSensorSerial(Long id, Long classifierId) {
+
+        ProductClassifier classifier = new ProductClassifier();
+        classifier.setId(classifierId);
+
+        ProductSerial serial = new ProductSerial();
+        serial.setId(id);
+        serial.setProductClassifier(classifier);
+
+        return serial;
+    }
+
+    /** Узел базового маршрута: комплектовочная операция изделия. */
+    private TechProcessOperation createKittingNode(Long operationId) {
+
+        Operation operation = new Operation();
+        operation.setId(operationId);
+
+        TechProcessOperation node = new TechProcessOperation();
+        node.setId(operationId);
+        node.setOperation(operation);
+
+        return node;
     }
 }

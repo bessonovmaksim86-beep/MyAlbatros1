@@ -292,4 +292,26 @@ public interface OperationRepository
             @Param("term") String term,
             Pageable pageable
     );
+
+    /*
+     * Поиск операций по названию изделия для привязки ЗНП.
+     * Используется при импорте ЗНП: система ищет операцию,
+     * у которой znpItemName совпадает с названием изделия из ЗНП.
+     */
+    @EntityGraph(attributePaths = {
+            "operationName",
+            "operationType",
+            "service",
+            "organizationUnit",
+            "executorRole"
+    })
+    @Query("""
+            select operation
+            from Operation operation
+            where lower(operation.znpItemName) = lower(:znpItemName)
+            order by operation.operationName.name asc
+            """)
+    List<Operation> findByZnpItemName(
+            @Param("znpItemName") String znpItemName
+    );
 }

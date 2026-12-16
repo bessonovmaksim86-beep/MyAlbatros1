@@ -337,12 +337,10 @@ class WorkshopDistributionServicePolicyTest {
         }
 
         @Test
-        @DisplayName("получение комплектации и распределение работ не распределяют")
+        @DisplayName("получение комплектации не распределяют")
         void byOperationType() {
             assertTrue(WorkshopDistributionService.isNonDistributableOperation(
                     row(OperationTypeCode.KIT_RECEIPT, null)));
-            assertTrue(WorkshopDistributionService.isNonDistributableOperation(
-                    row(OperationTypeCode.WORK_DISTRIBUTION, null)));
         }
 
         @Test
@@ -381,7 +379,7 @@ class WorkshopDistributionServicePolicyTest {
         @Test
         @DisplayName("типы операций без распределения")
         void nonDistributionTypes() {
-            assertEquals(Set.of("KIT_RECEIPT", "WORK_DISTRIBUTION"),
+            assertEquals(Set.of("KIT_RECEIPT"),
                     WorkshopDistributionService.NON_DISTRIBUTION_TYPE_CODES);
         }
 

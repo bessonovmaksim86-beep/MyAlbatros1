@@ -14,6 +14,9 @@ public interface RouteOperationProbe {
 
     String getOperationTypeName();
 
+    /** Код роли-исполнителя: руководящие операции не требуют привязки. */
+    String getExecutorRoleCode();
+
     String getUnitName();
 
     String getProcessCode();

@@ -10,6 +10,8 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import ru.company.production.entity.ZnpImportKind;
 import ru.company.production.entity.ZnpImportRow;
 import ru.company.production.entity.ZnpImportStatus;
+import ru.company.production.repository.CustomerOrderRepository;
+import ru.company.production.repository.OperationRepository;
 import ru.company.production.repository.ProductionOrderRepository;
 import ru.company.production.repository.ProductSerialRepository;
 import ru.company.production.repository.SerialProductionOrderRepository;
@@ -66,6 +68,12 @@ class ZnpImportServiceClearBufferTest {
     @Mock
     private ZnpImportProductMatcher productMatcher;
 
+    @Mock
+    private CustomerOrderRepository customerOrderRepository;
+
+    @Mock
+    private OperationRepository operationRepository;
+
     private ZnpImportService service;
 
     @BeforeEach
@@ -79,7 +87,9 @@ class ZnpImportServiceClearBufferTest {
                 serialKittingService,
                 productionOrderService,
                 productSerialRepository,
-                productMatcher
+                customerOrderRepository,
+                productMatcher,
+                operationRepository
         );
     }
 

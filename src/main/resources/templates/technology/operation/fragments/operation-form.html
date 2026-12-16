@@ -209,6 +209,32 @@
 
         </div>
 
+        <div class="form-group">
+
+            <label for="znpItemName">
+                Изделие для ЗНП
+            </label>
+
+            <input id="znpItemName"
+                   type="text"
+                   th:field="*{znpItemName}"
+                   maxlength="255"
+                   autocomplete="off"
+                   placeholder="Например: термоэлемент, датчик давления">
+
+            <small>
+                Название изделия для автоматической привязки ЗНП при парсинге.
+                Система найдёт операцию с таким названием изделия в ЗНП.
+            </small>
+
+            <small class="field-error"
+                   th:if="${#fields.hasErrors('znpItemName')}"
+                   th:errors="*{znpItemName}">
+                Ошибка названия изделия
+            </small>
+
+        </div>
+
     </div>
 
     <div class="operation-form-actions">

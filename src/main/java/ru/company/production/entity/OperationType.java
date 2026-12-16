@@ -40,6 +40,12 @@ public class OperationType {
     @Column(nullable = false, length = 255)
     private String name;
 
+    /*
+     * Описание типа операции для отображения в подсказках.
+     */
+    @Column(length = 2000)
+    private String description;
+
     @Column(nullable = false)
     private boolean active = true;
 

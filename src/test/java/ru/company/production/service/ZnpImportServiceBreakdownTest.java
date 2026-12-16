@@ -7,19 +7,24 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import ru.company.production.entity.CustomerOrder;
+import ru.company.production.entity.CustomerOrderItem;
+import ru.company.production.entity.ProductClassifier;
 import ru.company.production.entity.ProductSerial;
 import ru.company.production.entity.ProductType;
-import ru.company.production.entity.ProductionOrder;
 import ru.company.production.entity.ZnpImportKind;
 import ru.company.production.entity.ZnpImportRow;
 import ru.company.production.entity.ZnpImportStatus;
 import ru.company.production.entity.ZnpKind;
+import ru.company.production.repository.CustomerOrderRepository;
+import ru.company.production.repository.OperationRepository;
 import ru.company.production.repository.ProductionOrderRepository;
 import ru.company.production.repository.ProductSerialRepository;
 import ru.company.production.repository.SerialProductionOrderRepository;
 import ru.company.production.repository.ZnpImportRowRepository;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 
@@ -29,24 +34,21 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.lenient;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
  * Разбор дерева выгрузки, предзаполнение групповой формы и отбор
- * выпусков — три вещи, которые диспетчер видит на странице привязки
+ * заказов покупателя — три вещи, которые диспетчер видит на странице
+ * привязки
  * и в форме группового ЗНП.
  *
  * <p>Смысл проверок в одном: система обязана показать диспетчеру, ЧТО
  * она поняла из выгрузки, до того как что-либо создаст. Молча
- * распределить нерасшифрованное изделие или предложить выпуск с
- * занятыми операциями — значит отдать в производство документ,
- * который потом нельзя разобрать, не трогая выпуск.
+ * распределить нерасшифрованное изделие или предложить заказ
+ * покупателя без свободных серийников — значит отдать в производство
+ * документ, который потом нельзя разобрать.
  */
 @ExtendWith(MockitoExtension.class)
 class ZnpImportServiceBreakdownTest {
@@ -73,7 +75,13 @@ class ZnpImportServiceBreakdownTest {
     private ProductSerialRepository productSerialRepository;
 
     @Mock
+    private CustomerOrderRepository customerOrderRepository;
+
+    @Mock
     private ZnpImportProductMatcher productMatcher;
+
+    @Mock
+    private OperationRepository operationRepository;
 
     private ZnpImportService service;
 
@@ -87,7 +95,9 @@ class ZnpImportServiceBreakdownTest {
                 serialKittingService,
                 productionOrderService,
                 productSerialRepository,
-                productMatcher
+                customerOrderRepository,
+                productMatcher,
+                operationRepository
         );
     }
 
@@ -400,194 +410,297 @@ class ZnpImportServiceBreakdownTest {
      * ================================================================ */
 
     @Nested
-    @DisplayName("отбор выпусков")
-    class Releases {
+    @DisplayName("отбор заказов покупателя")
+    class CustomerOrders {
 
-        private ProductionOrder release(long id, String number) {
+        private CustomerOrder customerOrder(long id, String number) {
 
-            ProductionOrder order = new ProductionOrder();
+            CustomerOrder order = new CustomerOrder();
 
             order.setId(id);
             order.setNumber(number);
+            order.setOrderDate(LocalDate.of(2026, 11, 24));
             order.setActive(true);
 
             return order;
         }
 
         /**
-         * Начатое комплектование не запирает заказ.
+         * Серийник позиции заказа покупателя.
          *
-         * Раньше отбор смотрел только на корни каталога и отбрасывал
-         * заказ с активными детьми: выпуск, в который уже завели
-         * комплектующие, пропадал из списка вместе со своим датчиком,
-         * и привязать следующий заказ дерева было некуда.
+         * Реестр связывает номер с заказом через позицию: выпуска
+         * (issued_production_order_id) у него нет, и искать свободные
+         * номера надо именно по позиции.
          */
-        @Test
-        @DisplayName("выпуск с начатым комплектованием остаётся")
-        void keepsReleaseWithStartedKitting() {
+        private ProductSerial serial(
+                long id,
+                int number,
+                ProductType type,
+                long classifierId,
+                CustomerOrder order,
+                int position
+        ) {
 
-            ZnpImportRow head = row(1L, "0000008138", "Датчик ДУУ4МА");
+            ProductClassifier classifier = new ProductClassifier();
 
-            when(importRowRepository.findById(1L))
-                    .thenReturn(Optional.of(head));
-            when(productionOrderRepository.findActiveRoots())
-                    .thenReturn(List.of(release(119L, "ЗП-2026-022")));
-            when(productMatcher.match(any(), any(), any()))
-                    .thenReturn(found(1010L, 1010, ProductType.SENSOR, 100L));
-            when(productSerialRepository.findOrdersWithFreeSerialOfProduct(
-                    1010L, 100L))
-                    .thenReturn(List.of(release(119L, "ЗП-2026-022")));
+            classifier.setId(classifierId);
 
-            ZnpImportService.ReleaseFilter filter =
-                    service.filterReleases(1L, false);
+            CustomerOrderItem item = new CustomerOrderItem();
 
-            assertEquals(1, filter.releases().size());
-            assertEquals(0, filter.hidden());
+            item.setId(id + 1000);
+            item.setPosition(position);
+            item.setCustomerOrder(order);
 
-            verify(productionOrderRepository, never())
-                    .existsActiveChildren(anyLong());
+            ProductSerial serial = new ProductSerial();
+
+            serial.setId(id);
+            serial.setSerial(number);
+            serial.setProductType(type);
+            serial.setProductClassifier(classifier);
+            serial.setCustomerOrderItem(item);
+
+            return serial;
         }
 
+        /**
+         * Отбор идёт от заказа покупателя, а не от выпуска: заказ
+         * покупателя не имеет головного заказа на производство, и
+         * кандидат — тот, где есть свободная пара «система + датчик».
+         */
         @Test
-        @DisplayName("заказ без свободного датчика изделия отсекается")
-        void hidesReleaseOfOtherProduct() {
+        @DisplayName("заказ со свободной парой системы и датчика остаётся")
+        void keepsOrderWithFreePair() {
 
-            ZnpImportRow head = row(1L, "0000008138",
-                    "Датчик уровня ультразвуковой ДУУ2М");
+            ZnpImportRow head = row(1L, "0000009193", "Система");
 
             when(importRowRepository.findById(1L))
                     .thenReturn(Optional.of(head));
-            when(productionOrderRepository.findActiveRoots())
-                    .thenReturn(List.of(release(120L, "ЗП-2026-023")));
+
+            CustomerOrder order = customerOrder(35L, "ЗП-2026-478");
+
+            when(customerOrderRepository.findAll())
+                    .thenReturn(List.of(order));
+
+            when(productMatcher.match(any(), any(), any()))
+                    .thenAnswer(invocation -> "Система"
+                            .equals(invocation.getArgument(0))
+                            ? found(1571L, 3004, ProductType.SYSTEM, null)
+                            : found(1081L, 1081, ProductType.SENSOR, 1L));
+
+            when(productSerialRepository.findFreeSerialsOfProductInCustomerOrders(
+                    any(), any(), any()))
+                    .thenReturn(List.of(
+                            serial(305L, 1, ProductType.SYSTEM, 1571L,
+                                    order, 1),
+                            serial(306L, 1, ProductType.SENSOR, 1081L,
+                                    order, 2)
+                    ));
+
+            ZnpImportService.CustomerOrderFilter filter =
+                    service.filterCustomerOrders(1L, false);
+
+            assertEquals(1, filter.orders().size());
+            assertEquals(35L, filter.orders().get(0).customerOrderId());
+            assertEquals(1, filter.orders().get(0).freePairs());
+            assertEquals(0, filter.hidden());
+        }
+
+        /**
+         * Пары нет — заказ не кандидат: привязывать дерево не к чему,
+         * и показывать его значило бы вести диспетчера к отказу.
+         */
+        @Test
+        @DisplayName("заказ без свободных серийников отсекается")
+        void hidesOrderWithoutFreeSerials() {
+
+            ZnpImportRow head = row(1L, "0000009193", "Датчик ДУУ4МА");
+
+            when(importRowRepository.findById(1L))
+                    .thenReturn(Optional.of(head));
+
+            CustomerOrder order = customerOrder(35L, "ЗП-2026-478");
+
+            when(customerOrderRepository.findAll())
+                    .thenReturn(List.of(order));
+
             when(productMatcher.match(any(), any(), any()))
                     .thenReturn(found(1010L, 1010, ProductType.SENSOR, 100L));
-            when(productSerialRepository.findOrdersWithFreeSerialOfProduct(
-                    1010L, 100L))
+
+            when(productSerialRepository.findFreeSerialsOfProductInCustomerOrders(
+                    any(), any(), any()))
                     .thenReturn(List.of());
 
-            ZnpImportService.ReleaseFilter filter =
-                    service.filterReleases(1L, false);
+            ZnpImportService.CustomerOrderFilter filter =
+                    service.filterCustomerOrders(1L, false);
 
-            assertTrue(filter.releases().isEmpty());
+            assertTrue(filter.orders().isEmpty());
             assertEquals(1, filter.hidden());
         }
 
-        @Test
-        @DisplayName("подходящий заказ остаётся в списке")
-        void keepsMatchingRelease() {
-
-            ZnpImportRow head = row(1L, "0000008138",
-                    "Датчик уровня ультразвуковой ДУУ2М");
-
-            when(importRowRepository.findById(1L))
-                    .thenReturn(Optional.of(head));
-            when(productionOrderRepository.findActiveRoots())
-                    .thenReturn(List.of(release(120L, "ЗП-2026-023")));
-            when(productMatcher.match(any(), any(), any()))
-                    .thenReturn(found(1010L, 1010, ProductType.SENSOR, 100L));
-            when(productSerialRepository.findOrdersWithFreeSerialOfProduct(
-                    1010L, 100L))
-                    .thenReturn(List.of(release(120L, "ЗП-2026-023")));
-
-            ZnpImportService.ReleaseFilter filter =
-                    service.filterReleases(1L, false);
-
-            assertEquals(1, filter.releases().size());
-            assertEquals(0, filter.hidden());
-        }
-
         /**
-         * Вложенный заказ тоже предлагается: датчик может быть
-         * выпущен не корневым заказом, а ЗНП внутри него, и отбор по
-         * иерархии терял бы его.
+         * Система и датчик сопоставляются по номеру изделия: номер без
+         * пары — не кандидат.
          */
         @Test
-        @DisplayName("вложенный заказ с датчиком виден отбору")
-        void keepsNestedRelease() {
+        @DisplayName("заказ с номерами без пары отсекается")
+        void hidesOrderWithoutMatchingPair() {
 
-            ZnpImportRow head = row(1L, "0000008138",
-                    "Датчик уровня ультразвуковой ДУУ2М");
+            ZnpImportRow system = row(1L, "0000009193", "Система");
+            ZnpImportRow sensor = child(system, 2L, "0000009194", "Датчик");
 
             when(importRowRepository.findById(1L))
-                    .thenReturn(Optional.of(head));
-            when(productionOrderRepository.findActiveRoots())
-                    .thenReturn(List.of());
+                    .thenReturn(Optional.of(system));
+            when(importRowRepository.findByStatusOrdered(
+                    ZnpImportStatus.PENDING))
+                    .thenReturn(List.of(system, sensor));
+
+            CustomerOrder order = customerOrder(35L, "ЗП-2026-478");
+
+            when(customerOrderRepository.findAll())
+                    .thenReturn(List.of(order));
+
             when(productMatcher.match(any(), any(), any()))
-                    .thenReturn(found(1010L, 1010, ProductType.SENSOR, 100L));
-            when(productSerialRepository.findOrdersWithFreeSerialOfProduct(
-                    1010L, 100L))
-                    .thenReturn(List.of(release(121L, "ЗНП-333")));
+                    .thenAnswer(invocation -> "Система"
+                            .equals(invocation.getArgument(0))
+                            ? found(1571L, 3004, ProductType.SYSTEM, null)
+                            : found(1081L, 1081, ProductType.SENSOR, 1L));
 
-            assertEquals(1,
-                    service.filterReleases(1L, false).releases().size());
-        }
-
-        /**
-         * «Показать все заказы» отдаёт все действующие заказы и не
-         * трогает подбор изделия: это аварийный путь, когда отбор
-         * пуст, и сужать его по изделию нельзя.
-         */
-        @Test
-        @DisplayName("режим «все заказы» отдаёт все действующие")
-        void allReleasesSkipProductSelection() {
-
-            when(productSerialRepository
-                    .findAllActiveForReleaseSelection())
+            when(productSerialRepository.findFreeSerialsOfProductInCustomerOrders(
+                    any(), any(), any()))
                     .thenReturn(List.of(
-                            release(119L, "ЗП-2026-022"),
-                            release(120L, "ЗП-2026-023")
+                            serial(305L, 1, ProductType.SYSTEM, 1571L,
+                                    order, 1),
+                            serial(306L, 2, ProductType.SENSOR, 1081L,
+                                    order, 2)
                     ));
 
-            ZnpImportService.ReleaseFilter filter =
-                    service.filterReleases(1L, true);
+            assertTrue(service.filterCustomerOrders(1L, false)
+                    .orders().isEmpty());
+        }
 
-            assertEquals(2, filter.releases().size());
+        /**
+         * Дерево без системы комплектует само себя: пара состоит из
+         * одного датчика, и заказ с таким номером — кандидат.
+         */
+        @Test
+        @DisplayName("дерево без системы даёт пару из одного датчика")
+        void keepsOrderWithoutSystemInTree() {
+
+            ZnpImportRow head = row(1L, "0000009194", "Датчик ДУУ4МА");
+
+            when(importRowRepository.findById(1L))
+                    .thenReturn(Optional.of(head));
+
+            CustomerOrder order = customerOrder(35L, "ЗП-2026-478");
+
+            when(customerOrderRepository.findAll())
+                    .thenReturn(List.of(order));
+
+            when(productMatcher.match(any(), any(), any()))
+                    .thenReturn(found(1081L, 1081, ProductType.SENSOR, 1L));
+
+            when(productSerialRepository.findFreeSerialsOfProductInCustomerOrders(
+                    any(), any(), any()))
+                    .thenReturn(List.of(
+                            serial(306L, 1, ProductType.SENSOR, 1081L,
+                                    order, 2),
+                            serial(308L, 2, ProductType.SENSOR, 1081L,
+                                    order, 4)
+                    ));
+
+            ZnpImportService.CustomerOrderFilter filter =
+                    service.filterCustomerOrders(1L, false);
+
+            assertEquals(1, filter.orders().size());
+            assertEquals(2, filter.orders().get(0).freePairs());
+        }
+
+        /**
+         * «Показать все заказы» отдаёт все активные заказы и не трогает
+         * подбор изделия: это аварийный путь, когда отбор пуст, и
+         * сужать его по изделию нельзя.
+         */
+        @Test
+        @DisplayName("режим «все заказы» отдаёт все активные")
+        void allOrdersSkipProductSelection() {
+
+            ZnpImportRow head = row(1L, "0000009193", "Система");
+
+            when(importRowRepository.findById(1L))
+                    .thenReturn(Optional.of(head));
+            when(importRowRepository.findByStatusOrdered(
+                    ZnpImportStatus.PENDING))
+                    .thenReturn(List.of(head));
+
+            when(customerOrderRepository.findAll())
+                    .thenReturn(List.of(
+                            customerOrder(34L, "ЗП-2026-477"),
+                            customerOrder(35L, "ЗП-2026-478")
+                    ));
+
+            ZnpImportService.CustomerOrderFilter filter =
+                    service.filterCustomerOrders(1L, true);
+
+            assertEquals(2, filter.orders().size());
             assertEquals(0, filter.hidden());
-            verifyNoInteractions(productMatcher, importRowRepository);
-            verify(productionOrderRepository, never())
-                    .findActiveRoots();
+            verifyNoInteractions(productSerialRepository);
+        }
+
+        /** Снятый заказ не показывается даже в режиме «все заказы». */
+        @Test
+        @DisplayName("снятый заказ не показывается")
+        void hidesInactiveOrder() {
+
+            ZnpImportRow head = row(1L, "0000009193", "Система");
+
+            when(importRowRepository.findById(1L))
+                    .thenReturn(Optional.of(head));
+            when(importRowRepository.findByStatusOrdered(
+                    ZnpImportStatus.PENDING))
+                    .thenReturn(List.of(head));
+
+            CustomerOrder inactive = customerOrder(34L, "ЗП-2026-477");
+
+            inactive.setActive(false);
+
+            when(customerOrderRepository.findAll())
+                    .thenReturn(List.of(
+                            inactive,
+                            customerOrder(35L, "ЗП-2026-478")
+                    ));
+
+            ZnpImportService.CustomerOrderFilter filter =
+                    service.filterCustomerOrders(1L, true);
+
+            assertEquals(1, filter.orders().size());
+            assertEquals(35L, filter.orders().get(0).customerOrderId());
         }
 
         @Test
         @DisplayName("нерасшифрованное изделие не запирает список")
-        void unmatchableProductKeepsReleases() {
+        void unmatchableProductKeepsOrders() {
 
-            ZnpImportRow head = row(1L, "0000008138", "Заглушка 469999.001");
+            ZnpImportRow head = row(1L, "0000009193", "Заглушка 469999.001");
 
             when(importRowRepository.findById(1L))
                     .thenReturn(Optional.of(head));
-            when(productionOrderRepository.findActiveRoots())
-                    .thenReturn(List.of(release(120L, "ЗП-2026-023")));
+
+            when(customerOrderRepository.findAll())
+                    .thenReturn(List.of(
+                            customerOrder(34L, "ЗП-2026-477"),
+                            customerOrder(35L, "ЗП-2026-478")
+                    ));
+
             when(productMatcher.match(any(), any(), any()))
                     .thenReturn(notFound("обозначение не найдено"));
 
-            ZnpImportService.ReleaseFilter filter =
-                    service.filterReleases(1L, false);
+            ZnpImportService.CustomerOrderFilter filter =
+                    service.filterCustomerOrders(1L, false);
 
-            assertEquals(1, filter.releases().size(),
+            assertEquals(2, filter.orders().size(),
                     "пробел в классификаторе не имеет права лишать "
                             + "диспетчера работы");
             verifyNoInteractions(productSerialRepository);
-        }
-
-        @Test
-        @DisplayName("обработка выпуска по изделию сверяется по роду датчика")
-        void matchesBySensorClassAsWell() {
-
-            ZnpImportRow head = row(1L, "0000008138",
-                    "Датчик уровня ультразвуковой ДУУ2М");
-
-            when(importRowRepository.findById(1L))
-                    .thenReturn(Optional.of(head));
-            when(productionOrderRepository.findActiveRoots())
-                    .thenReturn(List.of(release(120L, "ЗП-2026-023")));
-            when(productMatcher.match(any(), any(), any()))
-                    .thenReturn(found(1010L, 1010, ProductType.SENSOR, 100L));
-            when(productSerialRepository.findOrdersWithFreeSerialOfProduct(
-                    anyLong(), anyLong()))
-                    .thenReturn(List.of(release(120L, "ЗП-2026-023")));
-
-            assertEquals(1, service.filterReleases(1L, false).releases().size());
         }
     }
 

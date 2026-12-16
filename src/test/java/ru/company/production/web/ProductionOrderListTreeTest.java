@@ -83,6 +83,45 @@ class ProductionOrderListTreeTest {
     }
 
     @Test
+    @DisplayName("корень дерева — заказ покупателя, под ним заказы на производство")
+    void customerOrderBecomesRoot() {
+
+        ProductionOrderListItemView release =
+                rowWithCustomer(1L, "ЗНП-2026-001", null, "ЗП-2026-478");
+        ProductionOrderListItemView head =
+                rowWithCustomer(2L, "ЗНП-2026-00000009193", 1L, "ЗП-2026-478");
+
+        List<Map<String, Object>> tree = treeOf(List.of(release, head));
+
+        assertEquals(3, tree.size(),
+                "заказ покупателя добавляется одной строкой-корнем");
+
+        Map<String, Object> customer = tree.get(0);
+
+        assertEquals("ЗП-2026-478", customer.get("number"));
+        assertEquals(true, customer.get("customer"));
+        assertEquals("customer:ЗП-2026-478", customer.get("id"));
+        assertEquals(0, customer.get("depth"));
+        assertEquals(true, customer.get("hasChildren"));
+
+        assertEquals("ЗНП-2026-001", tree.get(1).get("number"));
+        assertEquals("customer:ЗП-2026-478", tree.get(1).get("parent"),
+                "заказ на производство входит в заказ покупателя");
+        assertEquals(1, tree.get(1).get("depth"));
+
+        assertEquals("ЗНП-2026-00000009193", tree.get(2).get("number"));
+        assertEquals(1L, tree.get(2).get("parent"));
+        assertEquals(2, tree.get(2).get("depth"));
+
+        ModelAndView model = modelOf(List.of(release, head));
+
+        assertEquals(1, model.getModel().get("treeCustomerCount"));
+        assertEquals(1, model.getModel().get("treeRootCount"),
+                "заказ покупателя не считается заказом на производство");
+        assertEquals(1, model.getModel().get("treeComponentCount"));
+    }
+
+    @Test
     @DisplayName("заявка на привязку идёт по идентификатору родителя, а не по номеру")
     void linkUsesParentIdNotNumber() {
 
@@ -187,12 +226,22 @@ class ProductionOrderListTreeTest {
             Long parentId,
             String parentNumber
     ) {
+        return rowWithCustomer(id, number, parentId, null);
+    }
+
+    private static ProductionOrderListItemView rowWithCustomer(
+            Long id,
+            String number,
+            Long parentId,
+            String customerOrderNumber
+    ) {
         Map<String, Object> answers = new LinkedHashMap<>();
 
         answers.put("getId", id);
         answers.put("getNumber", number);
         answers.put("getParentOrderId", parentId);
-        answers.put("getParentOrderNumber", parentNumber);
+        answers.put("getParentOrderNumber", null);
+        answers.put("getCustomerOrderNumber", customerOrderNumber);
         answers.put("getOrderDate", LocalDate.of(2026, 12, 1));
         answers.put("getDueDate", LocalDate.of(2026, 12, 20));
         answers.put("getItemCount", 1L);

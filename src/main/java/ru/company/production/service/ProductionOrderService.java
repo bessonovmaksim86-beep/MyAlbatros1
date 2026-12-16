@@ -1241,11 +1241,15 @@ public class ProductionOrderService {
         }
 
         /*
+         * Позиция заказа покупателя берётся в работу целиком: система,
+         * датчик внутри неё и все номера ЗНП в датчике — или ничего.
          * Заказ-комплектующий берут в работу только когда каждая
          * комплектовочная операция изделия, в которое он вошёл, закрыта
-         * вложенным ЗНП. Без этого цех получил бы изделие, у которого
-         * часть операций комплектования не оформлена ни одним
-         * документом, — ровно то, на что указал диспетчер.
+         * вложенным ЗНП; проверка идёт по всему поддереву, поэтому
+         * корень не уйдёт в работу раньше датчика. Без этого цех
+         * получил бы изделие, у которого часть операций комплектования
+         * не оформлена ни одним документом, — ровно то, на что указал
+         * диспетчер.
          *
          * Проверка держится здесь, а не в карточке: вложенные ЗНП
          * дописывают и после создания заказа, и тот же страж обязан
@@ -1455,43 +1459,109 @@ public class ProductionOrderService {
      * проверяемый заказ закрывает свою операцию и требовать второго
      * ЗНП на неё незачем.
      *
+     * Проверяется не сам заказ, а всё его поддерево. Позиция заказа
+     * покупателя (система, датчик внутри неё и номера ЗНП в датчике)
+     * берётся в работу целиком или не берётся вовсе: статус «В работе»
+     * распространяется каскадом вниз, поэтому корень не имеет права
+     * уйти в работу раньше, чем у датчика заведены все номера ЗНП.
+     * У корня своих привязанных серийников нет — система помечается
+     * выпущенной заказом, а не входит в него, — и проверка по одному
+     * заказу молча прошла бы как выполненная.
+     *
      * Изделие без настроенного маршрута проверять нечем — пустой
      * перечень операций не блокирует взятие в работу.
      */
     private void requireNestedZnpCovered(ProductionOrder order) {
 
         Set<String> uncoveredNames = new LinkedHashSet<>();
+        Set<Long> checkedSerials = new HashSet<>();
 
-        for (ProductSerial serial
-                : serialKittingService.findAttachedSerials(order.getId())) {
+        for (ProductionOrder node : subtree(order)) {
 
-            Set<Long> covered = serialProductionOrderRepository
-                    .findCoveredOperationIdsBySerialId(serial.getId());
+            for (ProductSerial serial
+                    : serialKittingService.findAttachedSerials(node.getId())) {
 
-            for (Operation operation
-                    : findSerialKittingOperations(serial.getId())) {
+                if (serial.getId() == null
+                        || !checkedSerials.add(serial.getId())) {
+                    continue;
+                }
 
-                if (operation.getId() != null
-                        && !covered.contains(operation.getId())) {
+                Set<Long> covered = serialProductionOrderRepository
+                        .findCoveredOperationIdsBySerialId(serial.getId());
 
-                    uncoveredNames.add(
-                            operation.getOperationName() == null
-                                    ? ""
-                                    : operation.getOperationName().getName()
-                    );
+                for (Operation operation
+                        : findSerialKittingOperations(serial.getId())) {
+
+                    if (operation.getId() != null
+                            && !covered.contains(operation.getId())) {
+
+                        uncoveredNames.add(
+                                operation.getOperationName() == null
+                                        ? ""
+                                        : operation.getOperationName().getName()
+                        );
+                    }
                 }
             }
         }
 
         if (!uncoveredNames.isEmpty()) {
             throw new IllegalStateException(
-                    "В заказ-комплектующий «" + order.getNumber()
-                            + "» не внесены номера ЗНП для операций: "
+                    "Нельзя взять заказ «" + order.getNumber()
+                            + "» в работу: не все номера ЗНП внесены. Без "
+                            + "номера ЗНП остались операции: "
                             + String.join(", ", uncoveredNames)
-                            + " — создайте вложенные заказы-комплектующие"
-                            + " напротив каждой операции"
+                            + " — заведите заказ-комплектующий напротив "
+                            + "каждой из них"
             );
         }
+    }
+
+    /**
+     * Заказ и всё его поддерево — сам заказ и входящие в него заказы
+     * -комплектующие на любой глубине.
+     *
+     * Порядок — от родителя к детям: сверки, которые обходят дерево,
+     * обязаны охватывать и корень, и то, что в него входит. Глубина
+     * ограничена посещёнными идентификаторами: битые данные выгрузки
+     * могут замкнуть подчинённость в кольцо, и обход обязан его
+     * пережить.
+     */
+    private List<ProductionOrder> subtree(ProductionOrder order) {
+
+        List<ProductionOrder> result = new ArrayList<>();
+
+        if (order.getId() == null) {
+            return List.of(order);
+        }
+
+        result.add(order);
+
+        Set<Long> visited = new HashSet<>();
+        List<ProductionOrder> pending = new ArrayList<>();
+
+        visited.add(order.getId());
+        pending.add(order);
+
+        while (!pending.isEmpty()) {
+
+            ProductionOrder node = pending.remove(pending.size() - 1);
+
+            for (ProductionOrder child
+                    : productionOrderRepository
+                    .findActiveChildren(node.getId())) {
+
+                if (child.getId() == null
+                        || !visited.add(child.getId())) {
+                    continue;
+                }
+
+                result.add(child);
+                pending.add(child);
+            }
+        }
+
+        return result;
     }
 
     /**
@@ -1799,15 +1869,6 @@ public class ProductionOrderService {
         }
 
         /*
-         * Уровень заказа фиксируется ДО снятий: isRoot() читает
-         * ленивую связь parentProductionOrder, а запросы ниже идут с
-         * clearAutomatically и очищают контекст — обращение к связи
-         * после них был бы LazyInitializationException (open-in-view
-         * выключен). Тот же приём, что при удалении заказа покупателя.
-         */
-        boolean root = order.isRoot();
-
-        /*
          * Плановые операции own-заказа снимаются первыми: запрос идёт с
          * clearAutomatically и очищает контекст, поэтому серийники и
          * заказ перечитываются ниже заново.
@@ -1825,40 +1886,54 @@ public class ProductionOrderService {
         orderScheduleRowRepository.deleteUncompletedByProductionOrderId(id);
 
         /*
-         * Освобождаем серийные номера, выданные выпуском: снимаем ссылку
+         * Связи комплектования снимаются у любого заказа, а не только у
+         * корневого: заказ-комплектующий (ЗНП) держит ими серийники
+         * датчика, и удалённый ЗНП не имеет права оставлять номер
+         * занятым в свободном резерве. Запрос идёт с clearAutomatically,
+         * поэтому заказ и серийники ниже читаются заново.
+         */
+        serialProductionOrderRepository.deleteByProductionOrderId(id);
+
+        /*
+         * Освобождаем серийные номера, выданные заказом: снимаем ссылку
          * на заказ, удаляем висячие ссылки комплектования
          * (SerialProductionOrder) и возвращаем статус «Выпущен», чтобы
          * номер вернулся в свободный резерв неотмеченным складом.
+         *
+         * Освобождение не привязано к корню: номер мог быть выдан и
+         * вложенному ЗНП, а его удаление обязано вернуть номер в резерв
+         * так же, как удаление выпуска.
          */
-        if (root) {
-            List<ProductSerial> released = new ArrayList<>();
+        List<ProductSerial> released = new ArrayList<>();
 
-            for (ProductSerial serial : productSerialRepository
-                    .findByProductionOrderId(order.getId())) {
+        for (ProductSerial serial : productSerialRepository
+                .findByProductionOrderId(id)) {
 
-                serialProductionOrderRepository
-                        .findDetailsBySerialId(serial.getId())
-                        .forEach(link ->
-                                serialProductionOrderRepository
-                                        .delete(link));
+            serialProductionOrderRepository
+                    .findDetailsBySerialId(serial.getId())
+                    .forEach(link ->
+                            serialProductionOrderRepository
+                                    .delete(link));
 
-                serial.setStatus(ProductSerialStatus.NEW);
-                serial.setIssuedProductionOrder(null);
-                productSerialRepository.saveAndFlush(serial);
+            serial.setStatus(ProductSerialStatus.NEW);
+            serial.setIssuedProductionOrder(null);
+            productSerialRepository.saveAndFlush(serial);
 
-                released.add(serial);
-            }
+            released.add(serial);
+        }
 
+        ProductionOrder fresh = requireActiveOrder(id);
+
+        if (!released.isEmpty()) {
             /*
              * Освобождение номера обязано остаться в истории: без строки
              * паспорт показал бы выпуск, которого больше нет, а возврат
              * номера в свободный резерв выглядел бы как ошибка данных.
              */
             journal.recordReleaseCancelled(
-                    released, order, actor, LocalDateTime.now());
+                    released, fresh, actor, LocalDateTime.now());
         }
 
-        ProductionOrder fresh = requireActiveOrder(id);
         fresh.setActive(false);
 
         return productionOrderRepository.save(fresh);

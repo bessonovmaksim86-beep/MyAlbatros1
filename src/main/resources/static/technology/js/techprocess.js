@@ -1273,6 +1273,27 @@
         const GAP_MARGIN = 12;
 
         const draw = () => {
+            /*
+             * A previous pass may have shifted the chain tail: reset
+             * the shift so that a redraw is idempotent. The shift
+             * lives on .tp-node-border (the colored wrapper), not on
+             * .tp-node — a transform on .tp-node would make it the
+             * containing block of the position:fixed detail card.
+             */
+            graph.querySelectorAll('.tp-node.tp-chain-shift')
+                .forEach(node => {
+                    node.classList.remove('tp-chain-shift');
+
+                    const border =
+                        node.querySelector('.tp-node-border');
+
+                    if (border) {
+                        border.style.transform = '';
+                    }
+                });
+
+            graph.style.paddingBottom = '';
+
             const box = graph.getBoundingClientRect();
 
             svg.setAttribute('viewBox',
@@ -1292,6 +1313,7 @@
              */
             const nodes = new Map();
             const items = [];
+            const elements = new Map();
 
             graph.querySelectorAll('.tp-node').forEach(node => {
                 const shape = node.querySelector('.tp-node-shape');
@@ -1312,7 +1334,285 @@
 
                 nodes.set(item.id, item);
                 items.push(item);
+                elements.set(item.id, node);
             });
+
+            const overlapsColumn = (a, b) =>
+                a.left < b.right - 1 && a.right > b.left + 1;
+
+            /*
+             * 1b. Row alignment of straight chains: an edge with a
+             * single outgoing and a single incoming connection joins
+             * two nodes into one row; align their vertical centers
+             * so the arrow between them is a straight line. The
+             * shift goes on .tp-node-border, like the tail shift.
+             */
+            const outCount = new Map();
+            const inCount = new Map();
+
+            edges.forEach(pair => {
+                const from = String(pair[0]);
+                const to = String(pair[1]);
+
+                if (!nodes.has(from) || !nodes.has(to)) {
+                    return;
+                }
+
+                outCount.set(from, (outCount.get(from) || 0) + 1);
+                inCount.set(to, (inCount.get(to) || 0) + 1);
+            });
+
+            const alignShift = new Map();
+
+            edges.forEach(pair => {
+                const from = String(pair[0]);
+                const to = String(pair[1]);
+
+                if ((outCount.get(from) || 0) !== 1
+                    || (inCount.get(to) || 0) !== 1) {
+                    return;
+                }
+
+                const delta = Math.round(
+                    nodes.get(to).middle - nodes.get(from).middle
+                );
+
+                if (Math.abs(delta) < 2) {
+                    return;
+                }
+
+                /*
+                 * Both nodes move to the midpoint of the pair, so
+                 * their centers match and the arrow is horizontal.
+                 */
+                const half = Math.round(delta / 2);
+
+                alignShift.set(from, half);
+                alignShift.set(to, -half);
+            });
+
+            alignShift.forEach((dy, id) => {
+                const item = nodes.get(id);
+                const element = elements.get(id);
+
+                if (!element || !dy) {
+                    return;
+                }
+
+                const collides = items.some(other =>
+                    other.id !== id
+                    && overlapsColumn(item, other)
+                    && item.top + dy < other.bottom + 6
+                    && item.bottom + dy > other.top - 6
+                );
+
+                if (collides) {
+                    return;
+                }
+
+                const border = element.querySelector('.tp-node-border')
+                    || element.querySelector('.tp-node-shape');
+
+                element.classList.add('tp-chain-shift');
+                border.style.transform = 'translateY(' + dy + 'px)';
+
+                item.top += dy;
+                item.bottom += dy;
+                item.middle += dy;
+            });
+
+            /*
+             * 1c. Vertical centering of the final chain tail.
+             *
+             * When the route ends in a consecutive line of operations
+             * (each following the previous one) and that line sits
+             * alone in its columns, it is dropped to the vertical
+             * center of the graph: the arrows between them become
+             * straight, and the arrows from the branching part
+             * converge to the center. The shift is applied to
+             * .tp-node-border (not .tp-node), because a transform on
+             * .tp-node would make it the containing block of the
+             * position:fixed detail card and break its placement.
+             */
+            const successors = new Map();
+            const predecessors = new Map();
+
+            edges.forEach(pair => {
+                const from = String(pair[0]);
+                const to = String(pair[1]);
+
+                if (!nodes.has(from) || !nodes.has(to)) {
+                    return;
+                }
+
+                if (!successors.has(from)) {
+                    successors.set(from, []);
+                }
+
+                successors.get(from).push(to);
+
+                if (!predecessors.has(to)) {
+                    predecessors.set(to, []);
+                }
+
+                predecessors.get(to).push(from);
+            });
+
+            /*
+             * Chain that ends at a sink: walk backwards from the sink
+             * through the first predecessor until a root (an operation
+             * with no predecessors). The result is ordered root → sink.
+             */
+            const chainTo = (sink) => {
+                const chain = [];
+                const seen = new Set();
+                let current = sink;
+
+                while (current && !seen.has(current)) {
+                    seen.add(current);
+                    chain.unshift(current);
+
+                    const before = predecessors.get(current) || [];
+                    current = before.length ? before[0] : null;
+                }
+
+                return chain;
+            };
+
+            let chain = [];
+
+            nodes.forEach((item, id) => {
+                if ((successors.get(id) || []).length) {
+                    return;
+                }
+
+                const candidate = chainTo(id);
+
+                if (candidate.length > chain.length) {
+                    chain = candidate;
+                }
+            });
+
+            /*
+             * Tail of the chain: the operations after the last one
+             * that sits in a dense column (more than one node). The
+             * tail is shifted only when it spans several columns —
+             * otherwise centering would collapse a vertical line
+             * into a single point.
+             */
+            const columnSize = (id) => items.reduce(
+                (count, other) => overlapsColumn(
+                    nodes.get(id), other
+                ) ? count + 1 : count,
+                0
+            );
+
+            let tailStart = 0;
+
+            for (let i = chain.length - 1; i >= 0; i--) {
+                if (columnSize(chain[i]) > 1) {
+                    tailStart = i + 1;
+                    break;
+                }
+            }
+
+            const tail = chain.slice(tailStart);
+            const tailColumns = new Set(
+                tail.map(id => Math.round(nodes.get(id).left))
+            );
+
+            if (tail.length && tailColumns.size > 1) {
+                const centerY = box.height / 2;
+                let overflow = 0;
+
+                tail.forEach(id => {
+                    const item = nodes.get(id);
+                    const element = elements.get(id);
+
+                    if (!element) {
+                        return;
+                    }
+
+                    const shift = Math.round(centerY - item.middle);
+
+                    if (shift <= 2) {
+                        return;
+                    }
+
+                    /*
+                     * No shift when it would overlap another node of
+                     * the same column.
+                     */
+                    const collides = items.some(other =>
+                        other.id !== id
+                        && overlapsColumn(item, other)
+                        && item.top + shift < other.bottom + 6
+                        && item.bottom + shift > other.top - 6
+                    );
+
+                    if (collides) {
+                        return;
+                    }
+
+                    /*
+                     * The shift goes on the colored wrapper, so that
+                     * the border and the inner shape move together;
+                     * otherwise the wrapper would stay at the old
+                     * place and look like a floating colored block.
+                     */
+                    const border = element.querySelector('.tp-node-border')
+                        || element.querySelector('.tp-node-shape');
+
+                    element.classList.add('tp-chain-shift');
+                    border.style.transform = 'translateY(' + shift + 'px)';
+
+                    overflow = Math.max(
+                        overflow,
+                        item.bottom + shift - (box.height - 10)
+                    );
+                });
+
+                /*
+                 * The shifted tail may stick out below the graph:
+                 * grow the bottom padding so the wrapper does not
+                 * clip it, then refresh the viewBox so the SVG layer
+                 * matches the new graph size.
+                 */
+                if (overflow > 0) {
+                    const current = parseFloat(
+                        window.getComputedStyle(graph).paddingBottom
+                    ) || 0;
+
+                    graph.style.paddingBottom =
+                        (current + overflow + 18) + 'px';
+                }
+
+                const finalBox = graph.getBoundingClientRect();
+
+                svg.setAttribute('viewBox',
+                    '0 0 ' + finalBox.width + ' ' + finalBox.height);
+
+                /*
+                 * Re-measure the shifted nodes so the arrows start
+                 * from their new position.
+                 */
+                tail.forEach(id => {
+                    const element = elements.get(id);
+
+                    if (!element
+                        || !element.classList.contains('tp-chain-shift')) {
+                        return;
+                    }
+
+                    const shape = element.querySelector('.tp-node-shape');
+                    const rect = shape.getBoundingClientRect();
+                    const item = nodes.get(id);
+
+                    item.top = rect.top - box.top;
+                    item.bottom = rect.bottom - box.top;
+                    item.middle = rect.top + rect.height / 2 - box.top;
+                });
+            }
 
             /*
              * 2. Column borders. A column is the set of nodes whose
@@ -1569,12 +1869,15 @@
                         + ' V ' + plan.y2
                         + ' H ' + (plan.x2 - 1);
                 } else {
-                    const channel = plan.channels[0].x;
-
+                    /*
+                     * Neighboring columns without a shared height:
+                     * a single straight line, so the arrow never
+                     * bends on a direct connection. The gap between
+                     * the columns is empty, so the line cannot cut
+                     * through a node body.
+                     */
                     d = 'M ' + plan.x1 + ' ' + plan.y1
-                        + ' H ' + channel
-                        + ' V ' + plan.y2
-                        + ' H ' + (plan.x2 - 1);
+                        + ' L ' + (plan.x2 - 1) + ' ' + plan.y2;
                 }
 
                 path.setAttribute('class', 'tp-link');

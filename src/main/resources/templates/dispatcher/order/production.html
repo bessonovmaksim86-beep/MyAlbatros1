@@ -82,6 +82,35 @@
             color: var(--muted, #64748b);
         }
 
+        .tree-table .row-depth-3 > td,
+        .tree-table .row-depth-4 > td,
+        .tree-table .row-depth-5 > td {
+            background: #fff;
+            font-size: 13px;
+            color: var(--muted, #64748b);
+        }
+
+        /* Корень дерева — заказ покупателя. */
+        .tree-table .customer-row > td {
+            background: #e8f1fd;
+            font-weight: 700;
+        }
+
+        .tree-table .col-check {
+            width: 64px;
+            text-align: center;
+        }
+
+        .order-check {
+            width: 18px;
+            height: 18px;
+            cursor: pointer;
+        }
+
+        .order-check:disabled {
+            cursor: not-allowed;
+        }
+
         .tree-table .row-hidden {
             display: none;
         }
@@ -380,7 +409,9 @@
                         <h2>Список заказов на производство</h2>
 
                         <small>
-                            Заказов на производство:
+                            Заказов покупателей:
+                            <strong th:text="${treeCustomerCount != null ? treeCustomerCount : 0}">0</strong>,
+                            заказов на производство:
                             <strong th:text="${treeRootCount != null ? treeRootCount : 0}">0</strong>,
                             входящих ЗНП:
                             <strong th:text="${treeComponentCount != null ? treeComponentCount : 0}">0</strong>.
@@ -388,26 +419,55 @@
 
                     </div>
 
-                    <!--
-                        Кнопка раскрытия/сворачивания дерева.
+                    <div style="display: flex; gap: 8px; align-items: center;">
 
-                        Ползунок глубины убран: дереву нужно не «сколько
-                        уровней видно», а одно из двух состояний — список
-                        компактный (видны только заказы верхнего уровня)
-                        или раскрыт целиком. Промежуточные положения
-                        диспетчеру не требовались, а точечно ветку всегда
-                        можно раскрыть стрелкой в строке.
+                        <!--
+                            Взятие отмеченных заказов в работу. Отметка
+                            вышестоящего ЗНП означает, что в работу идут
+                            все входящие в него заказы — каскад считает
+                            скрипт дерева, а сервис переводит статус по
+                            всему поддереву.
+                        -->
+                        <form method="post"
+                              id="planSelectedForm"
+                              th:action="@{/dispatcher/production-order/plan-selected}"
+                              onsubmit="return confirm('Взять отмеченные заказы в работу? Входящие в отмеченные ЗНП также будут переведены в работу.');">
 
-                        Верх диапазона (treeMaxDepth) считает сервер: у
-                        списка без вложенных заказов кнопки нет —
-                        сворачивать нечего.
-                    -->
-                    <button type="button"
-                            class="btn secondary compact"
-                            id="depthToggle"
-                            th:if="${treeMaxDepth != null and treeMaxDepth > 0}">
-                        ▾ Раскрыть все входящие
-                    </button>
+                            <input th:if="${_csrf != null}"
+                                   type="hidden"
+                                   th:name="${_csrf.parameterName}"
+                                   th:value="${_csrf.token}">
+
+                            <button type="submit"
+                                    class="btn primary compact"
+                                    id="planSelectedBtn"
+                                    disabled>
+                                Взять выбранные в работу
+                            </button>
+                        </form>
+
+                        <!--
+                            Кнопка раскрытия/сворачивания дерева.
+
+                            Ползунок глубины убран: дереву нужно не «сколько
+                            уровней видно», а одно из двух состояний — список
+                            компактный (видны только заказы верхнего уровня)
+                            или раскрыт целиком. Промежуточные положения
+                            диспетчеру не требовались, а точечно ветку всегда
+                            можно раскрыть стрелкой в строке.
+
+                            Верх диапазона (treeMaxDepth) считает сервер: у
+                            списка без вложенных заказов кнопки нет —
+                            сворачивать нечего.
+                        -->
+                        <button type="button"
+                                class="btn secondary compact"
+                                id="depthToggle"
+                                th:if="${treeMaxDepth != null and treeMaxDepth > 0}">
+                            ▾ Раскрыть все входящие
+                        </button>
+
+                    </div>
 
                 </div>
 
@@ -420,15 +480,16 @@
                             <thead>
                             <tr>
                                 <th class="col-tree-expand"></th>
-                                <th>Номер заказа</th>
-                                <th>Серийник(и)</th>
+                                <th>Заказ покупателя / заказ на производство</th>
+                                <th>Изделие по выгрузке</th>
+                                <th>Назначение</th>
                                 <th>Дата открытия</th>
-                                <th>Заказ покупателя</th>
                                 <th>Изделий</th>
                                 <th>Собрано</th>
                                 <th>Срок</th>
                                 <th>Статус</th>
                                 <th>Действия</th>
+                                <th class="col-check">В работу</th>
                             </tr>
                             </thead>
 
@@ -439,7 +500,7 @@
                                     or #lists.isEmpty(znpTree)
                                  }">
 
-                                <td colspan="10"
+                                <td colspan="11"
                                     class="empty-table">
                                     Заказы на производство пока не добавлены
                                 </td>
@@ -461,11 +522,14 @@
                             -->
                             <tr th:each="node : ${znpTree}"
                                 class="tree-row"
-                                th:classappend="'row-depth-' + ${node['depth']}"
+                                th:classappend="${node['customer']
+                                    ? 'customer-row'
+                                    : 'row-depth-' + node['depth']}"
                                 th:attr="data-node=${node['id']},
                                          data-parent=${node['parent']},
                                          data-depth=${node['depth']},
-                                         data-expandable=${node['hasChildren']}>
+                                         data-expandable=${node['hasChildren']},
+                                         data-customer=${node['customer']}">
 
                                 <td class="col-tree-expand">
 
@@ -484,42 +548,30 @@
                                 </td>
 
                                 <td class="cell-number"
+                                    th:style="|padding-left: ${node['depth'] * 20}px|"
                                     th:text="${node['number']}">
                                     ЗНП-2026-001
                                 </td>
 
                                 <!--
-                                    Серийные номера заказа одной строкой
-                                    через запятую. У выпуска это номера
-                                    выпускаемых экземпляров, у верхнего
-                                    ЗНП — датчики, в которые он вошёл.
-                                    Источник выбирает сервис по типу
-                                    заказа и кладёт подписанный перечень в
-                                    orderSerials по идентификатору заказа.
-
-                                    Перечень может быть длинным: датчиков у
-                                    заказа десятки, поэтому клетка тянется
-                                    и переносится, а не растягивает всю
-                                    таблицу.
-
-                                    Прочерок остаётся фолбэком: он закрывает
-                                    заказ, у которого номеров ещё нет, и не
-                                    даёт колонке выглядеть ошибкой, если
-                                    перечень не сформирован.
+                                    Изделие и назначение из строки выгрузки
+                                    1С, по которой заведён заказ. У заказа,
+                                    созданного вручную, строки выгрузки нет
+                                    — остаётся прочерк.
                                 -->
                                 <td style="max-width: 320px;
                                            white-space: normal;
                                            word-break: break-word;"
-                                    th:text="${node['serials']}">
-                                    121205333, 121205334
+                                    th:text="${node['productDisplay']}">
+                                    Измеритель температуры многоканальный
+                                </td>
+
+                                <td th:text="${node['role']}">
+                                    ЗНП на датчик
                                 </td>
 
                                 <td th:text="${node['orderDate']}">
                                     01.01.2026
-                                </td>
-
-                                <td th:text="${node['customerOrderNumber']}">
-                                    ЗП-2026-001
                                 </td>
 
                                 <td th:text="${node['itemCount']}">
@@ -536,6 +588,7 @@
 
                                 <td>
                                     <span class="status"
+                                          th:unless="${node['customer']}"
                                           th:classappend="${node['statusClass']}"
                                           th:text="${node['statusName']}">
                                         Статус
@@ -544,48 +597,13 @@
 
                                 <td>
 
-                                    <div class="table-actions">
+                                    <div class="table-actions"
+                                         th:unless="${node['customer']}">
 
                                         <a class="btn secondary compact"
                                            th:href="@{/dispatcher/production-order/{id}(id=${node['id']})}">
                                             Открыть
                                         </a>
-
-                                        <!--
-                                            Взятие в работу из списка. Кнопку
-                                            показывают у незакрытого заказа; если
-                                            в составе есть позиции без номера ЗНП,
-                                            кнопка неактивна, а причина — в
-                                            подсказке (getPlanBlockReason повторяет
-                                            проверку plan(), поэтому список не
-                                            предлагает того, что сервис отвергнет).
-                                        -->
-                                        <form method="post"
-                                              th:if="${
-                                                  node['statusCode'] != 'DONE'
-                                                  and node['statusCode'] != 'CANCELLED'
-                                              }"
-                                              th:action="@{/dispatcher/production-order/{id}/plan(id=${node['id']})}"
-                                              th:attr="data-confirm=${
-                                                  'Взять заказ «' + node['number'] + '» в работу?'
-                                              }"
-                                              onsubmit="return this.querySelector('button').disabled
-                                                  ? false
-                                                  : confirm(this.getAttribute('data-confirm'));">
-
-                                            <input th:if="${_csrf != null}"
-                                                   type="hidden"
-                                                   th:name="${_csrf.parameterName}"
-                                                   th:value="${_csrf.token}">
-
-                                            <button class="btn primary compact"
-                                                    type="submit"
-                                                    th:disabled="${!node['planAllowed']}"
-                                                    th:title="${node['planBlockReason']}">
-                                                В работу
-                                            </button>
-
-                                        </form>
 
                                         <!--
                                             Тот же возврат из отмены, что в карточке:
@@ -646,6 +664,26 @@
                                         </form>
 
                                     </div>
+
+                                </td>
+
+                                <td class="col-check">
+
+                                    <!--
+                                        Отметка заказа для взятия в работу.
+                                        Отметка вышестоящего ЗНП отмечает
+                                        и всех входящих в него (каскад в
+                                        production-tree.js).
+                                    -->
+                                    <input th:unless="${node['customer']}"
+                                           type="checkbox"
+                                           class="order-check"
+                                           name="selected"
+                                           form="planSelectedForm"
+                                           th:value="${node['id']}"
+                                           th:attr="data-node=${node['id']}"
+                                           th:disabled="${!node['planAllowed']}"
+                                           th:title="${node['planBlockReason']}">
 
                                 </td>
 

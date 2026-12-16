@@ -198,11 +198,13 @@ public interface ProductSerialRepository
             left join fetch serial.productClassifier classifier
             left join fetch classifier.sensorCatalog
             where serial.customerOrderItem.id = :customerOrderItemId
-              and serial.issuedProductionOrder is null
+              and (serial.issuedProductionOrder is null
+                   or serial.issuedProductionOrder.active = false)
               and not exists (
                       select link.id
                       from SerialProductionOrder link
                       where link.serial.id = serial.id
+                        and link.productionOrder.active = true
                   )
             order by serial.serial asc
             """)
@@ -238,11 +240,13 @@ public interface ProductSerialRepository
             left join fetch classifier.sensorCatalog
             left join fetch serial.customerOrderItem customerItem
             where customerItem.customerOrder.id = :customerOrderId
-              and serial.issuedProductionOrder is null
+              and (serial.issuedProductionOrder is null
+                   or serial.issuedProductionOrder.active = false)
               and not exists (
                       select link.id
                       from SerialProductionOrder link
                       where link.serial.id = serial.id
+                        and link.productionOrder.active = true
                   )
             order by customerItem.position asc, serial.serial asc
             """)
@@ -268,11 +272,13 @@ public interface ProductSerialRepository
             left join fetch serial.customerOrderItem customerItem
             where customerItem.customerOrder.id = :customerOrderId
               and serial.productType in :productTypes
-              and serial.issuedProductionOrder is null
+              and (serial.issuedProductionOrder is null
+                   or serial.issuedProductionOrder.active = false)
               and not exists (
                       select link.id
                       from SerialProductionOrder link
                       where link.serial.id = serial.id
+                        and link.productionOrder.active = true
                   )
             order by customerItem.position asc, serial.serial asc
             """)
@@ -296,7 +302,8 @@ public interface ProductSerialRepository
             left join fetch serial.productClassifier classifier
             left join fetch classifier.sensorCatalog
             where serial.customerOrderItem.customerOrder.id = :customerOrderId
-              and serial.issuedProductionOrder is null
+              and (serial.issuedProductionOrder is null
+                   or serial.issuedProductionOrder.active = false)
             order by serial.productClassifier.id asc, serial.serial asc
             """)
     List<ProductSerial> findFreeDetailsByCustomerOrderId(
@@ -812,57 +819,55 @@ public interface ProductSerialRepository
     );
 
     /**
-     * Заказы, в которых есть свободный датчик подобранного изделия.
+     * Свободные серийники изделия в позициях заказов покупателя.
      *
-     * Иерархия заказов не учитывается намеренно: выпуск ищется там,
-     * где датчик действительно есть, — неважно, корневой это заказ
-     * или вложенный ЗНП и есть ли у него уже оформленные комплектующие.
-     * Раньше отбор смотрел только на корни каталога и отбрасывал
-     * заказ с активными детьми, поэтому выпуск, который начали
-     * комплектовать, пропадал из списка вместе со своим датчиком.
+     * Отбор кандидатов на привязку дерева ЗНП идёт от заказа
+     * покупателя, а не от выпуска: заказ покупателя не имеет
+     * головного заказа на производство, а его серийники выдаются
+     * позициям сразу на этапе заказа (issued_production_order_id
+     * пуст), поэтому искать их надо по позиции заказа.
      *
-     * Свободен тот серийник, что не вошёл ни в один ЗНП: одна
-     * комплектовочная операция впускает один заказ. Отбор идёт по
-     * классификатору изделия или по роду датчика.
+     * Свободен тот серийник, который не выпущен и не вошёл ни в один
+     * ЗНП: одна комплектовочная операция впускает один заказ.
+     * Отбор идёт по классификатору изделия, по роду датчика и —
+     * если в дереве есть система — по классификатору системы.
+     *
+     * Классификатор, позиция и заказ подтянуты fetch-join'ами:
+     * страница привязки печатает полный номер изделия
+     * (getFullNumber()), а open-in-view выключен.
      */
     @Query("""
-            select distinct ord
+            select serial
             from ProductSerial serial
-            join serial.issuedProductionOrder ord
-            left join fetch ord.customerOrder
-            where ord.active = true
-              and (
-                    serial.productClassifier.id = :classifierId
-                 or (:sensorClassId is not null
-                     and serial.sensorCatalog.id = :sensorClassId)
-                  )
+            left join fetch serial.productClassifier classifier
+            left join fetch classifier.sensorCatalog
+            left join fetch serial.customerOrderItem item
+            left join fetch item.customerOrder customerOrder
+            where serial.customerOrderItem is not null
+              and (serial.issuedProductionOrder is null
+                   or serial.issuedProductionOrder.active = false)
               and not exists (
                     select link.id
                     from SerialProductionOrder link
                     where link.serial = serial
+                      and link.productionOrder.active = true
                   )
+              and (
+                    serial.productClassifier.id = :classifierId
+                 or (:sensorClassId is not null
+                     and serial.sensorCatalog.id = :sensorClassId)
+                 or (:systemClassId is not null
+                     and serial.productClassifier.id = :systemClassId)
+                  )
+            order by customerOrder.number asc,
+                     item.position asc,
+                     serial.serial asc
             """)
-    List<ProductionOrder>
-            findOrdersWithFreeSerialOfProduct(
-                    @Param("classifierId") Long classifierId,
-                    @Param("sensorClassId") Long sensorClassId
-            );
-
-    /**
-     * Все действующие заказы для режима «Показать все заказы».
-     *
-     * Тот же список без отбора по изделию и без фильтра иерархии:
-     * диспетчеру нужен способ увидеть и вложенный ЗНП, если отбор
-     * почему-то пуст.
-     */
-    @Query("""
-            select distinct ord
-            from ProductionOrder ord
-            left join fetch ord.customerOrder
-            where ord.active = true
-            """)
-    List<ProductionOrder>
-            findAllActiveForReleaseSelection();
+    List<ProductSerial> findFreeSerialsOfProductInCustomerOrders(
+            @Param("classifierId") Long classifierId,
+            @Param("sensorClassId") Long sensorClassId,
+            @Param("systemClassId") Long systemClassId
+    );
 
     /**
      * Строка глобального поиска среди серийных номеров.

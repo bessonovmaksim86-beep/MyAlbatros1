@@ -80,6 +80,34 @@ public interface ZnpImportRowRepository extends JpaRepository<ZnpImportRow, Long
     List<ZnpImportRow> findUnprocessed();
 
     /**
+     * Строки импорта, ставшие заказами на производство, — набором
+     * идентификаторов заказов.
+     *
+     * Нужны списку заказов на производство: колонки «Изделие по
+     * выгрузке» и «Назначение» показывают изделие строки выгрузки
+     * 1С, а хранится оно только в буфере ({@code product_label},
+     * {@code change_label}, {@code extra_label}) и связывается с
+     * заказом {@code production_order_id}. Заказ, заведённый вручную,
+     * в этот перечень не попадает — у него нет строки выгрузки.
+     *
+     * Fetch join обязателен по обеим связям: {@code parent_row} нужен
+     * для определения головной строки (у неё родителя нет), а
+     * {@code production_order} — чтобы сопоставить строку с заказом
+     * без повторного чтения; open-in-view выключен.
+     */
+    @Query("""
+            select row
+            from ZnpImportRow row
+            left join fetch row.parentRow parent
+            left join fetch row.productionOrder created
+            where row.productionOrder.id in :orderIds
+            order by row.id asc
+            """)
+    List<ZnpImportRow> findByProductionOrderIdIn(
+            @Param("orderIds") Collection<Long> orderIds
+    );
+
+    /**
      * Строки, подчинённые строкам из перечня — потомки удаляемых.
      *
      * Подчинённость хранится ссылкой на строку буфера

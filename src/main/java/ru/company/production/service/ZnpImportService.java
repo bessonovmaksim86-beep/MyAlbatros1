@@ -7,6 +7,7 @@ import org.springframework.web.multipart.MultipartFile;
 import ru.company.production.dto.OneCZnpImportRow;
 import ru.company.production.dto.ZnpImportRowView;
 import ru.company.production.entity.AppUser;
+import ru.company.production.entity.CustomerOrder;
 import ru.company.production.entity.Operation;
 import ru.company.production.entity.OperationName;
 import ru.company.production.entity.ProductSerial;
@@ -17,6 +18,8 @@ import ru.company.production.entity.ZnpImportKind;
 import ru.company.production.entity.ZnpImportRow;
 import ru.company.production.entity.ZnpImportStatus;
 import ru.company.production.entity.ZnpKind;
+import ru.company.production.repository.CustomerOrderRepository;
+import ru.company.production.repository.OperationRepository;
 import ru.company.production.repository.ProductionOrderRepository;
 import ru.company.production.repository.ProductSerialRepository;
 import ru.company.production.repository.SerialProductionOrderRepository;
@@ -53,13 +56,15 @@ import java.util.stream.Collectors;
  * parent_row_id: строка родителя ищется по номеру, и если родителя в
  * файле нет, ссылка остаётся пустой — заказ верхнего уровня.
  *
- * Вторая стадия — {@link #attachToRelease}. Диспетчер привязывает
- * головной ЗНП к действующему выпуску (ЗП) и к датчику этого выпуска.
- * Вместе с головным распределяется всё его дерево: у каждого заказа
- * появляется собственный ProductionOrder, родителем становится
- * только что созданный заказ того же дерева, а в датчик заказы входят
- * разными комплектовочными операциями — тем же механизмом, что и
- * ручное комплектование (SerialKittingService).
+ * Вторая стадия — {@link #attachToOrder}. Диспетчер привязывает
+ * головной заказ к заказу покупателю и его серийникам: заказ
+ * покупателя не имеет головного заказа на производство, поэтому
+ * дерево заводится своим корневым заказом. Вместе с головным
+ * распределяется всё его дерево: у каждого заказа появляется
+ * собственный ProductionOrder, родителем становится только что
+ * созданный заказ того же дерева, а комплектующие входят в серийник
+ * датчика разными комплектовочными операциями — тем же механизмом,
+ * что и ручное комплектование (SerialKittingService).
  *
  * Проверка количества — обязательная часть привязки: дерево из файла
  * обязано уместиться в свободные комплектовочные операции датчика.
@@ -78,7 +83,9 @@ public class ZnpImportService {
     private final SerialKittingService serialKittingService;
     private final ProductionOrderService productionOrderService;
     private final ProductSerialRepository productSerialRepository;
+    private final CustomerOrderRepository customerOrderRepository;
     private final ZnpImportProductMatcher productMatcher;
+    private final OperationRepository operationRepository;
 
     /* ================================================================
      * Стадия 1: загрузка и разбор файла
@@ -99,6 +106,7 @@ public class ZnpImportService {
             int total,
             int added,
             int duplicates,
+            int existing,
             boolean groupHintsFound
     ) {
 
@@ -110,6 +118,11 @@ public class ZnpImportService {
 
             if (duplicates > 0) {
                 text.append(", пропущено повторов ").append(duplicates);
+            }
+
+            if (existing > 0) {
+                text.append(", пропущено уже заведённых ")
+                        .append(existing);
             }
 
             if (groupHintsFound) {
@@ -217,14 +230,71 @@ public class ZnpImportService {
                 .map(ZnpImportRow::getOrderNumber)
                 .collect(Collectors.toCollection(LinkedHashSet::new));
 
+        /*
+         * Номера, которые уже заведены и привязаны: заказ с таким
+         * номером есть в базе либо строка буфера уже обработана
+         * (DONE). Такие блоки повторно в очередь не попадают — иначе
+         * диспетчер разбирал бы уже привязанный ЗНП второй раз.
+         */
+        List<String> numbers = parsed.rows().stream()
+                .map(OneCZnpImportRow::orderNumber)
+                .filter(number -> number != null && !number.isBlank())
+                .distinct()
+                .toList();
+
+        /*
+         * Заказы из выгрузки заводятся в учётном виде
+         * «ЗНП-<год>-<номер>» (см. #znpOrderNumber), поэтому в базе
+         * номер лежит с префиксом. Проверяем оба написания: голое
+         * (старые записи и сам буфер) и учётное.
+         */
+        Set<String> candidateNumbers = new LinkedHashSet<>();
+
+        for (String number : numbers) {
+            candidateNumbers.add(number);
+            candidateNumbers.add(znpOrderNumber(number));
+        }
+
+        Set<String> existingNumbers = new HashSet<>();
+
+        if (!candidateNumbers.isEmpty()) {
+
+            List<String> foundInOrders =
+                    productionOrderRepository.findExistingNumbers(
+                            candidateNumbers
+                    );
+
+            if (foundInOrders != null) {
+                existingNumbers.addAll(foundInOrders);
+            }
+
+            List<ZnpImportRow> doneRows = importRowRepository
+                    .findByStatusAndOrderNumberIn(
+                            ZnpImportStatus.DONE, numbers
+                    );
+
+            if (doneRows != null) {
+                for (ZnpImportRow done : doneRows) {
+                    existingNumbers.add(done.getOrderNumber());
+                }
+            }
+        }
+
         Map<String, ZnpImportRow> savedByNumber = new LinkedHashMap<>();
         int added = 0;
         int duplicates = 0;
+        int existing = 0;
 
         for (OneCZnpImportRow source : parsed.rows()) {
             String number = source.orderNumber();
 
             if (number == null || number.isBlank()) {
+                continue;
+            }
+
+            if (existingNumbers.contains(number)
+                    || existingNumbers.contains(znpOrderNumber(number))) {
+                existing++;
                 continue;
             }
 
@@ -264,6 +334,7 @@ public class ZnpImportService {
                 parsed.rows().size(),
                 added,
                 duplicates,
+                existing,
                 parsed.hasGroupHints()
         );
     }
@@ -646,8 +717,89 @@ public class ZnpImportService {
     public List<OperationOption> kittingOperationOptions(Long serialId) {
 
         return freeKittingOperations(serialId).stream()
-                .map(op -> new OperationOption(op.getId(), operationLabel(op)))
+                .map(op -> new OperationOption(
+                        op.getId(), operationNameOnly(op)
+                ))
                 .toList();
+    }
+
+    /**
+     * Наименование операции без кода — подпись в списке выбора.
+     *
+     * Диспетчеру в выпадающем списке нужен смысл операции, а не её
+     * внутренний код: код только удлиняет строку и путает выбор.
+     */
+    private static String operationNameOnly(Operation operation) {
+
+        OperationName name = operation.getOperationName();
+
+        if (name == null) {
+            return "Операция №" + operation.getId();
+        }
+
+        return name.getName() == null || name.getName().isBlank()
+                ? "Операция №" + operation.getId()
+                : name.getName();
+    }
+
+    /**
+     * Предлагаемая операция для каждой позиции дерева у выбранного
+     * датчика: строка буфера → идентификатор операции.
+     *
+     * Распределение то же, что при автоматической привязке: сначала
+     * совпадение изделия ЗНП с полем «Изделие для ЗНП» операции, затем
+     * первая свободная по маршруту. Операция предлагается только один
+     * раз — две позиции дерева не могут получить одну и ту же
+     * операцию. Страница показывает предложение предвыбранным в
+     * списке, а привязка повторно проверяет уникальность.
+     */
+    @Transactional(readOnly = true)
+    public Map<Long, Long> suggestedOperations(
+            Long rowId,
+            Long sensorSerialId
+    ) {
+
+        if (sensorSerialId == null) {
+            return Map.of();
+        }
+
+        List<ZnpImportRow> tree = collectTree(requirePending(rowId));
+
+        List<Operation> free = freeKittingOperations(sensorSerialId);
+
+        if (free.isEmpty()) {
+            return Map.of();
+        }
+
+        List<ZnpImportRow> kitting = kittingRows(tree);
+
+        Map<Long, Long> suggestions = new LinkedHashMap<>();
+        Set<Long> used = new HashSet<>();
+
+        for (ZnpImportRow node : kitting) {
+
+            Operation operation = findOperationByZnpItemName(
+                    node, free, used
+            );
+
+            if (operation == null) {
+                for (Operation candidate : free) {
+                    if (!used.contains(candidate.getId())) {
+                        operation = candidate;
+                        break;
+                    }
+                }
+            }
+
+            if (operation == null) {
+                break;
+            }
+
+            used.add(operation.getId());
+            suggestions.put(node.getId(), operation.getId());
+        }
+
+        return suggestions;
     }
 
     /**
@@ -815,142 +967,323 @@ public class ZnpImportService {
     }
 
     /**
-     * Действующие выпуски (ЗП), к которым ещё не привязан этот заказ.
+     * Все действующие заказы покупателя — режим «Показать все заказы».
      *
-     * Список берётся из findActiveRoots(): он отдаёт только заказы
-     * верхнего уровня с прочитанным заказчиком, поэтому карточка
-     * строки показывает номер заказа покупателя без дополнительного
-     * обращения к базе.
+     * Список отдаётся, когда отбор по изделию не сработал: диспетчер
+     * обязан иметь возможность посмотреть весь список и понять
+     * причину своими глазами, а не остаться перед пустым селектом.
      */
     @Transactional(readOnly = true)
-    public List<ProductionOrder> availableReleases() {
-        return productionOrderRepository.findActiveRoots();
+    public List<CustomerOrderOption> availableCustomerOrders() {
+        return customerOrderOptions(customerOrderRepository.findAll());
+    }
+
+    /** Активные заказы покупателя, свежие сверху: по дате, затем по номеру. */
+    private static List<CustomerOrderOption> customerOrderOptions(
+            List<CustomerOrder> orders) {
+
+        List<CustomerOrder> sorted = new ArrayList<>();
+
+        for (CustomerOrder order : orders) {
+            if (order.isActive()) {
+                sorted.add(order);
+            }
+        }
+
+        sorted.sort(Comparator
+                .comparing(CustomerOrder::getOrderDate,
+                        Comparator.nullsLast(Comparator.reverseOrder()))
+                .thenComparing(CustomerOrder::getNumber,
+                        Comparator.nullsLast(Comparator.reverseOrder())));
+
+        List<CustomerOrderOption> options = new ArrayList<>();
+
+        for (CustomerOrder order : sorted) {
+            options.add(new CustomerOrderOption(
+                    order.getId(),
+                    order.getNumber(),
+                    order.getFormattedOrderDate(),
+                    0
+            ));
+        }
+
+        return options;
     }
 
     /**
-     * Результат отбора выпусков: список и число отсеянных.
+     * Кандидат на привязку: заказ покупателя и число свободных пар.
+     *
+     * @param customerOrderId идентификатор заказа покупателя
+     * @param number          номер заказа покупателя
+     * @param orderDateLabel  дата заказа в подписи
+     * @param freePairs       сколько свободных пар «система + датчик»
+     *                        нашлось в этом заказе
+     */
+    public record CustomerOrderOption(
+            Long customerOrderId,
+            String number,
+            String orderDateLabel,
+            int freePairs
+    ) {
+
+        /** Подпись строки выбора. */
+        public String label() {
+            return number + " · " + orderDateLabel
+                    + (freePairs > 0
+                    ? " · свободных пар: " + freePairs
+                    : "");
+        }
+    }
+
+    /**
+     * Результат отбора заказов покупателя: список и число отсеянных.
      *
      * Число нужно странице привязки обязательно: сокращённый список
-     * без подписи читается как «выпусков нет», и диспетчер идёт
-     * заводить выпуск вместо того, чтобы посмотреть, почему
+     * без подписи читается как «заказов нет», и диспетчер идёт
+     * заводить заказ вместо того, чтобы посмотреть, почему
      * существующий не подошёл.
      */
-    public record ReleaseFilter(
-            List<ProductionOrder> releases,
+    public record CustomerOrderFilter(
+            List<CustomerOrderOption> orders,
             int hidden
     ) {
 
-        /** Показывать ли подпись об отсеянных выпусках. */
+        /** Показывать ли подпись об отсеянных заказах. */
         public boolean filtered() {
             return hidden > 0;
         }
     }
 
     /**
-     * Отбор выпусков для строки: один проход по действующим заказам.
+     * Отбор заказов покупателя для строки буфера.
      *
-     * Список и счётчик считаются вместе: два отдельных обращения
-     * дали бы две разные картины, если между ними кто-то заведёт
-     * выпуск или привяжет к нему заказ.
+     * Отбор идёт от заказа покупателя, а не от выпуска: заказ
+     * покупателя не имеет головного заказа на производство, а его
+     * серийники выдаются позициям сразу на этапе заказа. Поэтому
+     * кандидат — тот заказ, где есть изделие этого дерева:
+     * позиция-система и позиция-датчик с тем же классификатором, у
+     * которых ещё нет привязанных ЗНП.
+     *
+     * Изделие не расшифровано — сужать список нечем, отдаём все
+     * заказы: пробел в классификаторе не имеет права лишать
+     * диспетчера работы.
      */
     @Transactional(readOnly = true)
-    public ReleaseFilter filterReleases(Long rowId, boolean all) {
-
-        if (all) {
-            return new ReleaseFilter(
-                    sortedReleases(productSerialRepository
-                            .findAllActiveForReleaseSelection()),
-                    0
-            );
-        }
-
-        List<ProductionOrder> roots =
-                productionOrderRepository.findActiveRoots();
+    public CustomerOrderFilter filterCustomerOrders(Long rowId, boolean all) {
 
         ZnpImportRow root = requirePending(rowId);
 
-        ZnpImportProductMatcher.ProductMatch match =
-                kittingTarget(collectTree(root));
+        List<ZnpImportRow> tree = collectTree(root);
 
-        /*
-         * Изделие не расшифровано — сужать список нечем, отдаём все
-         * корни, как и раньше: пробел в классификаторе не имеет права
-         * лишать диспетчера работы.
-         */
-        if (match == null || !match.matched()) {
-            return new ReleaseFilter(roots, 0);
+        ZnpImportProductMatcher.ProductMatch match = kittingTarget(tree);
+
+        if (all || match == null || !match.matched()) {
+            return new CustomerOrderFilter(availableCustomerOrders(), 0);
         }
 
-        /*
-         * Иерархия заказов здесь не участвует: берутся все активные
-         * заказы, где есть свободный датчик этого изделия. Выпуск, у
-         * которого уже заведены вложенные ЗНП, тоже остаётся —
-         * комплектовать его дальше можно, и именно так дерево и
-         * привязывается.
-         */
-        List<ProductionOrder> fitting = sortedReleases(
-                productSerialRepository.findOrdersWithFreeSerialOfProduct(
+        Long systemClassId = systemClassifierId(tree, match);
+
+        List<ProductSerial> free = productSerialRepository
+                .findFreeSerialsOfProductInCustomerOrders(
                         match.classifierId(),
-                        match.sensorCatalogId()
-                )
-        );
+                        match.sensorCatalogId(),
+                        systemClassId
+                );
+
+        Map<Long, CustomerOrder> ordersById = new LinkedHashMap<>();
+        Map<Long, List<ProductSerial>> freeByOrder = new LinkedHashMap<>();
+
+        for (ProductSerial serial : free) {
+
+            CustomerOrder order = serial.getCustomerOrderItem()
+                    .getCustomerOrder();
+
+            ordersById.put(order.getId(), order);
+
+            freeByOrder
+                    .computeIfAbsent(order.getId(), key -> new ArrayList<>())
+                    .add(serial);
+        }
+
+        List<CustomerOrder> fittingOrders = new ArrayList<>();
+        Map<Long, Integer> pairsByOrder = new HashMap<>();
+
+        for (Map.Entry<Long, List<ProductSerial>> entry
+                : freeByOrder.entrySet()) {
+
+            int pairs = serialPairs(
+                    entry.getValue(),
+                    match.classifierId(),
+                    match.sensorCatalogId(),
+                    systemClassId
+            ).size();
+
+            if (pairs == 0) {
+                continue;
+            }
+
+            fittingOrders.add(ordersById.get(entry.getKey()));
+            pairsByOrder.put(entry.getKey(), pairs);
+        }
+
+        List<CustomerOrderOption> fitting =
+                customerOrderOptions(fittingOrders);
+
+        List<CustomerOrderOption> withPairs = new ArrayList<>();
+
+        for (CustomerOrderOption option : fitting) {
+            withPairs.add(new CustomerOrderOption(
+                    option.customerOrderId(),
+                    option.number(),
+                    option.orderDateLabel(),
+                    pairsByOrder.getOrDefault(
+                            option.customerOrderId(), 0
+                    )
+            ));
+        }
 
         Set<Long> fittingIds = new HashSet<>();
 
-        for (ProductionOrder release : fitting) {
-            fittingIds.add(release.getId());
+        for (CustomerOrderOption option : withPairs) {
+            fittingIds.add(option.customerOrderId());
         }
 
         int hidden = 0;
 
-        for (ProductionOrder release : roots) {
-            if (!fittingIds.contains(release.getId())) {
+        for (CustomerOrderOption option : availableCustomerOrders()) {
+            if (!fittingIds.contains(option.customerOrderId())) {
                 hidden++;
             }
         }
 
-        return new ReleaseFilter(fitting, hidden);
-    }
-
-    /** Свежие заказы сверху: по дате, затем по номеру. */
-    private static List<ProductionOrder> sortedReleases(
-            List<ProductionOrder> releases) {
-
-        List<ProductionOrder> sorted = new ArrayList<>(releases);
-
-        sorted.sort((left, right) -> {
-
-            Comparator<LocalDate> dates = Comparator.nullsLast(
-                    Comparator.reverseOrder()
-            );
-
-            int byDate = dates.compare(
-                    left.getOrderDate(), right.getOrderDate()
-            );
-
-            if (byDate != 0) {
-                return byDate;
-            }
-
-            return Comparator.nullsLast(Comparator.<String>reverseOrder())
-                    .compare(left.getNumber(), right.getNumber());
-        });
-
-        return sorted;
+        return new CustomerOrderFilter(withPairs, hidden);
     }
 
     /**
-     * Изделие, по которому ищется выпуск: датчик дерева.
+     * Классификатор системы дерева.
+     *
+     * Дерево «система → датчик → комплектующие» ищет в заказе
+     * покупателя обе позиции: систему и датчик. Классификатор системы
+     * берётся из той же строки, что и её изделие; если система в
+     * дереве не распознана (или сама система — целевое изделие), отбор
+     * идёт только по датчику.
+     */
+    private Long systemClassifierId(
+            List<ZnpImportRow> tree,
+            ZnpImportProductMatcher.ProductMatch target
+    ) {
+
+        for (ZnpImportRow node : tree) {
+
+            ZnpImportProductMatcher.ProductMatch match = matchOf(node);
+
+            if (match != null
+                    && match.matched()
+                    && match.productType() == ProductType.SYSTEM
+                    && !match.classifierId().equals(target.classifierId())) {
+                return match.classifierId();
+            }
+        }
+
+        return null;
+    }
+
+    /** Пара серийников «система + датчик» одного заказа покупателя. */
+    private record SerialPair(
+            ProductSerial system,
+            ProductSerial sensor
+    ) {
+    }
+
+    /**
+     * Пары «система + датчик» из свободных серийников одного заказа.
+     *
+     * Серийники системы и датчика одного заказа сопоставляются по
+     * номеру изделия: в заказе покупателя они идут парами (система №1
+     * и датчик №1, система №2 и датчик №2), и это единственная связь,
+     * которую знает реестр — device_serial_id у системы не заполнен.
+     *
+     * Системы в дереве нет — пара состоит из одного датчика.
+     */
+    private static List<SerialPair> serialPairs(
+            List<ProductSerial> free,
+            Long classifierId,
+            Long sensorClassId,
+            Long systemClassId
+    ) {
+
+        Map<Integer, ProductSerial> systems = new LinkedHashMap<>();
+        Map<Integer, ProductSerial> sensors = new LinkedHashMap<>();
+
+        for (ProductSerial serial : free) {
+
+            if (isSystemSerial(serial, systemClassId)) {
+                systems.put(serial.getSerial(), serial);
+            } else if (isTargetSerial(serial, classifierId, sensorClassId)) {
+                sensors.put(serial.getSerial(), serial);
+            }
+        }
+
+        List<SerialPair> pairs = new ArrayList<>();
+
+        for (Map.Entry<Integer, ProductSerial> entry : sensors.entrySet()) {
+
+            ProductSerial system = systemClassId == null
+                    ? null
+                    : systems.get(entry.getKey());
+
+            if (systemClassId != null && system == null) {
+                continue;
+            }
+
+            pairs.add(new SerialPair(system, entry.getValue()));
+        }
+
+        return pairs;
+    }
+
+    private static boolean isSystemSerial(
+            ProductSerial serial,
+            Long systemClassId
+    ) {
+        return systemClassId != null
+                && serial.getProductClassifier() != null
+                && systemClassId.equals(
+                        serial.getProductClassifier().getId()
+                );
+    }
+
+    private static boolean isTargetSerial(
+            ProductSerial serial,
+            Long classifierId,
+            Long sensorClassId
+    ) {
+        if (serial.getProductClassifier() != null
+                && serial.getProductClassifier().getId()
+                        .equals(classifierId)) {
+            return true;
+        }
+
+        return sensorClassId != null
+                && serial.getSensorCatalog() != null
+                && sensorClassId.equals(
+                        serial.getSensorCatalog().getId()
+                );
+    }
+
+    /**
+     * Изделие, по которому ищется заказ покупателя: датчик дерева.
      *
      * Головной заказ дерева — система («Измеритель температуры
-     * многоканальный ДТМ3 Исполнение 0»), и выпуск ищется по её
-     * классификатору — тогда список пуст, потому что выпускают
-     * датчик, а не систему. Выпуск определяет то изделие, которое
-     * датчиком является: в дереве оно одно и находится по виду
-     * подобранного изделия.
+     * многоканальный ДТМ3 Исполнение 0»), и заказ покупателя
+     * ищется по её классификатору — тогда список пуст, потому что
+     * комплектуют датчик, а не систему. Кандидатом определяет то
+     * изделие, которое датчиком является: в дереве оно одно и
+     * находится по виду подобранного изделия.
      *
      * Датчика в дереве нет — берётся головное изделие: дерево без
-     * системы комплектует само себя, и выпуск обязан искать по нему.
+     * системы комплектует само себя, и заказ покупателя обязан
+     * искать по нему.
      */
     private ZnpImportProductMatcher.ProductMatch kittingTarget(
             List<ZnpImportRow> tree) {
@@ -968,61 +1301,6 @@ public class ZnpImportService {
         }
 
         return matchOf(tree.get(0));
-    }
-
-    /**
-     * Выпуски, подходящие для привязки этого дерева.
-     *
-     * Полный список действующих корней на странице привязки
-     * бесполезен: диспетчеру нужно не выбирать из сотен ЗП, а
-     * увидеть те немногие, куда это дерево действительно может войти.
-     * Отсюда два отсева:
-     *
-     *   1. Выпуск, в котором уже начали комплектовать, из списка
-     *      убирается. Дерево обязано лечь целиком, а у начатого
-     *      выпуска часть операций занята чужим деревом, и
-     *      остаток привязки никогда не сойдётся.
-     *   2. Выпуск остаётся, только если он выпускает то же изделие,
-     *      что называет головной заказ выгрузки — тот же датчик или
-     *      та же система. Сверка идёт по роду датчика, а не по
-     *      полному обозначению: выпуск может закрывать другое
-     *      исполнение того же рода, и это правильный кандидат.
-     *
-     * Когда изделие головной строки не удалось расшифровать, второй
-     * отсев не применяется: показывать пустой список из-за пробела в
-     * классификаторе — значит лишать диспетчера работы, тогда как
-     * первый отсев (не начатые выпуски) остаётся полезным.
-     *
-     * @param rowId строка буфера, для которой ищется выпуск
-     * @param all   true — вернуть все действующие выпуски, как до
-     *              фильтрации: ссылка «показать все» на странице
-     */
-    @Transactional(readOnly = true)
-    public List<ProductionOrder> availableReleases(Long rowId, boolean all) {
-        return filterReleases(rowId, all).releases();
-    }
-
-    /**
-     * Датчики выпуска, к которому можно привязать дерево заказов.
-     *
-     * Это все комплектовочные операции, из списка
-     * маршрута изделия, ещё не занятые привязанными заказ-комплектующими.
-     */
-    @Transactional(readOnly = true)
-    public List<ProductSerial> availableSerials(Long releaseId, int needed) {
-
-        List<ProductSerial> serials =
-                serialKittingService.findAvailableSerials(releaseId);
-
-        List<ProductSerial> fitting = new ArrayList<>();
-
-        for (ProductSerial serial : serials) {
-            if (freeKittingOperations(serial.getId()).size() >= needed) {
-                fitting.add(serial);
-            }
-        }
-
-        return fitting;
     }
 
     /**
@@ -1103,19 +1381,26 @@ public class ZnpImportService {
     }
 
     /**
-     * Вариант датчика для страницы привязки.
+     * Вариант привязки: пара серийников заказа покупателя.
      *
-     * @param serialId      идентификатор серийника
-     * @param fullNumber    полный номер изделия
-     * @param displayName   наименование без номера
-     * @param freeOperations сколько комплектовочных операций датчика
-     *                       свободно действующими заказами
-     * @param needed        сколько операций займёт это дерево
+     * @param systemSerialId    серийник системы; null, если в дереве
+     *                          системы нет
+     * @param systemFullNumber  полный номер системы
+     * @param systemDisplayName наименование системы
+     * @param sensorSerialId    серийник датчика
+     * @param sensorFullNumber  полный номер датчика
+     * @param sensorDisplayName наименование датчика
+     * @param freeOperations    сколько комплектовочных операций датчика
+     *                          свободно действующими заказами
+     * @param needed            сколько операций займёт это дерево
      */
-    public record SerialOption(
-            Long serialId,
-            String fullNumber,
-            String displayName,
+    public record SerialPairOption(
+            Long systemSerialId,
+            String systemFullNumber,
+            String systemDisplayName,
+            Long sensorSerialId,
+            String sensorFullNumber,
+            String sensorDisplayName,
             long freeOperations,
             int needed
     ) {
@@ -1129,43 +1414,71 @@ public class ZnpImportService {
         public String capacityLabel() {
             return needed + " / " + freeOperations;
         }
+
+        /** Ключ выбора на странице: «система:датчик». */
+        public String key() {
+            return (systemSerialId == null ? "" : systemSerialId)
+                    + ":" + sensorSerialId;
+        }
     }
 
     /**
-     * Датчики выпуска с остатком свободных операций.
+     * Пары серийников заказа покупателя с остатком свободных операций.
      *
-     * В отличие от {@link #availableSerials} здесь показаны ВСЕ номера
-     * выпуска, включая те, куда дерево не влезает: диспетчер обязан
-     * видеть причину, по которой датчик не подходит, а не молча
-     * сокращающийся список.
+     * В отличие от отбора здесь показаны ВСЕ свободные пары заказа,
+     * включая те, куда дерево не влезает: диспетчер обязан видеть
+     * причину, по которой пара не подходит, а не молча сокращающийся
+     * список.
      */
     @Transactional(readOnly = true)
-    public List<SerialOption> serialOptions(Long releaseId, int needed) {
+    public List<SerialPairOption> pairOptions(
+            Long rowId,
+            Long customerOrderId,
+            int needed
+    ) {
 
-        List<SerialOption> options = new ArrayList<>();
+        List<ZnpImportRow> tree = collectTree(requirePending(rowId));
 
-        for (ProductSerial serial
-                : serialKittingService.findAvailableSerials(releaseId)) {
+        ZnpImportProductMatcher.ProductMatch match = kittingTarget(tree);
 
-            /*
-             * Датчик, уже вошедший в какой-то ЗНП, второй раз не
-             * предлагается: одна операция датчика впускает один заказ,
-             * и повторная привязка того же номера означала бы, что
-             * изделие комплектуют дважды.
-             */
-            if (serialLinkRepository.countBySerial_Id(serial.getId()) > 0) {
-                continue;
-            }
+        if (match == null || !match.matched() || customerOrderId == null) {
+            return List.of();
+        }
 
-            options.add(
-                    new SerialOption(
-                            serial.getId(),
-                            serial.getFullNumber(),
-                            serial.getDisplayName(),
-                            freeKittingOperations(serial.getId()).size(),
-                            needed
-                    )
-            );
+        Long systemClassId = systemClassifierId(tree, match);
+
+        List<ProductSerial> free = productSerialRepository
+                .findAssignableReleaseDetailsByCustomerOrderId(
+                        customerOrderId,
+                        List.of(ProductType.SENSOR, ProductType.SYSTEM)
+                );
+
+        List<SerialPairOption> options = new ArrayList<>();
+
+        for (SerialPair pair : serialPairs(
+                free,
+                match.classifierId(),
+                match.sensorCatalogId(),
+                systemClassId
+        )) {
+            ProductSerial sensor = pair.sensor();
+
+            options.add(new SerialPairOption(
+                    pair.system() == null
+                            ? null
+                            : pair.system().getId(),
+                    pair.system() == null
+                            ? null
+                            : pair.system().getFullNumber(),
+                    pair.system() == null
+                            ? null
+                            : pair.system().getDisplayName(),
+                    sensor.getId(),
+                    sensor.getFullNumber(),
+                    sensor.getDisplayName(),
+                    freeKittingOperations(sensor.getId()).size(),
+                    needed
+            ));
         }
 
         return options;
@@ -1198,6 +1511,8 @@ public class ZnpImportService {
      * @param problem       чем объясняется неуспех подбора
      * @param variants      варианты, если обозначению соответствует
      *                      несколько изделий
+     * @param znpOperations операции комплектования, у которых поле
+     *                      «Изделие для ЗНП» совпало с изделием строки
      */
     public record TreeRow(
             Long rowId,
@@ -1211,7 +1526,8 @@ public class ZnpImportService {
             String role,
             String problem,
             List<String> variants,
-            boolean kitting
+            boolean kitting,
+            List<String> znpOperations
     ) {
 
         /** Есть ли что показать в колонке «не расшифровано». */
@@ -1274,7 +1590,8 @@ public class ZnpImportService {
                     role(node, depth, match),
                     match.problem(),
                     match.variants(),
-                    occupiesKitting(node.getId(), match, sensorId)
+                    occupiesKitting(node.getId(), match, sensorId),
+                    znpOperationLabels(node)
             ));
         }
 
@@ -1362,7 +1679,12 @@ public class ZnpImportService {
      * строки буфера: вид (производственный или групповой) выбирает
      * диспетчер, и подсказка не имеет права его опережать.
      */
-    private static String role(
+    /*
+     * Назначение строки импорта. Метод открыт пакету: список заказов
+     * на производство показывает те же подписи, что и страница
+     * привязки, и дублировать правило было бы расхождением.
+     */
+    static String role(
             ZnpImportRow node,
             int depth,
             ZnpImportProductMatcher.ProductMatch match
@@ -1402,8 +1724,12 @@ public class ZnpImportService {
         };
     }
 
-    /** Изделие строки так, как его печатает выгрузка. */
-    private static String productDisplay(ZnpImportRow node) {
+    /*
+     * Изделие строки так, как его печатает выгрузка. Метод открыт
+     * пакету по той же причине, что и role(): список заказов
+     * на производство показывает эту подпись без дублирования.
+     */
+    static String productDisplay(ZnpImportRow node) {
 
         String label = node.getProductLabel();
 
@@ -1670,74 +1996,111 @@ public class ZnpImportService {
     }
 
     /**
-     * Привязывает головной ЗНП к выпуску и датчику, распределяя всё
-     * его дерево.
+     * Привязывает дерево заказов к заказу покупателя и его серийникам.
+     *
+     * Заказ покупателя не имеет головного заказа на производство:
+     * дерево заводится своим корневым заказом (система), датчик
+     * встаёт внутрь него, комплектующие — внутрь датчика и входят в
+     * его серийник разными комплектовочными операциями.
      *
      * Дерево берётся целиком (сама строка и все потомки): диспетчер
-     * привязывает головной заказ, а входящие в него размещаются
-     * автоматически — ровно так же, как при ручном заведении
-     * комплектующих в карточке выпуска.
-     *
-     * Порядок обхода — от родителя к детям: дочерний заказ ссылается
-     * на уже созданный родительский, поэтому родич обязан быть записан
-     * раньше. Каждому заказу дерева даётся своя свободная
-     * комплектовочная операция датчика: в один датчик один и тот же
-     * заказ войти не может, а разные заказы входят разными операциями.
+     * привязывает головной заказ, а входящие размещаются
+     * автоматически. Порядок обхода — от родителя к детям: дочерний
+     * заказ ссылается на уже созданный родительский, поэтому родитель
+     * обязан быть записан раньше.
      *
      * Проверка количества стоит до первого сохранения. Если заказов в
      * дереве больше, чем свободных операций у датчика, часть заказов
      * некуда разместить, и диспетчер получает ошибку с обеими цифрами,
      * а не частично созданное дерево.
-     */
-    @Transactional
-    public String attachToRelease(
-            Long rowId,
-            Long releaseId,
-            Long serialId,
-            AppUser author
-    ) {
-        return attachToRelease(rowId, releaseId, serialId, null, author);
-    }
-
-    /**
-     * Привязка с явным выбором операции на каждую позицию дерева.
      *
-     * Диспетчер вправе сам сказать, какая комплектовочная операция
-     * датчика достаётся каждому заказу выгрузки: порядок строк файла
-     * порядку маршрута изделия не соответствует, и автоматическое
-     * распределение putting заказ на чувствительный элемент в операцию
-     * сборки — ошибка, которую видно только позже, в цеху.
-     *
+     * @param rowId           строка буфера — головной заказ дерева
+     * @param customerOrderId заказ покупателя, в позициях которого
+     *                        лежат серийники системы и датчика
+     * @param systemSerialId  серийник системы; null, если в дереве
+     *                        системы нет
+     * @param sensorSerialId  серийник датчика, в который входят
+     *                        комплектующие дерева
      * @param operationsByRow выбор диспетчера: строка буфера → операция;
      *                        пусто или без пары на позицию — операция
      *                        берётся из свободных по порядку маршрута
      */
     @Transactional
-    public String attachToRelease(
+    public String attachToOrder(
             Long rowId,
-            Long releaseId,
-            Long serialId,
+            Long customerOrderId,
+            Long systemSerialId,
+            Long sensorSerialId,
             Map<Long, Long> operationsByRow,
             AppUser author
     ) {
 
         ZnpImportRow row = requirePending(rowId);
 
-        if (row.getKind() != ZnpImportKind.PRODUCTION) {
+        /*
+         * Блокируется только групповой заказ: он оформляется формой
+         * создания заказа, а не привязкой к серийникам. Неопределённый
+         * вид разрешён: дерево иерархии диспетчер привязывает сразу,
+         * и по успеху строки становятся производственным видом.
+         */
+        if (row.getKind() == ZnpImportKind.GROUP) {
             throw new IllegalStateException(
-                    "Привязка к выпуску доступна производственному заказу. "
-                            + "Групповой заказ оформляется отдельной кнопкой."
+                    "Групповой заказ оформляется отдельной кнопкой —"
+                            + " привязка к заказу покупателя доступна"
+                            + " производственному заказу."
             );
         }
 
         assertAttachable(row);
 
-        ProductionOrder release = requireRelease(releaseId);
-        ProductSerial serial = requireSerial(release, serialId);
+        CustomerOrder customerOrder =
+                requireCustomerOrder(customerOrderId);
+
+        ProductSerial systemSerial = requireFreeSerial(
+                customerOrder, systemSerialId
+        );
+
+        ProductSerial sensorSerial = requireFreeSerial(
+                customerOrder, sensorSerialId
+        );
+
+        if (systemSerial == null && sensorSerial == null) {
+            throw new IllegalArgumentException(
+                    "Выберите серийные номера системы и датчика"
+            );
+        }
 
         List<ZnpImportRow> tree = collectTree(row);
 
-        List<Operation> free = freeKittingOperations(serial.getId());
+        /*
+         * Комплектующие входят в серийник датчика: датчик — то
+         * изделие, операции маршрута которого и есть список
+         * комплектовочных операций. Датчика в дереве нет —
+         * комплектующие входят в систему.
+         */
+        ProductSerial targetSerial = sensorSerial == null
+                ? systemSerial
+                : sensorSerial;
+
+        /*
+         * Дерево выгрузки может ветвиться и иметь несколько ярусов, а
+         * маршрут датчика — последовательность комплектовочных
+         * операций: комплектующие идут одна за другой, а не
+         * параллельными ветками. Поэтому всё, что лежит ниже датчика,
+         * сводится в одну ветку: цепочка «датчик → ЗНП1 → ЗНП2 → …».
+         * Дерево без распознанного датчика сворачивается от головного
+         * заказа — правило то же.
+         */
+        Long anchorId = sensorRowId(tree, matchesOf(tree));
+
+        tree = chainBelow(
+                tree,
+                anchorId == null ? row.getId() : anchorId,
+                row.getId()
+        );
+
+        List<Operation> free =
+                freeKittingOperations(targetSerial.getId());
 
         int demand = kittingDemand(tree);
 
@@ -1748,7 +2111,7 @@ public class ZnpImportService {
                             + tree.size() + " ЗНП, из них " + demand
                             + " занимают комплектовочные операции (система "
                             + "операцию датчика не занимает), а у датчика «"
-                            + serial.getFullNumber() + "» свободно всего "
+                            + targetSerial.getFullNumber() + "» свободно всего "
                             + free.size()
                             + ". Проверьте состав файла или выберите другой датчик."
             );
@@ -1761,38 +2124,53 @@ public class ZnpImportService {
         Map<Long, ProductionOrder> created = new LinkedHashMap<>();
 
         for (ZnpImportRow node : tree) {
-            ProductionOrder parentNode = resolveParent(
-                    node, release, created
-            );
+            ProductionOrder parentNode = resolveParent(node, created);
 
-            /*
-             * Система занимает операцию датчика, но не операцию из его
-             * маршрута: она комплектуется приборами своей операцией.
-             * Связь с номером ей нужна (дерево привязывается целиком),
-             * операции — нет, и она остаётся пустой.
-             */
             Operation operation = assigned.get(node.getId());
 
             ProductionOrder order = created.get(node.getId());
 
             if (order == null) {
-                order = createOrder(node, parentNode, operation, author);
+                order = createOrder(
+                        node, parentNode, customerOrder,
+                        operation, author
+                );
                 created.put(node.getId(), order);
             }
 
-            /*
-             * Датчик один на всё дерево: комплектующие входят в тот же
-             * экземпляр изделия, к которому привязан головной заказ.
-             */
-            serialKittingService.attach(
-                    order,
-                    List.of(serial.getId()),
-                    operation,
-                    author
+            attachSerial(
+                    order, node, systemSerial, sensorSerial,
+                    targetSerial, operation, author
             );
         }
 
+        /*
+         * Выбранные серийники обязаны быть помечены выпущенными
+         * заказами дерева — иначе они остались бы в перечне свободных
+         * пар и следующий ЗНП мог бы привязаться к уже занятому
+         * номеру. Основной путь помечает их в attachSerial по типу
+         * строки; здесь страховка на случай, когда в дереве нет
+         * распознанной строки системы или датчика.
+         */
+        markChosenSerial(
+                systemSerial, ProductType.SYSTEM, tree, created
+        );
+        markChosenSerial(
+                sensorSerial, ProductType.SENSOR, tree, created
+        );
+
         LocalDateTime now = LocalDateTime.now();
+
+        String attachment = "Привязан к заказу "
+                + customerOrder.getNumber();
+
+        if (systemSerial != null) {
+            attachment += ", системе " + systemSerial.getFullNumber();
+        }
+
+        if (sensorSerial != null) {
+            attachment += ", датчику " + sensorSerial.getFullNumber();
+        }
 
         for (ZnpImportRow node : tree) {
             ProductionOrder order = created.get(node.getId());
@@ -1801,16 +2179,23 @@ public class ZnpImportService {
             node.setStatus(ZnpImportStatus.DONE);
             node.setProductionOrder(order);
             node.setProcessedAt(now);
-            node.setNote("Привязан к датчику " + serial.getFullNumber()
-                    + " выпуска " + release.getNumber());
+            node.setNote(attachment);
         }
 
         importRowRepository.saveAll(tree);
 
         String message = "Заказ «" + row.getOrderNumber()
                 + "» и входящие (" + tree.size() + " шт., из них "
-                + demand + " в комплектовочных операциях) привязаны к датчику "
-                + serial.getFullNumber() + " выпуска " + release.getNumber();
+                + demand + " в комплектовочных операциях) привязаны к заказу "
+                + customerOrder.getNumber();
+
+        if (sensorSerial != null) {
+            message += ", датчику " + sensorSerial.getFullNumber();
+        }
+
+        if (systemSerial != null) {
+            message += ", системе " + systemSerial.getFullNumber();
+        }
 
         long left = free.size() - demand;
 
@@ -1825,17 +2210,17 @@ public class ZnpImportService {
     /**
      * Заказ-родитель для узла дерева.
      *
-     * Верхний уровень дерева (тот, что привязывает диспетчер) встаёт
-     * внутрь выпуска. Остальные — внутрь только что созданного заказа
+     * Верхний уровень дерева (тот, что привязывает диспетчер) —
+     * корневой заказ на производство заказа покупателя: родителя у
+     * него нет. Остальные встают внутрь только что созданного заказа
      * своего родителя, сохраняя подчинённость файла.
      */
     private ProductionOrder resolveParent(
             ZnpImportRow node,
-            ProductionOrder release,
             Map<Long, ProductionOrder> created
     ) {
         if (node.getParentRow() == null) {
-            return release;
+            return null;
         }
 
         ProductionOrder parent = created.get(node.getParentRow().getId());
@@ -1854,7 +2239,112 @@ public class ZnpImportService {
             return parentRow.getProductionOrder();
         }
 
-        return release;
+        return null;
+    }
+
+    /**
+     * Привязка заказа дерева к серийнику.
+     *
+     * Система и датчик — изделия, которые заказ и выпускает: их
+     * серийники помечаются выпущенными этим заказом. Комплектующие
+     * входят внутрь серийника датчика — тем же механизмом, что и
+     * ручное комплектование (SerialKittingService).
+     */
+    private void attachSerial(
+            ProductionOrder order,
+            ZnpImportRow node,
+            ProductSerial systemSerial,
+            ProductSerial sensorSerial,
+            ProductSerial targetSerial,
+            Operation operation,
+            AppUser author
+    ) {
+
+        ZnpImportProductMatcher.ProductMatch match = matchOf(node);
+
+        ProductType type = match == null ? null : match.productType();
+
+        if (type == ProductType.SYSTEM && systemSerial != null) {
+            issueSerial(systemSerial, order);
+            return;
+        }
+
+        if (type == ProductType.SENSOR && sensorSerial != null) {
+            issueSerial(sensorSerial, order);
+            return;
+        }
+
+        serialKittingService.attach(
+                order,
+                List.of(targetSerial.getId()),
+                operation,
+                author
+        );
+    }
+
+    /** Серийник помечается выпущенным заказом на производство. */
+    private void issueSerial(
+            ProductSerial serial,
+            ProductionOrder order
+    ) {
+        if (serial.getIssuedProductionOrder() != null) {
+            return;
+        }
+
+        serial.setIssuedProductionOrder(order);
+
+        productSerialRepository.save(serial);
+    }
+
+    /**
+     * Страховочная пометка выбранного серийника заказом дерева.
+     *
+     * Нужна, когда строка нужного вида в дереве не распознана (или
+     * отсутствует): без пометки номер остался бы в перечне свободных
+     * пар, хотя фактически к нему уже привязан ЗНП. Заказ ищется по
+     * распознанной строке того же вида, а если её нет — берётся
+     * корневой заказ дерева.
+     */
+    private void markChosenSerial(
+            ProductSerial serial,
+            ProductType type,
+            List<ZnpImportRow> tree,
+            Map<Long, ProductionOrder> created
+    ) {
+        if (serial == null || serial.getIssuedProductionOrder() != null) {
+            return;
+        }
+
+        Map<Long, ZnpImportProductMatcher.ProductMatch> matches =
+                matchesOf(tree);
+
+        ProductionOrder target = null;
+
+        for (ZnpImportRow node : tree) {
+
+            ZnpImportProductMatcher.ProductMatch match =
+                    matches.get(node.getId());
+
+            if (match != null
+                    && match.matched()
+                    && match.productType() == type) {
+
+                target = created.get(node.getId());
+                break;
+            }
+        }
+
+        if (target == null && !tree.isEmpty()) {
+            target = created.get(tree.get(0).getId());
+        }
+
+        if (target == null) {
+            target = created.values().stream().findFirst().orElse(null);
+        }
+
+        if (target != null) {
+            issueSerial(serial, target);
+        }
     }
 
     /**
@@ -1886,17 +2376,47 @@ public class ZnpImportService {
          * Система в карте отсутствует: операцию датчика она не берёт.
          * Порядок обхода тот же, поэтому «автоматически» по-прежнему
          * значит операции маршрута по порядку.
+         *
+         * Автоматическое распределение: сначала пробуем подобрать
+         * операцию по совпадению названия изделия из ЗНП
+         * (productLabel) с polem znpItemName операции. Если совпадения
+         * нет — берём первую свободную по порядку маршрута.
          */
         List<ZnpImportRow> kitting = kittingRows(tree);
 
         if (operationsByRow == null || operationsByRow.isEmpty()) {
             Map<Long, Operation> automatic = new LinkedHashMap<>();
+            Set<Long> usedOperationIds = new HashSet<>();
 
-            for (int index = 0; index < kitting.size(); index++) {
-                automatic.put(
-                        kitting.get(index).getId(),
-                        free.get(index)
+            for (ZnpImportRow row : kitting) {
+                Operation operation = findOperationByZnpItemName(
+                        row,
+                        free,
+                        usedOperationIds
                 );
+
+                if (operation == null) {
+                    /*
+                     * Совпадения нет — берём первую свободную.
+                     */
+                    for (Operation candidate : free) {
+                        if (!usedOperationIds.contains(candidate.getId())) {
+                            operation = candidate;
+                            break;
+                        }
+                    }
+                }
+
+                if (operation == null) {
+                    throw new IllegalStateException(
+                            "Свободных комплектовочных операций датчика не "
+                                    + "хватает на заказ «" + row.getOrderNumber()
+                                    + "»."
+                    );
+                }
+
+                usedOperationIds.add(operation.getId());
+                automatic.put(row.getId(), operation);
             }
 
             return automatic;
@@ -1919,20 +2439,34 @@ public class ZnpImportService {
 
             if (chosen == null) {
 
-                while (cursor < free.size()
-                        && used.contains(free.get(cursor).getId())) {
-                    cursor++;
-                }
+                /*
+                 * Позиция без ручного выбора сначала пробует
+                 * подобраться по совпадению названия изделия ЗНП с
+                 * полем «Изделие для ЗНП» операции — тем же правилом,
+                 * что и полностью автоматическое распределение.
+                 * Первая свободная по курсору остаётся запасным
+                 * вариантом, когда совпадения нет.
+                 */
+                operation = findOperationByZnpItemName(
+                        node, free, used
+                );
 
-                if (cursor >= free.size()) {
-                    throw new IllegalStateException(
-                            "Свободных комплектовочных операций датчика не "
-                                    + "хватает на заказ «" + node.getOrderNumber()
-                                    + "»: выберите операции для всех позиций дерева."
-                    );
-                }
+                if (operation == null) {
+                    while (cursor < free.size()
+                            && used.contains(free.get(cursor).getId())) {
+                        cursor++;
+                    }
 
-                operation = free.get(cursor++);
+                    if (cursor >= free.size()) {
+                        throw new IllegalStateException(
+                                "Свободных комплектовочных операций датчика не "
+                                        + "хватает на заказ «" + node.getOrderNumber()
+                                        + "»: выберите операции для всех позиций дерева."
+                        );
+                    }
+
+                    operation = free.get(cursor++);
+                }
             } else {
                 operation = available.get(chosen);
 
@@ -2043,6 +2577,138 @@ public class ZnpImportService {
     }
 
     /**
+     * Сводит всё, что лежит ниже узла-якоря (датчика), в одну ветку.
+     *
+     * Выгрузка 1С печатает дерево так, как его разбил технолог: под
+     * датчиком могут оказаться несколько параллельных ветвей и
+     * несколько ярусов. Маршрут датчика так не устроен — его
+     * комплектовочные операции идут последовательно, и каждый
+     * комплектующий занимает одну операцию. Поэтому потомки якоря
+     * переподчиняются цепочкой в порядке обхода файла: первый
+     * становится ребёнком якоря, второй — ребёнком первого и так
+     * далее. Уровни, которые были ниже, сохраняются только как
+     * порядок следования.
+     *
+     * Связи переписываются в памяти до создания заказов: строки
+     * буфера при этом не меняются, а в базе заказы получают уже
+     * линейную иерархию.
+     *
+     * @param tree   дерево строк, как его собрал {@link #collectTree}
+     * @param anchorId идентификатор узла-якоря (датчика)
+     * @param rootId идентификатор строки, с которой идёт привязка
+     * @return узлы в порядке «родитель раньше детей» по новым связям
+     */
+    private List<ZnpImportRow> chainBelow(
+            List<ZnpImportRow> tree,
+            Long anchorId,
+            Long rootId
+    ) {
+
+        if (tree == null || tree.size() < 2) {
+            return tree == null ? List.of() : tree;
+        }
+
+        Map<Long, ZnpImportRow> byId = new HashMap<>();
+        Map<Long, List<ZnpImportRow>> childrenByParent = new HashMap<>();
+
+        for (ZnpImportRow node : tree) {
+            byId.put(node.getId(), node);
+
+            if (node.getParentRow() != null) {
+                childrenByParent
+                        .computeIfAbsent(
+                                node.getParentRow().getId(),
+                                key -> new ArrayList<>()
+                        )
+                        .add(node);
+            }
+        }
+
+        ZnpImportRow anchor = anchorId == null ? null : byId.get(anchorId);
+
+        if (anchor != null) {
+            ZnpImportRow previous = anchor;
+
+            for (ZnpImportRow node : depthFirstFrom(
+                    anchor.getId(), byId, childrenByParent
+            )) {
+                if (node == anchor) {
+                    continue;
+                }
+
+                node.setParentRow(previous);
+                previous = node;
+            }
+        }
+
+        List<ZnpImportRow> ordered = depthFirstFrom(
+                rootId, byId, childrenByParent
+        );
+
+        /*
+         * Узлы, не достигнутые от строки привязки (замкнутый цикл
+         * ссылок или чужая ветвь), дописываются в конце: список не
+         * имеет права потерять заказ.
+         */
+        Set<Long> reached = new HashSet<>();
+
+        for (ZnpImportRow node : ordered) {
+            reached.add(node.getId());
+        }
+
+        for (ZnpImportRow node : tree) {
+            if (reached.add(node.getId())) {
+                ordered.add(node);
+            }
+        }
+
+        return ordered;
+    }
+
+    /**
+     * Обход в глубину от узла: родитель идёт раньше своих детей.
+     *
+     * Порядок детей сохраняется тем, что в стек они кладутся в
+     * обратном порядке.
+     */
+    private List<ZnpImportRow> depthFirstFrom(
+            Long startId,
+            Map<Long, ZnpImportRow> byId,
+            Map<Long, List<ZnpImportRow>> childrenByParent
+    ) {
+
+        List<ZnpImportRow> ordered = new ArrayList<>();
+        Set<Long> seen = new HashSet<>();
+        Deque<ZnpImportRow> stack = new ArrayDeque<>();
+
+        ZnpImportRow start = startId == null ? null : byId.get(startId);
+
+        if (start != null) {
+            stack.push(start);
+        }
+
+        while (!stack.isEmpty()) {
+            ZnpImportRow node = stack.pop();
+
+            if (!seen.add(node.getId())) {
+                continue;
+            }
+
+            ordered.add(node);
+
+            List<ZnpImportRow> children = childrenByParent.getOrDefault(
+                    node.getId(), List.of()
+            );
+
+            for (int i = children.size() - 1; i >= 0; i--) {
+                stack.push(children.get(i));
+            }
+        }
+
+        return ordered;
+    }
+
+    /**
      * Свободные комплектовочные операции датчика.
      *
      * Берутся из базового маршрута изделия датчика (тот же источник,
@@ -2078,6 +2744,84 @@ public class ZnpImportService {
     }
 
     /**
+     * Поиск операции по совпадению названия изделия из ЗНП
+     * с polem znpItemName операции.
+     *
+     * Используется при автоматическом распределении операций
+     * без выбора диспетчера: если у операции заполнено znpItemName
+     * и оно совпадает с productLabel строки ЗНП — операция
+     * подбирается автоматически.
+     *
+     * @param row строка буфера ЗНП
+     * @param free свободные операции маршрута
+     * @param usedOperationIds уже использованные идентификаторы операций
+     * @return найденная операция или null, если совпадения нет
+     */
+    private Operation findOperationByZnpItemName(
+            ZnpImportRow row,
+            List<Operation> free,
+            Set<Long> usedOperationIds
+    ) {
+        String productLabel = row.getProductLabel();
+
+        if (productLabel == null || productLabel.isBlank()) {
+            return null;
+        }
+
+        List<Operation> candidates = operationRepository
+                .findByZnpItemName(productLabel.trim());
+
+        if (candidates == null || candidates.isEmpty()) {
+            return null;
+        }
+
+        /*
+         * Ищем операцию среди свободных и не использованных.
+         */
+        for (Operation candidate : candidates) {
+            if (free.contains(candidate)
+                    && !usedOperationIds.contains(candidate.getId())) {
+                return candidate;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Подписи операций, у которых «Изделие для ЗНП» совпадает с
+     * изделием строки.
+     *
+     * Нужны разбору дерева: строка, не расшифрованная по
+     * классификатору, всё равно может найтись в операциях
+     * комплектования по полю znpItemName — и диспетчер обязан это
+     * видеть, а не считать заказ безнадёжным.
+     */
+    private List<String> znpOperationLabels(ZnpImportRow row) {
+
+        String productLabel = row.getProductLabel();
+
+        if (productLabel == null || productLabel.isBlank()) {
+            return List.of();
+        }
+
+        List<Operation> candidates = operationRepository
+                .findByZnpItemName(productLabel.trim());
+
+        if (candidates == null || candidates.isEmpty()) {
+            return List.of();
+        }
+
+        List<String> labels = new ArrayList<>();
+
+        for (Operation operation : candidates) {
+            labels.add(operationLabel(operation));
+        }
+
+        return labels;
+    }
+
+    /**
      * Создаёт заказ-комплектующий по строке буфера.
      *
      * Заказ заводится напрямую, а не через форму
@@ -2090,10 +2834,11 @@ public class ZnpImportService {
     private ProductionOrder createOrder(
             ZnpImportRow node,
             ProductionOrder parent,
+            CustomerOrder customerOrder,
             Operation operation,
             AppUser author
     ) {
-        String number = node.getOrderNumber().trim();
+        String number = znpOrderNumber(node.getOrderNumber());
 
         if (productionOrderRepository.existsByNumber(number)) {
             Optional<ProductionOrder> existing =
@@ -2109,10 +2854,12 @@ public class ZnpImportService {
         order.setNumber(number);
         order.setParentProductionOrder(parent);
         order.setZnpKind(ZnpKind.KITTING);
-        order.setCustomerOrder(parent.getCustomerOrder());
+        order.setCustomerOrder(customerOrder);
         order.setProductionOperation(operation);
         order.setOrderDate(LocalDate.now());
-        order.setDueDate(parent.getDueDate());
+        order.setDueDate(parent != null
+                ? parent.getDueDate()
+                : customerOrder.getDueDate());
         order.setStatus(ProductionOrderStatus.NEW);
         order.setActive(true);
         order.setCreatedBy(author);
@@ -2120,6 +2867,32 @@ public class ZnpImportService {
                 + node.getBatchKey());
 
         return productionOrderRepository.save(order);
+    }
+
+    /**
+     * Номер заказа-комплектующего в учётном виде: «ЗНП-<год>-<номер>».
+     *
+     * 1С печатает голый номер ЗНП (например, 00000009193) — без
+     * префикса и года, и в списке заказов он не отличался бы от
+     * серийного номера изделия. Год берётся текущий, как у номеров,
+     * которые генерирует система (см. ProductionOrderService#nextNumber).
+     * Номер, уже приведённый к учётному виду, остаётся как есть.
+     */
+    private static String znpOrderNumber(String sourceNumber) {
+
+        String trimmed = sourceNumber == null
+                ? ""
+                : sourceNumber.trim();
+
+        if (trimmed.isEmpty()) {
+            return trimmed;
+        }
+
+        if (trimmed.toUpperCase().startsWith("ЗНП-")) {
+            return trimmed;
+        }
+
+        return "ЗНП-" + LocalDate.now().getYear() + "-" + trimmed;
     }
 
     private ZnpImportRow requirePending(Long rowId) {
@@ -2138,64 +2911,83 @@ public class ZnpImportService {
         return row;
     }
 
-    private ProductionOrder requireRelease(Long releaseId) {
+    private CustomerOrder requireCustomerOrder(Long customerOrderId) {
 
-        if (releaseId == null) {
+        if (customerOrderId == null) {
             throw new IllegalArgumentException(
-                    "Выберите заказ на производство (ЗП)"
+                    "Выберите заказ покупателя"
             );
         }
 
-        ProductionOrder release = productionOrderRepository
-                .findDetailedById(releaseId)
+        CustomerOrder order = customerOrderRepository
+                .findById(customerOrderId)
                 .orElseThrow(() -> new IllegalArgumentException(
-                        "Заказ на производство не найден"
+                        "Заказ покупателя не найден"
                 ));
 
-        if (!release.isActive()) {
+        if (!order.isActive()) {
             throw new IllegalStateException(
-                    "Заказ «" + release.getNumber()
-                            + "» снят с работы — комплектующий"
-                            + " в него не вносят"
+                    "Заказ покупателя «" + order.getNumber()
+                            + "» снят — привязка к нему не выполняется"
             );
         }
 
-        /*
-         * Иерархия не важна: датчик может быть выпущен как корневым
-         * заказом, так и вложенным ЗНП — привязка идёт туда, где
-         * серийник этого датчика действительно есть (это проверяет
-         * requireSerial).
-         */
-
-        return release;
+        return order;
     }
 
     /**
-     * Датчик обязан быть выпущен выбранным заказом.
+     * Серийный номер заказа покупателя, свободный для привязки.
      *
-     * Проверка та же, что у ручного комплектования: комплектующий
-     * входит внутрь конкретного экземпляра, и номер чужого выпуска
-     * приписал бы операцию не тому изделию.
+     * Номер обязан принадлежать позиции выбранного заказа: чужой номер
+     * приписал бы заказ не тому изделию. Занятый номер (уже выпущенный
+     * или вошедший в ЗНП) второй раз не привязывается: одна операция
+     * датчика впускает один заказ.
+     *
+     * @return null, если номер не выбран: система или датчик могут
+     *         отсутствовать в дереве
      */
-    private ProductSerial requireSerial(
-            ProductionOrder release,
+    private ProductSerial requireFreeSerial(
+            CustomerOrder customerOrder,
             Long serialId
     ) {
         if (serialId == null) {
+            return null;
+        }
+
+        ProductSerial serial = productSerialRepository.findById(serialId)
+                .orElseThrow(() -> new IllegalArgumentException(
+                        "Серийный номер не найден"
+                ));
+
+        if (serial.getCustomerOrderItem() == null
+                || serial.getCustomerOrderItem().getCustomerOrder() == null
+                || !customerOrder.getId().equals(
+                        serial.getCustomerOrderItem()
+                                .getCustomerOrder().getId())) {
             throw new IllegalArgumentException(
-                    "Выберите датчик выпуска, в который входит заказ"
+                    "Номер «" + serial.getFullNumber()
+                            + "» не относится к заказу покупателя «"
+                            + customerOrder.getNumber() + "»"
             );
         }
 
-        return serialKittingService
-                .findAvailableSerials(release.getId())
-                .stream()
-                .filter(serial -> serialId.equals(serial.getId()))
-                .findFirst()
-                .orElseThrow(() -> new IllegalArgumentException(
-                        "Датчик не относится к выпуску «"
-                                + release.getNumber() + "»"
-                ));
+        if (serial.getIssuedProductionOrder() != null) {
+            throw new IllegalStateException(
+                    "Номер «" + serial.getFullNumber()
+                            + "» уже привязан к заказу на производство «"
+                            + serial.getIssuedProductionOrder().getNumber()
+                            + "»"
+            );
+        }
+
+        if (serialLinkRepository.countBySerial_Id(serial.getId()) > 0) {
+            throw new IllegalStateException(
+                    "Номер «" + serial.getFullNumber()
+                            + "» уже вошёл в заказ на производство"
+            );
+        }
+
+        return serial;
     }
 
     /**

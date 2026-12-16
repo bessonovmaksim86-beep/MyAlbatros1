@@ -127,8 +127,7 @@ public class WorkshopDistributionService {
      * — это и есть действие руководителя.
      */
     public static final Set<String> NON_DISTRIBUTION_TYPE_CODES = Set.of(
-            OperationTypeCode.KIT_RECEIPT.name(),
-            OperationTypeCode.WORK_DISTRIBUTION.name()
+            OperationTypeCode.KIT_RECEIPT.name()
     );
 
     private final OrderScheduleRowRepository scheduleRowRepo;

@@ -410,6 +410,7 @@ public class OrderSchedulingService {
         int transitions = nullToZero(priority.getTransitionDays());
         List<PlannedRow> planned = new ArrayList<>();
         Map<Long, List<Long>> unitPoolCache = new HashMap<>();
+        Map<String, List<Long>> supervisorCache = new HashMap<>();
 
         for (int instance = 0; instance < instances; instance++) {
             for (TechProcessOperation node : route) {
@@ -455,7 +456,8 @@ public class OrderSchedulingService {
                         occupancy,
                         maxLoadPercent,
                         calendar,
-                        unitPoolCache
+                        unitPoolCache,
+                        supervisorCache
                 );
 
                 PlannedRow row = new PlannedRow(
@@ -686,6 +688,7 @@ public class OrderSchedulingService {
         List<ScheduleRowView> views = new ArrayList<>();
         List<String> warnings = new ArrayList<>();
         Map<Long, List<Long>> unitPoolCache = new HashMap<>();
+        Map<String, List<Long>> supervisorCache = new HashMap<>();
 
         /*
          * Этапы, поставленные в график, но не закреплённые ни за одним
@@ -756,7 +759,8 @@ public class OrderSchedulingService {
                             occupancy,
                             maxLoadPercent,
                             calendar,
-                            unitPoolCache
+                            unitPoolCache,
+                            supervisorCache
                     );
 
                     /*
@@ -1057,6 +1061,7 @@ public class OrderSchedulingService {
                 occupancy,
                 maxLoadPercent,
                 calendar,
+                new HashMap<>(),
                 new HashMap<>()
         );
     }
@@ -1068,7 +1073,8 @@ public class OrderSchedulingService {
             Map<StageDay, BigDecimal> occupancy,
             int maxLoadPercent,
             CalendarSnapshot calendar,
-            Map<Long, List<Long>> unitPoolCache
+            Map<Long, List<Long>> unitPoolCache,
+            Map<String, List<Long>> supervisorCache
     ) {
         /*
          * Склады, бюро контроля и метрология работу не распределяют:
@@ -1079,21 +1085,36 @@ public class OrderSchedulingService {
          * руководитель его службы: операцию БТК выполняет и исполнитель
          * БТК, и начальник БТК, и руководитель службы качества.
          *
+         * Операции с руководящей ролью исполнителя («Начальник
+         * цеха/отдела», «Руководитель службы») закрепляются за
+         * руководителем подразделения автоматически и привязок не
+         * имеют по замыслу, поэтому способными для них считаются сами
+         * руководители: без этого загрузка такой операции была бы
+         * условной, а план пугал бы предупреждением об отсутствии
+         * исполнителя.
+         *
          * Мощность и перенос даты считаются по этим же людям: если
          * день перевыполнен у всех, операция встаёт на следующий
          * рабочий, а не на перегруженный.
          */
-        List<Long> capable = isUnitPool(node.getOperation())
-                ? unitPoolEmployees(
-                        node.getOperation(), unitPoolCache)
-                : staffBindingRepository.findCapableEmployeeIds(
-                        operationId,
-                        node.getWorkPlaces().stream()
-                                .map(WorkPlace::getId)
-                                .filter(Objects::nonNull)
-                                .toList(),
-                        !node.getWorkPlaces().isEmpty()
-                );
+        Operation operation = node.getOperation();
+
+        List<Long> capable;
+
+        if (isUnitPool(operation)) {
+            capable = unitPoolEmployees(operation, unitPoolCache);
+        } else if (isSupervisorOperation(operation)) {
+            capable = supervisorEmployees(operation, supervisorCache);
+        } else {
+            capable = staffBindingRepository.findCapableEmployeeIds(
+                    operationId,
+                    node.getWorkPlaces().stream()
+                            .map(WorkPlace::getId)
+                            .filter(Objects::nonNull)
+                            .toList(),
+                    !node.getWorkPlaces().isEmpty()
+            );
+        }
 
         BigDecimal labor = laborHours(node);
         BigDecimal limit = new BigDecimal(maxLoadPercent);
@@ -1373,7 +1394,6 @@ public class OrderSchedulingService {
      */
     private static final Set<String> UNIT_BOUND_TYPE_CODES = Set.of(
             OperationTypeCode.KIT_RECEIPT.name(),
-            OperationTypeCode.WORK_DISTRIBUTION.name(),
             OperationTypeCode.CONTROL.name(),
             OperationTypeCode.TRANSFER.name()
     );
@@ -1475,6 +1495,84 @@ public class OrderSchedulingService {
 
         List<Long> capable = List.copyOf(ids);
         cache.put(unit.getId(), capable);
+
+        return capable;
+    }
+
+    /*
+     * Операция с руководящей ролью исполнителя: «Начальник цеха/отдела»
+     * или «Руководитель службы». Такие работы закрепляются за
+     * руководителем автоматически, привязок у них нет по замыслу
+     * (см. WorkshopDistributionService#isNonDistributableOperation).
+     */
+    private static boolean isSupervisorOperation(Operation operation) {
+        return operation != null
+                && operation.getExecutorRole() != null
+                && WorkshopDistributionService.SUPERVISOR_EXECUTOR_ROLE_CODES
+                        .contains(operation.getExecutorRole().getCode());
+    }
+
+    /*
+     * Способные сотрудники этапа с руководящей ролью исполнителя —
+     * руководители подразделения операции.
+     *
+     * Для роли «Руководитель службы» это руководители службы
+     * подразделения (у них нет собственного подразделения). Для роли
+     * «Начальник цеха/отдела» — руководящие роли подразделения
+     * операции: мастер цеха/отдела, за которым работа и закреплена.
+     *
+     * Пустой список означает, что руководителя в подразделении нет:
+     * тогда загрузка остаётся условной, и предупреждение планировщика
+     * справедливо — закрыть работу некому.
+     */
+    private List<Long> supervisorEmployees(
+            Operation operation,
+            Map<String, List<Long>> cache
+    ) {
+        OrganizationUnit unit = operation.getOrganizationUnit();
+
+        if (unit == null || unit.getId() == null) {
+            return List.of();
+        }
+
+        String roleCode = operation.getExecutorRole() == null
+                ? ""
+                : operation.getExecutorRole().getCode();
+        String key = roleCode + "|" + unit.getId();
+
+        List<Long> cached = cache.get(key);
+
+        if (cached != null) {
+            return cached;
+        }
+
+        Set<Long> ids = new LinkedHashSet<>();
+
+        if ("SERVICE_HEAD".equals(roleCode)) {
+            ProductionService service = unit.getService();
+
+            if (service != null && service.getId() != null) {
+                for (AppUser head : userRepository
+                        .findByServiceIdAndRoleUserAndActiveTrueOrderByFullNameAscUsernameAsc(
+                                service.getId(), RoleUser.SERVICE_HEAD)) {
+
+                    ids.add(head.getId());
+                }
+            }
+        } else {
+            for (AppUser employee : userRepository
+                    .findByOrganizationUnitIdAndActiveTrueOrderByFullNameAscUsernameAsc(
+                            unit.getId())) {
+
+                if (WorkshopDistributionPolicy.isSupervisor(
+                        employee.getRole())) {
+                    ids.add(employee.getId());
+                }
+            }
+        }
+
+        List<Long> capable = List.copyOf(ids);
+        cache.put(key, capable);
 
         return capable;
     }

@@ -11,6 +11,8 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.mock.web.MockMultipartFile;
 import ru.company.production.dto.OneCZnpImportRow;
 import ru.company.production.dto.ZnpImportRowView;
+import ru.company.production.entity.CustomerOrder;
+import ru.company.production.entity.CustomerOrderItem;
 import ru.company.production.entity.Operation;
 import ru.company.production.entity.ProductSerial;
 import ru.company.production.entity.ProductType;
@@ -18,12 +20,15 @@ import ru.company.production.entity.ProductionOrder;
 import ru.company.production.entity.ZnpImportKind;
 import ru.company.production.entity.ZnpImportRow;
 import ru.company.production.entity.ZnpImportStatus;
+import ru.company.production.repository.CustomerOrderRepository;
+import ru.company.production.repository.OperationRepository;
 import ru.company.production.repository.ProductionOrderRepository;
 import ru.company.production.repository.ProductSerialRepository;
 import ru.company.production.repository.SerialProductionOrderRepository;
 import ru.company.production.repository.ZnpImportRowRepository;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -37,6 +42,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
@@ -47,13 +53,14 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
- * Буфер ЗНП из выгрузки 1С: разбор в очередь и привязка к датчику.
+ * Буфер ЗНП из выгрузки 1С: разбор в очередь и привязка к заказу
+ * покупателя с его серийниками.
  *
  * <p>Главная проверка — привязка. Дерево заказов обязано влезть в
  * свободные комплектовочные операции датчика целиком, иначе часть
  * заказов повиснет без операции. Отказ должен случиться ДО первой
  * записи: частично созданное дерево диспетчер не увидит в интерфейсе,
- * а удалить его потом нельзя, не разобрав выпуск.
+ * а удалить его потом нельзя, не разобрав заказ.
  *
  * <p>Второй смысл — схлопывание повторов. Один заказ встречается в
  * отчёте несколько раз, и если каждое вхождение ляжет отдельной
@@ -92,15 +99,27 @@ class ZnpImportServiceAttachTest {
     private ProductSerialRepository productSerialRepository;
 
     @Mock
+    private CustomerOrderRepository customerOrderRepository;
+
+    @Mock
     private ZnpImportProductMatcher productMatcher;
 
+    @Mock
+    private OperationRepository operationRepository;
+
+    private ZnpImportService service;
+
     /**
-     * Датчик выпуска: номера и наименования у {@code ProductSerial}
-     * вычисляются из классификатора, поэтому здесь только мок с
-     * готовыми строками.
+     * Серийник датчика заказа покупателя: номера и наименования у
+     * {@code ProductSerial} вычисляются из классификатора, поэтому
+     * здесь только мок с готовыми строками.
      */
     @Mock
     private ProductSerial serial;
+
+    /** Серийник системы того же заказа покупателя. */
+    @Mock
+    private ProductSerial systemSerial;
 
     @Mock
     private Operation operation1;
@@ -111,10 +130,11 @@ class ZnpImportServiceAttachTest {
     @Mock
     private Operation operation3;
 
-    private ZnpImportService service;
-
-    /** Выпуск (ЗП) верхнего уровня, в который вставляют заказы. */
-    private ProductionOrder release;
+    /**
+     * Заказ покупателя, позиции которого держат серийники системы и
+     * датчика: головного заказа на производство у него нет.
+     */
+    private CustomerOrder customerOrder;
 
     @BeforeEach
     void setUp() {
@@ -126,22 +146,52 @@ class ZnpImportServiceAttachTest {
                 serialKittingService,
                 productionOrderService,
                 productSerialRepository,
-                productMatcher
+                customerOrderRepository,
+                productMatcher,
+                operationRepository
         );
 
-        release = new ProductionOrder();
-        release.setId(119L);
-        release.setNumber("ЗП-2026-022");
-        release.setActive(true);
+        customerOrder = new CustomerOrder();
+        customerOrder.setId(35L);
+        customerOrder.setNumber("ЗП-2026-478");
+        customerOrder.setOrderDate(LocalDate.of(2026, 11, 24));
+        customerOrder.setDueDate(LocalDate.of(2026, 12, 20));
+        customerOrder.setActive(true);
 
         lenient().when(serial.getId()).thenReturn(288L);
         lenient().when(serial.getFullNumber()).thenReturn("121200022");
         lenient().when(serial.getDisplayName())
                 .thenReturn("Блок комбинированный БУЭП-2");
 
+        lenient().when(systemSerial.getId()).thenReturn(287L);
+        lenient().when(systemSerial.getFullNumber()).thenReturn("300400001");
+        lenient().when(systemSerial.getDisplayName())
+                .thenReturn("ДТМ3 Исполнение 0");
+
+        /*
+         * Оба серийника лежат в позициях выбранного заказа: чужой
+         * номер привязка не принимает.
+         */
+        lenient().when(serial.getCustomerOrderItem())
+                .thenReturn(orderItem(2, 288L));
+        lenient().when(systemSerial.getCustomerOrderItem())
+                .thenReturn(orderItem(1, 287L));
+
         lenient().when(operation1.getId()).thenReturn(500L);
         lenient().when(operation2.getId()).thenReturn(501L);
         lenient().when(operation3.getId()).thenReturn(502L);
+    }
+
+    /** Позиция заказа покупателя, которой принадлежит серийник. */
+    private CustomerOrderItem orderItem(int position, long serialId) {
+
+        CustomerOrderItem item = new CustomerOrderItem();
+
+        item.setId(serialId);
+        item.setPosition(position);
+        item.setCustomerOrder(customerOrder);
+
+        return item;
     }
 
     /* ================================================================
@@ -172,18 +222,40 @@ class ZnpImportServiceAttachTest {
      * свободных ровно столько, сколько в списке.
      */
     private void serialHasFreeOperations(Operation... operations) {
-        when(serialKittingService.findAvailableSerials(release.getId()))
-                .thenReturn(List.of(serial));
         when(productionOrderService.findSerialKittingOperations(serial.getId()))
                 .thenReturn(List.of(operations));
         when(serialLinkRepository.findCoveredOperationIdsBySerialId(serial.getId()))
                 .thenReturn(java.util.Set.of());
     }
 
-    /** Выпуск и датчик проходят проверки принадлежности. */
-    private void releaseAcceptsSerial() {
-        when(productionOrderRepository.findDetailedById(release.getId()))
-                .thenReturn(Optional.of(release));
+    /**
+     * Заказ покупателя и оба серийника проходят проверки
+     * принадлежности: заказ существует и не снят, серийники лежат в
+     * его позициях и ничем не заняты.
+     */
+    private void orderAcceptsSerials() {
+        lenient().when(customerOrderRepository.findById(customerOrder.getId()))
+                .thenReturn(Optional.of(customerOrder));
+        lenient().when(productSerialRepository.findById(serial.getId()))
+                .thenReturn(Optional.of(serial));
+        lenient().when(productSerialRepository.findById(systemSerial.getId()))
+                .thenReturn(Optional.of(systemSerial));
+    }
+
+    /** Привязка выбранной пары серийников к заказу покупателя. */
+    private String attach(Long rowId) {
+        return attach(rowId, null);
+    }
+
+    private String attach(Long rowId, Map<Long, Long> operationsByRow) {
+        return service.attachToOrder(
+                rowId,
+                customerOrder.getId(),
+                systemSerial.getId(),
+                serial.getId(),
+                operationsByRow,
+                null
+        );
     }
 
     /** Сохранение заказа возвращает тот же объект с тем же номером. */
@@ -204,13 +276,13 @@ class ZnpImportServiceAttachTest {
 
         @BeforeEach
         void prepareHead() {
-            releaseAcceptsSerial();
+            orderAcceptsSerials();
             stubOrderSave();
         }
 
         @Test
-        @DisplayName("головной заказ встаёт внутрь выпуска")
-        void putsHeadOrderInsideRelease() {
+        @DisplayName("головной заказ становится корневым заказом заказа покупателя")
+        void makesHeadOrderRootOfCustomerOrder() {
             ZnpImportRow head = row(1L, "0000007989", BigDecimal.ONE);
 
             when(importRowRepository.findById(1L))
@@ -219,16 +291,24 @@ class ZnpImportServiceAttachTest {
                     .thenReturn(List.of(head));
             serialHasFreeOperations(operation1);
 
-            service.attachToRelease(1L, release.getId(), serial.getId(), null);
+            attach(1L);
 
             ArgumentCaptor<ProductionOrder> saved =
                     ArgumentCaptor.forClass(ProductionOrder.class);
             verify(productionOrderRepository).save(saved.capture());
 
             ProductionOrder order = saved.getValue();
-            assertEquals("0000007989", order.getNumber());
-            assertSame(release, order.getParentProductionOrder(),
-                    "головной заказ дерева встраивается в выпуск");
+            assertEquals(
+                    "ЗНП-" + LocalDate.now().getYear() + "-0000007989",
+                    order.getNumber()
+            );
+            assertNull(order.getParentProductionOrder(),
+                    "головной заказ дерева — корень: у заказа покупателя "
+                            + " головного заказа на производство нет");
+            assertSame(customerOrder, order.getCustomerOrder(),
+                    "дерево привязывается к заказу покупателя");
+            assertEquals(LocalDate.of(2026, 12, 20), order.getDueDate(),
+                    "срок берётся у заказа покупателя");
         }
 
         @Test
@@ -249,7 +329,7 @@ class ZnpImportServiceAttachTest {
                     operation2
             );
 
-            service.attachToRelease(1L, release.getId(), serial.getId(), null);
+            attach(1L);
 
             ArgumentCaptor<ProductionOrder> saved =
                     ArgumentCaptor.forClass(ProductionOrder.class);
@@ -257,9 +337,9 @@ class ZnpImportServiceAttachTest {
 
             List<ProductionOrder> orders = saved.getAllValues();
 
-            assertSame(release, orders.get(0).getParentProductionOrder());
+            assertNull(orders.get(0).getParentProductionOrder());
             assertSame(orders.get(0), orders.get(1).getParentProductionOrder(),
-                    "входящий заказ обязан стать дочерним головному, а не выпуску");
+                    "входящий заказ обязан стать дочерним головному дерева");
         }
 
         @Test
@@ -279,7 +359,7 @@ class ZnpImportServiceAttachTest {
                     operation2
             );
 
-            service.attachToRelease(1L, release.getId(), serial.getId(), null);
+            attach(1L);
 
             // Датчик один на всё дерево — список вызывается заранее,
             // чтобы не звать мок внутри матчера.
@@ -318,7 +398,7 @@ class ZnpImportServiceAttachTest {
                     operation2
             );
 
-            service.attachToRelease(1L, release.getId(), serial.getId(), null);
+            attach(1L);
 
             assertEquals(ZnpImportStatus.DONE, head.getStatus());
             assertEquals(ZnpImportStatus.DONE, child.getStatus(),
@@ -342,7 +422,7 @@ class ZnpImportServiceAttachTest {
             );
 
             String message =
-                    service.attachToRelease(1L, release.getId(), serial.getId(), null);
+                    attach(1L);
 
             assertTrue(message.contains("121200022"), message);
             assertTrue(message.contains("осталось 2"),
@@ -394,10 +474,7 @@ class ZnpImportServiceAttachTest {
             stubKittingTarget();
 
             serialHasFreeOperations(operation1, operation2, operation3);
-
-            service.attachToRelease(
-                    1L, release.getId(), serial.getId(), null
-            );
+attach(1L);
 
             assertEquals(ZnpImportStatus.DONE, system.getStatus());
 
@@ -409,12 +486,16 @@ class ZnpImportServiceAttachTest {
 
             List<ProductionOrder> saved = orders.getAllValues();
 
-            assertEquals("0000009193", saved.get(0).getNumber());
+            String year = String.valueOf(LocalDate.now().getYear());
+
+            assertEquals("ЗНП-" + year + "-0000009193",
+                    saved.get(0).getNumber());
             assertNull(
                     saved.get(0).getProductionOperation(),
                     "система не берёт операцию из маршрута датчика"
             );
-            assertEquals("0000009194", saved.get(1).getNumber());
+            assertEquals("ЗНП-" + year + "-0000009194",
+                    saved.get(1).getNumber());
             assertNull(
                     saved.get(1).getProductionOperation(),
                     "датчик — потребитель операций, а не операция"
@@ -426,6 +507,60 @@ class ZnpImportServiceAttachTest {
                         "комплектующее занимает операцию датчика"
                 );
             }
+        }
+
+        @Test
+        @DisplayName("под датчиком всё дерево сводится в одну ветку")
+        void chainBelowSensor() {
+            ZnpImportRow system = row(1L, "0000009193", BigDecimal.ONE);
+            ZnpImportRow sensor = row(2L, "0000009194", BigDecimal.ONE);
+            ZnpImportRow first = row(3L, "0000009195", BigDecimal.ONE);
+            ZnpImportRow second = row(4L, "0000009196", BigDecimal.ONE);
+            ZnpImportRow third = row(5L, "0000009197", BigDecimal.ONE);
+
+            system.setProductLabel(
+                    "Измеритель температуры многоканальный ДТМ3 Исполнение 0");
+            sensor.setProductLabel(
+                    "Измеритель температуры многоточечный ДТМ3-10");
+            first.setProductLabel("Элемент чувствительный в сборе");
+            second.setProductLabel("Элемент чувствительный в сборе");
+            third.setProductLabel("Элемент чувствительный в сборе");
+
+            sensor.setParentRow(system);
+            // Выгрузка ветвит: три комплектующих лежат прямо под датчиком.
+            first.setParentRow(sensor);
+            second.setParentRow(sensor);
+            third.setParentRow(sensor);
+
+            when(importRowRepository.findById(1L))
+                    .thenReturn(Optional.of(system));
+            when(importRowRepository.findByStatusOrdered(ZnpImportStatus.PENDING))
+                    .thenReturn(
+                            List.of(system, sensor, first, second, third)
+                    );
+
+            stubKittingTarget();
+
+            serialHasFreeOperations(operation1, operation2, operation3);
+
+            attach(1L);
+
+            ArgumentCaptor<ProductionOrder> orders =
+                    ArgumentCaptor.forClass(ProductionOrder.class);
+
+            verify(productionOrderRepository, times(5))
+                    .save(orders.capture());
+
+            List<ProductionOrder> saved = orders.getAllValues();
+
+            assertSame(saved.get(0), saved.get(1).getParentProductionOrder(),
+                    "датчик остаётся под системой");
+            assertSame(saved.get(1), saved.get(2).getParentProductionOrder(),
+                    "первое комплектующее встаёт под датчик");
+            assertSame(saved.get(2), saved.get(3).getParentProductionOrder(),
+                    "второе комплектующее идёт после первого, а не рядом");
+            assertSame(saved.get(3), saved.get(4).getParentProductionOrder(),
+                    "третье комплектующее замыкает цепочку");
         }
 
         /**
@@ -472,7 +607,7 @@ class ZnpImportServiceAttachTest {
 
         @BeforeEach
         void prepare() {
-            releaseAcceptsSerial();
+            orderAcceptsSerials();
         }
 
         /**
@@ -497,10 +632,7 @@ class ZnpImportServiceAttachTest {
             Map<Long, Long> chosen = new LinkedHashMap<>();
             chosen.put(1L, 501L);
             chosen.put(2L, 500L);
-
-            service.attachToRelease(
-                    1L, release.getId(), serial.getId(), chosen, null
-            );
+attach(1L, chosen);
 
             List<Long> serialIds = List.of(serial.getId());
             ArgumentCaptor<Operation> used =
@@ -536,10 +668,7 @@ class ZnpImportServiceAttachTest {
 
             Map<Long, Long> chosen = new LinkedHashMap<>();
             chosen.put(1L, 501L); // только головной → вторая
-
-            service.attachToRelease(
-                    1L, release.getId(), serial.getId(), chosen, null
-            );
+attach(1L, chosen);
 
             List<Long> serialIds = List.of(serial.getId());
             ArgumentCaptor<Operation> used =
@@ -576,9 +705,7 @@ class ZnpImportServiceAttachTest {
 
             IllegalStateException exception = assertThrows(
                     IllegalStateException.class,
-                    () -> service.attachToRelease(
-                            1L, release.getId(), serial.getId(), chosen, null
-                    )
+                    () -> attach(1L, chosen)
             );
 
             assertTrue(exception.getMessage().contains("нескольким заказам"),
@@ -607,13 +734,66 @@ class ZnpImportServiceAttachTest {
 
             IllegalStateException exception = assertThrows(
                     IllegalStateException.class,
-                    () -> service.attachToRelease(
-                            1L, release.getId(), serial.getId(), chosen, null
-                    )
+                    () -> attach(1L, chosen)
             );
 
             assertTrue(exception.getMessage().contains("не входит в свободные"),
                     exception.getMessage());
+        }
+
+        @Test
+        @DisplayName("предложение операции идёт по «Изделие для ЗНП»")
+        void suggestsOperationByZnpItemName() {
+            ZnpImportRow head = row(1L, "0000007989", BigDecimal.ONE);
+            head.setProductLabel("Элемент чувствительный");
+
+            when(importRowRepository.findById(1L))
+                    .thenReturn(Optional.of(head));
+            when(importRowRepository.findByStatusOrdered(ZnpImportStatus.PENDING))
+                    .thenReturn(List.of(head));
+            serialHasFreeOperations(operation1, operation2);
+            when(operationRepository.findByZnpItemName("Элемент чувствительный"))
+                    .thenReturn(List.of(operation2));
+
+            Map<Long, Long> suggestions =
+                    service.suggestedOperations(1L, serial.getId());
+
+            assertEquals(501L, suggestions.get(1L),
+                    "совпадение по znpItemName важнее первой свободной");
+        }
+
+        @Test
+        @DisplayName("невыбранная позиция при ручном выборе ищет совпадение")
+        void unchosenPositionMatchesZnpItemName() {
+            stubOrderSave();
+            ZnpImportRow head = row(1L, "0000007989", BigDecimal.ONE);
+            ZnpImportRow child = row(2L, "0000007990", BigDecimal.ONE);
+            child.setParentRow(head);
+            child.setProductLabel("Элемент чувствительный");
+
+            when(importRowRepository.findById(1L))
+                    .thenReturn(Optional.of(head));
+            when(importRowRepository.findByStatusOrdered(ZnpImportStatus.PENDING))
+                    .thenReturn(List.of(head, child));
+            serialHasFreeOperations(operation1, operation2);
+            when(operationRepository.findByZnpItemName("Элемент чувствительный"))
+                    .thenReturn(List.of(operation2));
+
+            Map<Long, Long> chosen = new LinkedHashMap<>();
+            chosen.put(1L, 500L);
+            attach(1L, chosen);
+
+            List<Long> serialIds = List.of(serial.getId());
+            ArgumentCaptor<Operation> used =
+                    ArgumentCaptor.forClass(Operation.class);
+            verify(serialKittingService, times(2)).attach(
+                    any(ProductionOrder.class), eq(serialIds),
+                    used.capture(), any()
+            );
+
+            assertSame(operation1, used.getAllValues().get(0));
+            assertSame(operation2, used.getAllValues().get(1),
+                    "невыбранная позиция получает операцию по znpItemName");
         }
     }
 
@@ -635,7 +815,7 @@ class ZnpImportServiceAttachTest {
             child.setParentRow(head);
             grand.setParentRow(child);
 
-            releaseAcceptsSerial();
+            orderAcceptsSerials();
             when(importRowRepository.findById(1L))
                     .thenReturn(Optional.of(head));
             when(importRowRepository.findByStatusOrdered(ZnpImportStatus.PENDING))
@@ -648,9 +828,7 @@ class ZnpImportServiceAttachTest {
 
             IllegalStateException exception = assertThrows(
                     IllegalStateException.class,
-                    () -> service.attachToRelease(
-                            1L, release.getId(), serial.getId(), null
-                    )
+                    () -> attach(1L)
             );
 
             assertTrue(exception.getMessage().contains("Количество не совпадает"),
@@ -669,6 +847,30 @@ class ZnpImportServiceAttachTest {
         }
 
         @Test
+        @DisplayName("неопределённый вид привязывается: дерево иерархии")
+        void attachesRowWithoutKind() {
+            stubOrderSave();
+            orderAcceptsSerials();
+
+            ZnpImportRow head = row(1L, "0000007989", BigDecimal.ONE);
+            ZnpImportRow child = row(2L, "0000007990", BigDecimal.ONE);
+            child.setParentRow(head);
+
+            when(importRowRepository.findById(1L))
+                    .thenReturn(Optional.of(head));
+            when(importRowRepository.findByStatusOrdered(ZnpImportStatus.PENDING))
+                    .thenReturn(List.of(head, child));
+            serialHasFreeOperations(operation1, operation2);
+
+            attach(1L);
+
+            assertEquals(ZnpImportKind.PRODUCTION, head.getKind(),
+                    "после привязки вид становится производственным");
+            assertEquals(ZnpImportKind.PRODUCTION, child.getKind(),
+                    "входящие дерева тоже становятся производственными");
+        }
+
+        @Test
         @DisplayName("групповой заказ к выпуску не привязывается")
         void rejectsGroupRow() {
             ZnpImportRow group = row(1L, "0000007712", new BigDecimal("5"));
@@ -680,9 +882,7 @@ class ZnpImportServiceAttachTest {
 
             IllegalStateException exception = assertThrows(
                     IllegalStateException.class,
-                    () -> service.attachToRelease(
-                            1L, release.getId(), serial.getId(), null
-                    )
+                    () -> attach(1L)
             );
 
             assertTrue(exception.getMessage().contains("рупповой"),
@@ -703,9 +903,7 @@ class ZnpImportServiceAttachTest {
 
             IllegalStateException exception = assertThrows(
                     IllegalStateException.class,
-                    () -> service.attachToRelease(
-                            1L, release.getId(), serial.getId(), null
-                    )
+                    () -> attach(1L)
             );
 
             assertTrue(exception.getMessage().contains("уже обработана"),
@@ -714,39 +912,93 @@ class ZnpImportServiceAttachTest {
         }
 
         @Test
-        @DisplayName("без выбранного выпуска — отказ, а не полома страницы")
-        void requiresRelease() {
+        @DisplayName("без выбранного заказа покупателя — отказ")
+        void requiresCustomerOrder() {
             ZnpImportRow head = row(1L, "0000007989", BigDecimal.ONE);
 
             when(importRowRepository.findById(1L))
                     .thenReturn(Optional.of(head));
-
-            assertThrows(IllegalArgumentException.class,
-                    () -> service.attachToRelease(
-                            1L, null, serial.getId(), null
-                    ));
-        }
-
-        @Test
-        @DisplayName("датчик чужого выпуска не принимается")
-        void requiresSerialOfSameRelease() {
-            ZnpImportRow head = row(1L, "0000007989", BigDecimal.ONE);
-
-            releaseAcceptsSerial();
-            when(importRowRepository.findById(1L))
-                    .thenReturn(Optional.of(head));
-            when(serialKittingService.findAvailableSerials(release.getId()))
-                    .thenReturn(List.of());
 
             IllegalArgumentException exception = assertThrows(
                     IllegalArgumentException.class,
-                    () -> service.attachToRelease(
-                            1L, release.getId(), 999L, null
+                    () -> service.attachToOrder(
+                            1L, null, systemSerial.getId(), serial.getId(),
+                            null, null
+                    )
+            );
+
+            assertTrue(exception.getMessage().contains("заказ покупателя"),
+                    exception.getMessage());
+        }
+
+        /**
+         * Серийник чужого заказа не принимается: номер обязан лежать
+         * в позициях выбранного заказа покупателя.
+         */
+        @Test
+        @DisplayName("серийник чужого заказа не принимается")
+        void requiresSerialOfSameCustomerOrder() {
+            ZnpImportRow head = row(1L, "0000007989", BigDecimal.ONE);
+
+            when(customerOrderRepository.findById(customerOrder.getId()))
+                    .thenReturn(Optional.of(customerOrder));
+            when(productSerialRepository.findById(systemSerial.getId()))
+                    .thenReturn(Optional.of(systemSerial));
+            when(importRowRepository.findById(1L))
+                    .thenReturn(Optional.of(head));
+
+            ProductSerial foreign = org.mockito.Mockito
+                    .mock(ProductSerial.class);
+
+            lenient().when(foreign.getId()).thenReturn(999L);
+            lenient().when(foreign.getFullNumber()).thenReturn("999999999");
+            lenient().when(foreign.getCustomerOrderItem()).thenReturn(null);
+
+            when(productSerialRepository.findById(999L))
+                    .thenReturn(Optional.of(foreign));
+
+            IllegalArgumentException exception = assertThrows(
+                    IllegalArgumentException.class,
+                    () -> service.attachToOrder(
+                            1L, customerOrder.getId(),
+                            systemSerial.getId(), 999L, null, null
                     )
             );
 
             assertTrue(exception.getMessage().contains("не относится"),
                     exception.getMessage());
+        }
+
+        /**
+         * Занятый номер второй раз не привязывается: одна операция
+         * датчика впускает один заказ.
+         */
+        @Test
+        @DisplayName("уже занятый серийник не принимается")
+        void requiresFreeSerial() {
+            ZnpImportRow head = row(1L, "0000007989", BigDecimal.ONE);
+
+            orderAcceptsSerials();
+            when(importRowRepository.findById(1L))
+                    .thenReturn(Optional.of(head));
+
+            ProductionOrder taken = new ProductionOrder();
+
+            taken.setId(120L);
+            taken.setNumber("ЗП-2026-023");
+
+            lenient().when(serial.getIssuedProductionOrder())
+                    .thenReturn(taken);
+
+            IllegalStateException exception = assertThrows(
+                    IllegalStateException.class,
+                    () -> attach(1L)
+            );
+
+            assertTrue(exception.getMessage().contains("уже привязан"),
+                    exception.getMessage());
+            verify(productionOrderRepository, never())
+                    .save(any(ProductionOrder.class));
         }
     }
 
@@ -917,6 +1169,67 @@ class ZnpImportServiceAttachTest {
                     exception.getMessage());
         }
 
+        @Test
+        @DisplayName("уже заведённый в базе ЗНП не попадает в буфер")
+        void skipsNumberAlreadyExisting() {
+            when(importRowRepository.findByStatusOrdered(ZnpImportStatus.PENDING))
+                    .thenReturn(List.of());
+            when(productionOrderRepository.findExistingNumbers(
+                    anyCollection()
+            )).thenReturn(List.of("0000007711"));
+            when(parser.parse(any())).thenReturn(
+                    new OneCZnpImportParser.ParsedZnpImport("Заказы", List.of(
+                            source("0000007711", null, "Датчик", BigDecimal.ONE),
+                            source("0000007712", null, "Датчик", BigDecimal.ONE)
+                    ))
+            );
+            when(importRowRepository.save(any(ZnpImportRow.class)))
+                    .thenAnswer(invocation -> {
+                        ZnpImportRow argument = invocation.getArgument(0);
+                        argument.setId(20L);
+                        return argument;
+                    });
+
+            ZnpImportService.ImportSummary summary =
+                    service.importFile(file, null);
+
+            assertEquals(2, summary.total());
+            assertEquals(1, summary.added());
+            assertEquals(1, summary.existing());
+            assertEquals(0, summary.duplicates());
+            verify(importRowRepository, times(1))
+                    .save(any(ZnpImportRow.class));
+            assertTrue(summary.message().contains("уже заведённых"),
+                    summary.message());
+        }
+
+        @Test
+        @DisplayName("обработанная строка буфера не возвращается в очередь")
+        void skipsNumberAlreadyDone() {
+            when(importRowRepository.findByStatusOrdered(ZnpImportStatus.PENDING))
+                    .thenReturn(List.of());
+            when(productionOrderRepository.findExistingNumbers(
+                    anyCollection()
+            )).thenReturn(List.of());
+            when(importRowRepository.findByStatusAndOrderNumberIn(
+                    eq(ZnpImportStatus.DONE), anyList()
+            )).thenReturn(List.of(
+                    row(30L, "0000007711", BigDecimal.ONE)
+            ));
+            when(parser.parse(any())).thenReturn(
+                    new OneCZnpImportParser.ParsedZnpImport("Заказы", List.of(
+                            source("0000007711", null, "Датчик", BigDecimal.ONE)
+                    ))
+            );
+
+            ZnpImportService.ImportSummary summary =
+                    service.importFile(file, null);
+
+            assertEquals(0, summary.added());
+            assertEquals(1, summary.existing());
+            verify(importRowRepository, never()).save(any());
+        }
+
         private OneCZnpImportRow source(String number,
                                         String parent,
                                         String product,
@@ -1076,9 +1389,7 @@ class ZnpImportServiceAttachTest {
 
             IllegalStateException exception = assertThrows(
                     IllegalStateException.class,
-                    () -> service.attachToRelease(
-                            2L, release.getId(), serial.getId(), null
-                    )
+                    () -> attach(2L)
             );
 
             assertTrue(exception.getMessage().contains("головной"),
@@ -1100,7 +1411,7 @@ class ZnpImportServiceAttachTest {
 
             when(importRowRepository.findById(2L))
                     .thenReturn(Optional.of(child));
-            releaseAcceptsSerial();
+            orderAcceptsSerials();
             serialHasFreeOperations(operation1);
             stubOrderSave();
             when(importRowRepository.findByStatusOrdered(ZnpImportStatus.PENDING))
@@ -1108,7 +1419,7 @@ class ZnpImportServiceAttachTest {
             when(importRowRepository.saveAll(anyList()))
                     .thenAnswer(invocation -> invocation.getArgument(0));
 
-            service.attachToRelease(2L, release.getId(), serial.getId(), null);
+            attach(2L);
 
             assertEquals(ZnpImportStatus.DONE, child.getStatus());
         }
@@ -1125,7 +1436,7 @@ class ZnpImportServiceAttachTest {
 
             when(importRowRepository.findById(2L))
                     .thenReturn(Optional.of(child));
-            releaseAcceptsSerial();
+            orderAcceptsSerials();
             serialHasFreeOperations(operation1);
             stubOrderSave();
             when(importRowRepository.findByStatusOrdered(ZnpImportStatus.PENDING))
@@ -1133,7 +1444,7 @@ class ZnpImportServiceAttachTest {
             when(importRowRepository.saveAll(anyList()))
                     .thenAnswer(invocation -> invocation.getArgument(0));
 
-            service.attachToRelease(2L, release.getId(), serial.getId(), null);
+            attach(2L);
 
             assertEquals(ZnpImportStatus.DONE, child.getStatus());
         }

@@ -1161,12 +1161,11 @@ public class TechProcessService {
 
         return switch (typeCode) {
             case "TRANSFER" -> "parallelogram";
-            case "RETURN" -> "hexagon";
-            case "WORK_DISTRIBUTION" -> "diamond";
             case "KIT_RECEIPT" -> "oval";
-            case "KITTING" -> "pentagon";
+            case "KITTING", "KITTING_CELL", "KITTING_SUBASSEMBLY", "KITTING_ZNP", "KITTING_DEFECT_CELLS", "KITTING_DEFECT_UNITS" -> "pentagon";
             case "CONTROL" -> "octagon";
             case "RECEIVING" -> "stadium";
+            case "DEVICE_RECEIPT" -> "hexagon";
             default -> "rect";
         };
     }
@@ -1500,6 +1499,166 @@ public class TechProcessService {
                     detachedMessage(null, detached)
             );
         }
+
+        /*
+         * Жёсткие проверки структуры маршрута.
+         *
+         * 1. Каждая комплектовочная операция должна иметь парную
+         *    операцию «Получение комплектации». Количество должно
+         *    совпадать.
+         *
+         * 2. Маршрут должен заканчиваться операцией «Приёмка на склад».
+         *
+         * 3. Для маршрутов, привязанных к датчику, который входит в
+         *    состав системы, обязательна операция «Получение прибора
+         *    для системы».
+         */
+        validateKittingReceiptPairs(nodes);
+        validateReceivingAtEnd(nodes);
+        validateDeviceReceiptForSystem(nodes, classifier);
+    }
+
+    /*
+     * Проверка: каждая комплектовочная операция имеет парную операцию
+     * «Получение комплектации».
+     */
+    private void validateKittingReceiptPairs(
+            List<TechProcessOperation> nodes
+    ) {
+        long kittingCount = nodes.stream()
+                .filter(node -> isKittingOperation(node))
+                .count();
+
+        long receiptCount = nodes.stream()
+                .filter(node -> isReceiptOperation(node))
+                .count();
+
+        if (kittingCount != receiptCount) {
+            throw new IllegalArgumentException(
+                    "Количество комплектовочных операций ("
+                            + kittingCount
+                            + ") не совпадает с количеством операций "
+                            + "получения комплектации ("
+                            + receiptCount
+                            + "). Каждая комплектовочная операция "
+                            + "должна иметь парную операцию получения."
+            );
+        }
+    }
+
+    /*
+     * Проверка: маршрут заканчивается операцией «Приёмка на склад».
+     */
+    private void validateReceivingAtEnd(
+            List<TechProcessOperation> nodes
+    ) {
+        if (nodes.isEmpty()) {
+            return;
+        }
+
+        /*
+         * Проверяем, что в маршруте есть хотя бы одна операция приёмки.
+         */
+        boolean hasReceiving = nodes.stream()
+                .anyMatch(this::isReceivingOperation);
+
+        if (!hasReceiving) {
+            throw new IllegalArgumentException(
+                    "Маршрут должен заканчиваться операцией "
+                            + "«Приёмка на склад». Маршрут без приёмки "
+                            + "считается незавершённым."
+            );
+        }
+    }
+
+    /*
+     * Проверка: для маршрутов, привязанных к датчику, который входит
+     * в состав системы, обязательна операция «Получение прибора для
+     * системы».
+     */
+    private void validateDeviceReceiptForSystem(
+            List<TechProcessOperation> nodes,
+            ProductClassifier classifier
+    ) {
+        if (nodes.isEmpty() || classifier == null) {
+            return;
+        }
+
+        /*
+         * Проверяем, есть ли в составе изделия приборы (DEVICE).
+         * Если есть — нужна операция получения прибора.
+         */
+        boolean hasDeviceComponents = classifier
+                .getSystemComponents()
+                .stream()
+                .anyMatch(component -> component.getComponentClassifier() != null
+                        && component.getComponentClassifier().getProductType()
+                        == ProductType.DEVICE);
+
+        if (!hasDeviceComponents) {
+            return;
+        }
+
+        boolean hasDeviceReceipt = nodes.stream()
+                .anyMatch(node -> isDeviceReceiptOperation(node));
+
+        if (!hasDeviceReceipt) {
+            throw new IllegalArgumentException(
+                    "Для изделия, которое входит в состав системы, "
+                            + "обязательна операция «Получение прибора "
+                            + "для системы». Она вставляется на этапе "
+                            + "настройки."
+            );
+        }
+    }
+
+    /*
+     * Проверка: операция является комплектовочной.
+     */
+    private boolean isKittingOperation(TechProcessOperation node) {
+        String typeCode = node.getOperation()
+                .getOperationType()
+                .getCode();
+
+        return "KITTING".equals(typeCode)
+                || "KITTING_CELL".equals(typeCode)
+                || "KITTING_SUBASSEMBLY".equals(typeCode)
+                || "KITTING_ZNP".equals(typeCode)
+                || "KITTING_DEFECT_CELLS".equals(typeCode)
+                || "KITTING_DEFECT_UNITS".equals(typeCode);
+    }
+
+    /*
+     * Проверка: операция является получением комплектации.
+     */
+    private boolean isReceiptOperation(TechProcessOperation node) {
+        String typeCode = node.getOperation()
+                .getOperationType()
+                .getCode();
+
+        return "KIT_RECEIPT".equals(typeCode);
+    }
+
+    /*
+     * Проверка: операция является приёмкой на склад.
+     */
+    private boolean isReceivingOperation(TechProcessOperation node) {
+        String typeCode = node.getOperation()
+                .getOperationType()
+                .getCode();
+
+        return "RECEIVING".equals(typeCode);
+    }
+
+    /*
+     * Проверка: операция является получением прибора для системы.
+     */
+    private boolean isDeviceReceiptOperation(TechProcessOperation node) {
+        String typeCode = node.getOperation()
+                .getOperationType()
+                .getCode();
+
+        return "DEVICE_RECEIPT".equals(typeCode);
     }
 
     /*

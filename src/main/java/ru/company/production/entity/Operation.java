@@ -67,6 +67,14 @@ public class Operation {
     @Column(length = 2000)
     private String note;
 
+    /*
+     * Название изделия для автоматической привязки ЗНП.
+     * Используется при парсинге ЗНП: система ищет операцию,
+     * у которой это поле совпадает с названием изделия из ЗНП.
+     */
+    @Column(name = "znp_item_name", length = 255)
+    private String znpItemName;
+
     @CreationTimestamp
     @Column(
             name = "created_at",

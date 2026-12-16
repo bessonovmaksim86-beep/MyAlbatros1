@@ -9,9 +9,11 @@ import org.springframework.web.servlet.HandlerInterceptor;
 import org.springframework.web.servlet.ModelAndView;
 import ru.company.production.entity.ProductType;
 import ru.company.production.entity.ProductionOrderStatus;
+import ru.company.production.repository.CustomerOrderDateFormatter;
 import ru.company.production.repository.ProductionOrderListItemView;
 import ru.company.production.service.ProductionOrderListEnrichmentService;
 
+import java.time.LocalDate;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -95,8 +97,7 @@ public class ProductionOrderListInterceptor implements HandlerInterceptor {
                         releaseOrderId(request)
                 );
 
-        List<Map<String, Object>> tree =
-                treeOf(enriched.rows(), enriched.serialsByOrder());
+        List<Map<String, Object>> tree = treeOf(enriched);
 
         modelAndView.addObject(ROWS, enriched.rows());
         modelAndView.addObject(SERIALS, enriched.serialsByOrder());
@@ -115,7 +116,8 @@ public class ProductionOrderListInterceptor implements HandlerInterceptor {
          */
         modelAndView.addObject("treeRootCount", rootCountOf(tree));
         modelAndView.addObject("treeComponentCount",
-                tree.size() - rootCountOf(tree));
+                productionCountOf(tree) - rootCountOf(tree));
+        modelAndView.addObject("treeCustomerCount", customerCountOf(tree));
 
         /*
          * Верх диапазона ползунка берётся из уже посчитанных глубин:
@@ -125,14 +127,54 @@ public class ProductionOrderListInterceptor implements HandlerInterceptor {
         modelAndView.addObject("treeMaxDepth", maxDepthOf(tree));
     }
 
-    /* Заказы верхнего уровня: узел без родителя в списке. */
+    /*
+     * Заказы верхнего уровня: заказ на производство без родителя-заказа.
+     * Родителем может быть только заказ покупателя (строковый ключ
+     * customer:…) — такая строка в счёт заказов на производство не идёт.
+     */
     private static int rootCountOf(List<Map<String, Object>> tree) {
 
         int count = 0;
 
         for (Map<String, Object> node : tree) {
 
-            if (node.get("parent") == null) {
+            if (Boolean.TRUE.equals(node.get("customer"))) {
+                continue;
+            }
+
+            Object parent = node.get("parent");
+
+            if (parent == null || parent instanceof String) {
+                count++;
+            }
+        }
+
+        return count;
+    }
+
+    /* Сколько всего заказов на производство (без строк заказчиков). */
+    private static int productionCountOf(List<Map<String, Object>> tree) {
+
+        int count = 0;
+
+        for (Map<String, Object> node : tree) {
+
+            if (!Boolean.TRUE.equals(node.get("customer"))) {
+                count++;
+            }
+        }
+
+        return count;
+    }
+
+    /* Сколько заказов покупателей в дереве. */
+    private static int customerCountOf(List<Map<String, Object>> tree) {
+
+        int count = 0;
+
+        for (Map<String, Object> node : tree) {
+
+            if (Boolean.TRUE.equals(node.get("customer"))) {
                 count++;
             }
         }
@@ -169,8 +211,10 @@ public class ProductionOrderListInterceptor implements HandlerInterceptor {
      * «теряет» детей — сироты остаются видимыми корнями.
      */
     private List<Map<String, Object>> treeOf(
-            List<ProductionOrderListItemView> rows,
-            Map<Long, String> serialsByOrder) {
+            ProductionOrderListEnrichmentService.Enriched enriched) {
+
+        List<ProductionOrderListItemView> rows = enriched.rows();
+        Map<Long, String> serialsByOrder = enriched.serialsByOrder();
 
         if (rows == null || rows.isEmpty()) {
             return List.of();
@@ -179,8 +223,8 @@ public class ProductionOrderListInterceptor implements HandlerInterceptor {
         /*
          * Строим Map идентификатор → узел, чтобы потом быстро найти детей.
          */
-        List<Map<String, Object>> nodes = new ArrayList<>();
-        Map<Long, Map<String, Object>> byId = new LinkedHashMap<>();
+        List<Map<String, Object>> productionNodes = new ArrayList<>();
+        Map<Object, Map<String, Object>> byId = new LinkedHashMap<>();
 
         for (ProductionOrderListItemView row : rows) {
 
@@ -191,12 +235,19 @@ public class ProductionOrderListInterceptor implements HandlerInterceptor {
             node.put("parent", row.getParentOrderId());
             node.put("kind", row.getKindColumn());
             node.put("component", row.isComponent());
+            node.put("customer", false);
             node.put("serials", serialsOf(serialsByOrder, row.getId()));
+            node.put("productDisplay",
+                    displayOf(
+                            enriched.productDisplaysByOrder(),
+                            row.getId()));
+            node.put("role",
+                    displayOf(enriched.rolesByOrder(), row.getId()));
             node.put("orderDate", row.getFormattedOrderDate());
             node.put("customerOrderNumber", row.getCustomerOrderNumber());
             node.put("itemCount", row.getItemCount());
             node.put("doneProgress", row.getDoneProgress());
-            node.put("dueDate", row.getFormattedDueDate());
+            node.put("dueDate", dueDateOf(enriched, row));
             node.put("statusName", row.getStatusDisplayName());
             node.put("statusClass", row.getStatusBadgeClass());
             node.put("statusCode", row.getStatus() == null
@@ -207,22 +258,81 @@ public class ProductionOrderListInterceptor implements HandlerInterceptor {
             node.put("planBlockReason", row.getPlanBlockReason());
             node.put("deleteConfirmText", row.getDeleteConfirmText());
 
-            nodes.add(node);
+            productionNodes.add(node);
             byId.put(row.getId(), node);
         }
 
         /*
-         * Глубина и признак «есть дети».
-
-         * Глубину считает рекурсивный подъём по цепочке родителей, а не
-         * чтение depth у родителя: порядок строк в списке задан датой и
-         * номером, поэтому родитель обязан стоять раньше ребёнка.
+         * Заказ покупателя — корень дерева. Его строка заводится один
+         * раз, а под ней раскрываются заказы на производство этого
+         * покупателя. Группировка по номеру заказа покупателя: номер
+         * уникален (customer_orders.number), а идентификатора заказа
+         * покупателя проекция строки не отдаёт.
          */
-        Set<Long> parents = new HashSet<>();
+        Map<String, Map<String, Object>> customerNodes = new LinkedHashMap<>();
+
+        for (Map<String, Object> node : productionNodes) {
+
+            Object parent = node.get("parent");
+
+            boolean topLevel = parent == null || !byId.containsKey(parent);
+
+            if (!topLevel) {
+                continue;
+            }
+
+            String customerNumber =
+                    (String) node.get("customerOrderNumber");
+
+            if (customerNumber == null || customerNumber.isBlank()) {
+                continue;
+            }
+
+            Map<String, Object> customer =
+                    customerNodes.get(customerNumber);
+
+            if (customer == null) {
+                customer = customerNode(customerNumber);
+                customerNodes.put(customerNumber, customer);
+                byId.put(customer.get("id"), customer);
+            }
+
+            node.put("parent", customer.get("id"));
+        }
+
+        /*
+         * Итоговый порядок: заказ покупателя встаёт на месте первого
+         * своего заказа на производство, чтобы не сбивать порядок
+         * строк исходного списка.
+         */
+        List<Map<String, Object>> nodes = new ArrayList<>();
+        Set<Object> placedCustomers = new HashSet<>();
+
+        for (Map<String, Object> node : productionNodes) {
+
+            Object parent = node.get("parent");
+
+            if (parent instanceof String key && byId.containsKey(key)) {
+                if (placedCustomers.add(key)) {
+                    nodes.add(byId.get(key));
+                }
+            }
+
+            nodes.add(node);
+        }
+
+        /*
+         * Глубина и признак «есть дети» по итоговым связям.
+
+         * Глубину считает подъём по цепочке родителей, а не чтение
+         * depth у родителя: порядок строк в списке задан датой и
+         * номером, поэтому родитель не обязан стоять раньше ребёнка.
+         */
+        Set<Object> parents = new HashSet<>();
 
         for (Map<String, Object> node : nodes) {
 
-            Long parent = (Long) node.get("parent");
+            Object parent = node.get("parent");
 
             if (parent != null) {
                 parents.add(parent);
@@ -231,11 +341,44 @@ public class ProductionOrderListInterceptor implements HandlerInterceptor {
 
         for (Map<String, Object> node : nodes) {
 
-            node.put("depth", depthOf((Long) node.get("parent"), byId));
+            node.put("depth", depthOf(node.get("parent"), byId));
             node.put("hasChildren", parents.contains(node.get("id")));
         }
 
         return orderDepthFirst(nodes, parents);
+    }
+
+    /*
+     * Строка-корень «Заказ покупателя». Полей заказа на производство у
+     * неё нет: шаблон различает такие строки по признаку customer.
+     */
+    private static Map<String, Object> customerNode(String number) {
+
+        Map<String, Object> node = new LinkedHashMap<>();
+
+        node.put("id", "customer:" + number);
+        node.put("number", number);
+        node.put("parent", null);
+        node.put("kind", "Заказ покупателя");
+        node.put("component", false);
+        node.put("customer", true);
+        node.put("serials", "—");
+        node.put("productDisplay", "—");
+        node.put("role", "—");
+        node.put("orderDate", "");
+        node.put("customerOrderNumber", number);
+        node.put("itemCount", null);
+        node.put("doneProgress", "");
+        node.put("dueDate", "");
+        node.put("statusName", "");
+        node.put("statusClass", "");
+        node.put("statusCode", null);
+        node.put("childCount", 0);
+        node.put("planAllowed", false);
+        node.put("planBlockReason", null);
+        node.put("deleteConfirmText", null);
+
+        return node;
     }
 
     /*
@@ -254,37 +397,48 @@ public class ProductionOrderListInterceptor implements HandlerInterceptor {
      */
     private List<Map<String, Object>> orderDepthFirst(
             List<Map<String, Object>> nodes,
-            Set<Long> parentIds) {
+            Set<Object> parentIds) {
 
-        Map<Long, List<Map<String, Object>>> childrenOf =
+        Map<Object, List<Map<String, Object>>> childrenOf =
                 new LinkedHashMap<>();
 
         for (Map<String, Object> node : nodes) {
 
-            Long parent = (Long) node.get("parent");
+            Object parent = node.get("parent");
 
             childrenOf
                     .computeIfAbsent(parent, key -> new ArrayList<>())
                     .add(node);
         }
 
-        List<Map<String, Object>> ordered = new ArrayList<>(nodes.size());
-        Set<Long> visited = new HashSet<>();
-        Deque<Map<String, Object>> stack = new ArrayDeque<>();
+        List<Map<String, Object>> roots = new ArrayList<>();
 
         for (Map<String, Object> node : nodes) {
 
-            Long parent = (Long) node.get("parent");
+            Object parent = node.get("parent");
 
             if (parent == null || !parentIds.contains(parent)) {
-                stack.push(node);
+                roots.add(node);
             }
+        }
+
+        List<Map<String, Object>> ordered = new ArrayList<>(nodes.size());
+        Set<Object> visited = new HashSet<>();
+        Deque<Map<String, Object>> stack = new ArrayDeque<>();
+
+        /*
+         * Корни кладутся в стек в обратном порядке: стек разворачивает
+         * последним положенный, и в выдаче порядок исходного списка
+         * сохраняется — заказ покупателя не уезжает в конец.
+         */
+        for (int i = roots.size() - 1; i >= 0; i--) {
+            stack.push(roots.get(i));
         }
 
         while (!stack.isEmpty()) {
 
             Map<String, Object> node = stack.pop();
-            Long id = (Long) node.get("id");
+            Object id = node.get("id");
 
             /* Цикл «родитель ↔ ребёнок» не должен зациклить обход. */
             if (!visited.add(id)) {
@@ -312,7 +466,7 @@ public class ProductionOrderListInterceptor implements HandlerInterceptor {
          */
         for (Map<String, Object> node : nodes) {
 
-            if (!visited.contains((Long) node.get("id"))) {
+            if (!visited.contains(node.get("id"))) {
                 ordered.add(node);
             }
         }
@@ -328,11 +482,11 @@ public class ProductionOrderListInterceptor implements HandlerInterceptor {
      * Множество посещённых идентификаторов держит обход на случай цикла
      * в ссылках «родитель ↔ ребёнок».
      */
-    private int depthOf(Long parentId,
-                        Map<Long, Map<String, Object>> byId) {
+    private int depthOf(Object parentId,
+                        Map<Object, Map<String, Object>> byId) {
 
         int depth = 0;
-        Set<Long> visited = new HashSet<>();
+        Set<Object> visited = new HashSet<>();
 
         while (parentId != null && visited.add(parentId)) {
 
@@ -343,7 +497,7 @@ public class ProductionOrderListInterceptor implements HandlerInterceptor {
             }
 
             depth++;
-            parentId = (Long) parent.get("parent");
+            parentId = parent.get("parent");
         }
 
         return depth;
@@ -358,6 +512,43 @@ public class ProductionOrderListInterceptor implements HandlerInterceptor {
         String serials = serialsByOrder.get(orderId);
 
         return serials == null || serials.isBlank() ? "—" : serials;
+    }
+
+    /*
+     * Значение колонки по идентификатору заказа: у заказа, заведённого
+     * вручную, строки выгрузки нет, и прочерк — честный ответ, а не
+     * ошибка данных.
+     */
+    private String displayOf(Map<Long, String> values, Long orderId) {
+
+        if (values == null || orderId == null) {
+            return "—";
+        }
+
+        String value = values.get(orderId);
+
+        return value == null || value.isBlank() ? "—" : value;
+    }
+
+    /*
+     * Срок строки: дата окончания плана заказа, а если плана ещё нет —
+     * срок из карточки. Пока заказ не взят в работу, планирования у
+     * него нет, и прочерк вместо привычного срока диспетчер прочёл бы
+     * как потерянные данные.
+     */
+    private String dueDateOf(
+            ProductionOrderListEnrichmentService.Enriched enriched,
+            ProductionOrderListItemView row) {
+
+        Map<Long, LocalDate> planEndDates = enriched.planEndDatesByOrder();
+
+        LocalDate planned = planEndDates == null || row.getId() == null
+                ? null
+                : planEndDates.get(row.getId());
+
+        return planned != null
+                ? CustomerOrderDateFormatter.format(planned)
+                : row.getFormattedDueDate();
     }
 
     /*

@@ -275,6 +275,7 @@ public interface TechProcessOperationRepository
                 operation.id            as operationId,
                 operationName.name      as operationName,
                 operationType.name      as operationTypeName,
+                executorRole.code       as executorRoleCode,
                 unit.name               as unitName,
                 process.code            as processCode,
                 classifier.code         as classifierCode,
@@ -286,6 +287,7 @@ public interface TechProcessOperationRepository
             join node.operation operation
             join operation.operationName operationName
             join operation.operationType operationType
+            left join operation.executorRole executorRole
             join operation.organizationUnit unit
             join process.productClassifier classifier
             left join classifier.sensorCatalog sensor
@@ -351,9 +353,12 @@ public interface TechProcessOperationRepository
             from TechProcessOperation node
             join node.techProcess process
             join node.operation operation
+            left join operation.executorRole executorRole
             join operation.organizationUnit unit
             where process.active = true
               and unit.id in :unitIds
+              and (executorRole is null
+                   or executorRole.code not in :supervisorRoleCodes)
               and not exists (
                       select 1
                       from WorkshopStaffBinding binding
@@ -367,7 +372,9 @@ public interface TechProcessOperationRepository
               )
             """)
     long countUnassignedForUnits(
-            @Param("unitIds") List<Long> unitIds
+            @Param("unitIds") List<Long> unitIds,
+            @Param("supervisorRoleCodes")
+            Collection<String> supervisorRoleCodes
     );
 
 }

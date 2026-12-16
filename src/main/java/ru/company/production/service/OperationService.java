@@ -84,6 +84,7 @@ public class OperationService {
         }
 
         form.setNote(operation.getNote());
+        form.setZnpItemName(operation.getZnpItemName());
 
         return form;
     }
@@ -223,6 +224,7 @@ public class OperationService {
         operation.setService(service);
         operation.setOrganizationUnit(organizationUnit);
         operation.setNote(normalizeNote(form.getNote()));
+        operation.setZnpItemName(normalizeZnpItemName(form.getZnpItemName()));
     }
 
     private OperationName findOrCreateOperationName(
@@ -318,6 +320,30 @@ public class OperationService {
         if (normalized.length() > 2000) {
             throw new IllegalArgumentException(
                     "Примечание не должно превышать 2000 символов"
+            );
+        }
+
+        return normalized;
+    }
+
+    /*
+     * Нормализация названия изделия для ЗНП.
+     * Пустое значение храним как null.
+     */
+    private static String normalizeZnpItemName(String znpItemName) {
+        if (znpItemName == null) {
+            return null;
+        }
+
+        String normalized = znpItemName.trim();
+
+        if (normalized.isBlank()) {
+            return null;
+        }
+
+        if (normalized.length() > 255) {
+            throw new IllegalArgumentException(
+                    "Название изделия не должно превышать 255 символов"
             );
         }
 

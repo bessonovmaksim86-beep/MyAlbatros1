@@ -11,6 +11,8 @@ import ru.company.production.entity.ProductType;
 import ru.company.production.entity.ZnpImportKind;
 import ru.company.production.entity.ZnpImportRow;
 import ru.company.production.entity.ZnpImportStatus;
+import ru.company.production.repository.CustomerOrderRepository;
+import ru.company.production.repository.OperationRepository;
 import ru.company.production.repository.ProductionOrderRepository;
 import ru.company.production.repository.ProductSerialRepository;
 import ru.company.production.repository.SerialProductionOrderRepository;
@@ -67,6 +69,12 @@ class ZnpImportServiceSectionsTest {
     @Mock
     private ZnpImportProductMatcher productMatcher;
 
+    @Mock
+    private CustomerOrderRepository customerOrderRepository;
+
+    @Mock
+    private OperationRepository operationRepository;
+
     private ZnpImportService service;
 
     @BeforeEach
@@ -79,7 +87,9 @@ class ZnpImportServiceSectionsTest {
                 serialKittingService,
                 productionOrderService,
                 productSerialRepository,
-                productMatcher
+                customerOrderRepository,
+                productMatcher,
+                operationRepository
         );
     }
 

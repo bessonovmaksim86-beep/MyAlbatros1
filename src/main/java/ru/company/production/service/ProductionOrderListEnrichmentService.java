@@ -3,13 +3,20 @@ package ru.company.production.service;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import ru.company.production.entity.ProductionOrder;
 import ru.company.production.entity.ProductType;
 import ru.company.production.entity.ProductionOrderStatus;
+import ru.company.production.entity.ScheduleRowStatus;
+import ru.company.production.entity.ZnpKind;
+import ru.company.production.entity.ZnpImportRow;
+import ru.company.production.repository.OrderScheduleRowRepository;
 import ru.company.production.repository.ProductionOrderItemRepository;
 import ru.company.production.repository.ProductionOrderListItemView;
 import ru.company.production.repository.ProductionOrderSerialRowView;
 import ru.company.production.repository.SerialProductionOrderRepository;
+import ru.company.production.repository.ZnpImportRowRepository;
 
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -19,10 +26,13 @@ import java.util.Objects;
 import java.util.Set;
 
 /**
- * Колонка «Серийник(и)» и фильтры списка заказов на производство.
+ * Колонки списка заказов на производство и его фильтры.
  *
- * Серийники заказа приходят из двух разных мест, и это не дубли, а два
- * разных факта (см. SerialProductionOrder):
+ * Колонка «Серийник(и)» больше не строится: её место заняли «Изделие
+ * по выгрузке» и «Назначение» из строки выгрузки 1С (znp_import_rows),
+ * из которой заказ и был заведён. Серийники заказа приходят из двух
+ * разных мест, и это не дубли, а два разных факта
+ * (см. SerialProductionOrder):
  *
  *   * выпуск (ЗП) — номера выпускаемых экземпляров из состава заказа
  *       (production_order_items.serial);
@@ -30,8 +40,8 @@ import java.util.Set;
  *       (serial_production_orders): состава выпуска у него нет, его
  *       «серийники» — то, под что он комплектует.
  *
- * Оба источника читаются одним вызовом на всю страницу: список
- * показывает десятки заказов, и запрос на строку дал бы N+1.
+ * Источники читаются одним вызовом на всю страницу: список показывает
+ * десятки заказов, и запрос на строку дал бы N+1.
  */
 @Service
 @RequiredArgsConstructor
@@ -39,17 +49,37 @@ public class ProductionOrderListEnrichmentService {
 
     private final ProductionOrderItemRepository productionOrderItemRepository;
     private final SerialProductionOrderRepository serialProductionOrderRepository;
+    private final ZnpImportRowRepository znpImportRowRepository;
+    private final ZnpImportProductMatcher znpImportProductMatcher;
+    private final OrderScheduleRowRepository orderScheduleRowRepository;
 
     /**
      * Готовые данные списка: строки после фильтров, перечень серийников
-     * по идентификатору заказа и выпуски для селекта «Заказ на
-     * производство».
+     * по идентификатору заказа, выпуски для селекта «Заказ на
+     * производство», изделие и назначение заказа по его строке выгрузки
+     * и дата окончания плана по идентификатору заказа.
      */
     public record Enriched(
             List<ProductionOrderListItemView> rows,
             Map<Long, String> serialsByOrder,
-            List<ProductionOrderListItemView> releases
+            List<ProductionOrderListItemView> releases,
+            Map<Long, String> productDisplaysByOrder,
+            Map<Long, String> rolesByOrder,
+            Map<Long, LocalDate> planEndDatesByOrder
     ) {
+
+        /**
+         * Данные без колонок выгрузки и планирования — для кодов,
+         * которым достаточно строк и серийников.
+         */
+        public Enriched(
+                List<ProductionOrderListItemView> rows,
+                Map<Long, String> serialsByOrder,
+                List<ProductionOrderListItemView> releases) {
+
+            this(rows, serialsByOrder, releases,
+                    Map.of(), Map.of(), Map.of());
+        }
     }
 
     /**
@@ -118,7 +148,219 @@ public class ProductionOrderListEnrichmentService {
             serialsByOrder.put(row.getId(), join(numbers));
         }
 
-        return new Enriched(filtered, serialsByOrder, releases);
+        Map<Long, String> productDisplaysByOrder = new LinkedHashMap<>();
+        Map<Long, String> rolesByOrder = new LinkedHashMap<>();
+
+        importViews(
+                filtered,
+                productDisplaysByOrder,
+                rolesByOrder
+        );
+
+        return new Enriched(
+                filtered,
+                serialsByOrder,
+                releases,
+                productDisplaysByOrder,
+                rolesByOrder,
+                planEndDates(filtered)
+        );
+    }
+
+    /*
+     * Изделие и назначение заказа по его строке выгрузки 1С.
+     *
+     * Заказ, заведённый из выгрузки, хранит ссылку на строку буфера
+     * (znp_import_rows.production_order_id), а изделие и его
+     * наименование остаются в самой строке: product_label, change_label
+     * и extra_label. Назначение считается тем же правилом, что и на
+     * странице привязки (ZnpImportService#role), — иначе список
+     * показывал бы диспетчеру другое слово для одного и того же
+     * заказа.
+     *
+     * Заказ без строки выгрузки (создан вручную) в карту не попадает:
+     * колонки у него остаются прочерками.
+     */
+    private void importViews(
+            List<ProductionOrderListItemView> rows,
+            Map<Long, String> productDisplaysByOrder,
+            Map<Long, String> rolesByOrder) {
+
+        Set<Long> orderIds = new LinkedHashSet<>();
+
+        for (ProductionOrderListItemView row : rows) {
+
+            if (row.getId() != null) {
+                orderIds.add(row.getId());
+            }
+        }
+
+        if (orderIds.isEmpty()) {
+            return;
+        }
+
+        for (ZnpImportRow node : znpImportRowRepository
+                .findByProductionOrderIdIn(orderIds)) {
+
+            ProductionOrder order = node.getProductionOrder();
+
+            if (order == null || order.getId() == null) {
+                continue;
+            }
+
+            productDisplaysByOrder.put(
+                    order.getId(),
+                    ZnpImportService.productDisplay(node)
+            );
+
+            ZnpImportProductMatcher.ProductMatch match =
+                    znpImportProductMatcher.match(
+                            node.getProductLabel(),
+                            node.getChangeLabel(),
+                            node.getExtraLabel()
+                    );
+
+            rolesByOrder.put(
+                    order.getId(),
+                    ZnpImportService.role(
+                            node,
+                            node.getParentRow() == null ? 0 : 1,
+                            match
+                    )
+            );
+        }
+    }
+
+    /*
+     * Дата окончания плана заказа на производство — «Срок» списка.
+     *
+     * План строится при взятии заказа в работу, и срок обязан читать
+     * именно его, а не поле due_date карточки: диспетчер ставит заказ
+     * в план, и дата, которую показывает планирование, и есть срок.
+     *
+     * Источников два (V43, V56):
+     *
+     *   * групповой и ремонтный заказ (зnpKind.requiresTechProcess)
+     *       планирует работу по СВОЕМУ техпроцессу — строки графика
+     *       привязаны к production_order_id;
+     *   * заказ-комплектующий (комплектование) собственной ветви не
+     *       имеет — его работу планирует заказ покупателя, и срок его
+     *       операции ищется парой «customer_order_id + operation_id»;
+     *   * выпуск верхнего уровня операции не имеет вовсе — его срок
+     *       это конец плана всего заказа покупателя.
+     *
+     * Черновик (DRAFT) планом не считается: он ничего не занимает и
+     * цеху не виден. Если плана нет, картой строка не покрывается, и
+     * список оставляет заказу срок из карточки.
+     */
+    private Map<Long, LocalDate> planEndDates(
+            List<ProductionOrderListItemView> rows) {
+
+        Map<Long, LocalDate> byOrder = new LinkedHashMap<>();
+
+        Set<Long> ownRouteIds = new LinkedHashSet<>();
+        Set<Long> operationIds = new LinkedHashSet<>();
+
+        Map<Long, List<Long>> wholeIdsByCustomer = new LinkedHashMap<>();
+        Map<String, List<Long>> nestedIdsByKey = new LinkedHashMap<>();
+
+        for (ProductionOrderListItemView row : rows) {
+
+            ZnpKind kind = row.getZnpKind();
+
+            if (kind != null && kind.requiresTechProcess()) {
+
+                if (row.getId() != null) {
+                    ownRouteIds.add(row.getId());
+                }
+
+                continue;
+            }
+
+            Long customerOrderId = row.getCustomerOrderId();
+
+            if (customerOrderId == null || row.getId() == null) {
+                continue;
+            }
+
+            Long operationId = row.getProductionOperationId();
+
+            if (operationId == null) {
+                wholeIdsByCustomer
+                        .computeIfAbsent(
+                                customerOrderId,
+                                key -> new ArrayList<>())
+                        .add(row.getId());
+                continue;
+            }
+
+            operationIds.add(operationId);
+
+            nestedIdsByKey
+                    .computeIfAbsent(
+                            customerOrderId + ":" + operationId,
+                            key -> new ArrayList<>())
+                    .add(row.getId());
+        }
+
+        if (!ownRouteIds.isEmpty()) {
+            for (OrderScheduleRowRepository.PlanEndDateView row
+                    : orderScheduleRowRepository
+                    .findPlanEndDatesOfProductionOrders(
+                            ScheduleRowStatus.CONFIRMED, ownRouteIds)) {
+
+                byOrder.put(row.getOrderId(), row.getEndDate());
+            }
+        }
+
+        if (!wholeIdsByCustomer.isEmpty()) {
+            for (OrderScheduleRowRepository.PlanEndDateView row
+                    : orderScheduleRowRepository
+                    .findPlanEndDatesOfCustomerOrders(
+                            ScheduleRowStatus.CONFIRMED,
+                            wholeIdsByCustomer.keySet())) {
+
+                for (Long orderId : wholeIdsByCustomer.getOrDefault(
+                        row.getOrderId(), List.of())) {
+
+                    byOrder.put(orderId, row.getEndDate());
+                }
+            }
+        }
+
+        if (operationIds.isEmpty()) {
+            return byOrder;
+        }
+
+        Set<Long> customerOrderIds = new LinkedHashSet<>();
+
+        for (String key : nestedIdsByKey.keySet()) {
+            customerOrderIds.add(Long.valueOf(
+                    key.substring(0, key.indexOf(':'))));
+        }
+
+        for (OrderScheduleRowRepository.PlanOperationEndDateView row
+                : orderScheduleRowRepository
+                .findPlanEndDatesOfOrderOperations(
+                        ScheduleRowStatus.CONFIRMED,
+                        customerOrderIds,
+                        operationIds)) {
+
+            /*
+             * Ключ ветви — пара «заказ покупателя + операция», и одна
+             * пара плана относится ко всем вложенным заказам того же
+             * изделия: график их не различает. Дата у пары одна,
+             * поэтому её пишут всем заказам ключа.
+             */
+            for (Long orderId : nestedIdsByKey.getOrDefault(
+                    row.getOrderId() + ":" + row.getOperationId(),
+                    List.of())) {
+
+                byOrder.put(orderId, row.getEndDate());
+            }
+        }
+
+        return byOrder;
     }
 
     /*

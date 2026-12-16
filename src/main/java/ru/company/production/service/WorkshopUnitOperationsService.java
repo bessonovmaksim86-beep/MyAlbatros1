@@ -102,7 +102,10 @@ public class WorkshopUnitOperationsService {
             return 0L;
         }
 
-        return routeOperationRepo.countUnassignedForUnits(scope);
+        return routeOperationRepo.countUnassignedForUnits(
+                scope,
+                WorkshopDistributionService.SUPERVISOR_EXECUTOR_ROLE_CODES
+        );
     }
 
     /**
@@ -413,6 +416,18 @@ public class WorkshopUnitOperationsService {
 
         for (RouteOperationProbe probe : routeOps) {
             if (assigned.contains(probe.getOperationId())) {
+                continue;
+            }
+
+            /*
+             * Операции с руководящей ролью исполнителя закрепляются за
+             * руководителем подразделения автоматически и привязок не
+             * требуют: в отчёте о неприсвоенных им не место.
+             */
+            if (probe.getExecutorRoleCode() != null
+                    && WorkshopDistributionService
+                            .SUPERVISOR_EXECUTOR_ROLE_CODES
+                            .contains(probe.getExecutorRoleCode())) {
                 continue;
             }
 

@@ -38,7 +38,7 @@ import java.util.Map;
  *   {@code /dispatcher/znp-import/buffer} — очередь необработанных
  *       заказов, где диспетчер выбирает вид каждого ЗНП;
  *   {@code /dispatcher/znp-import/buffer/{id}/link} — привязка
- *       производственного заказа к выпуску и датчику.
+ *       производственного заказа к заказу покупателя и его серийникам.
  *
  * Разделение намеренное: импорт обязан пережить повторную загрузку
  * того же файла, а решение о виде заказа принимает человек, сверяя
@@ -386,20 +386,23 @@ public class DispatcherZnpImportController {
     /**
      * Страница привязки производственного ЗНП.
      *
-     * Выбор разбит на три шага одними GET-ами: список датчиков зависит
-     * от выбранного выпуска, а список комплектовочных операций — от
-     * выбранного датчика. Держать эти зависимости на странице без
-     * перезапроса значило бы иметь второй источник истины о выпусках.
-     * Параметры {@code zp} и {@code serial} и есть эти выборы: без
-     * {@code zp} страница показывает только выпуски, с ним — датчики,
-     * с {@code serial} — операции выбранного датчика.
+     * Выбор разбит на три шага одними GET-ами: список пар серийников
+     * зависит от выбранного заказа покупателя, а список
+     * комплектовочных операций — от выбранного датчика. Держать эти
+     * зависимости на странице без перезапроса значило бы иметь второй
+     * источник истины о заказах покупателя.
+     *
+     * Параметры {@code co} и {@code pair} и есть эти выборы: без
+     * {@code co} страница показывает только заказы покупателя, с ним —
+     * свободные пары «система + датчик», с {@code pair} — операции
+     * выбранного датчика.
      *
      * Разбор дерева показывается всегда, а не по кнопке: диспетчер
      * привязывает головной заказ, а входящие распределяются
      * автоматически, и он обязан видеть заранее, чем система считает
      * каждый входящий и что из этого не расшифровалось.
      *
-     * Параметр {@code all} снимает фильтр выпусков: когда подходящих
+     * Параметр {@code all} снимает фильтр заказов: когда подходящих
      * не нашлось, диспетчер должен иметь возможность увидеть весь
      * список и понять причину своими глазами, а не остаться перед
      * пустым селектом.
@@ -407,10 +410,10 @@ public class DispatcherZnpImportController {
     @GetMapping("/buffer/{id}/link")
     public String link(
             @PathVariable("id") Long id,
-            @RequestParam(name = "zp", required = false) Long releaseId,
-            @RequestParam(name = "serial", required = false) Long serialId,
+            @RequestParam(name = "co", required = false) Long customerOrderId,
+            @RequestParam(name = "pair", required = false) String pair,
             @RequestParam(name = "all", required = false,
-                    defaultValue = "false") boolean showAllReleases,
+                    defaultValue = "false") boolean showAllOrders,
             Model model,
             RedirectAttributes redirectAttributes
     ) {
@@ -418,10 +421,12 @@ public class DispatcherZnpImportController {
 
         int demand;
 
+        SerialSelection selection = parsePair(pair);
+
         try {
             /*
              * Проверка порядка привязки стоит до рендера: страница
-             * выбора выпуска бессмысленна для входящего заказа, пока
+             * выбора заказа бессмысленна для входящего заказа, пока
              * не привязан его головной, а прямой заход по ссылке
              * ничего бы не остановил.
              */
@@ -437,9 +442,9 @@ public class DispatcherZnpImportController {
             model.addAttribute("tree", tree);
 
             /*
-             * Строка датчика дерева: с ней сопоставляется выбранный
-             * номер изделия, и диспетчер обязан видеть, к какому ЗНП
-             * дерева он привязывает номер, — иначе номер выпуска и
+             * Строки системы и датчика дерева: с ними сопоставляются
+             * выбранные серийники, и диспетчер обязан видеть, к какому
+             * ЗНП дерева он привязывает номер, — иначе номер заказа и
              * номер ЗНП выглядят как одно и то же.
              */
             model.addAttribute(
@@ -447,6 +452,15 @@ public class DispatcherZnpImportController {
                     tree.stream()
                             .filter(line -> line.matched()
                                     && line.productType() == ProductType.SENSOR)
+                            .findFirst()
+                            .orElse(null)
+            );
+
+            model.addAttribute(
+                    "systemRow",
+                    tree.stream()
+                            .filter(line -> line.matched()
+                                    && line.productType() == ProductType.SYSTEM)
                             .findFirst()
                             .orElse(null)
             );
@@ -470,32 +484,55 @@ public class DispatcherZnpImportController {
         model.addAttribute("treeSize", importService.treeSize(id));
         model.addAttribute("kittingDemand", demand);
 
-        ZnpImportService.ReleaseFilter filter =
-                importService.filterReleases(id, showAllReleases);
+        ZnpImportService.CustomerOrderFilter filter =
+                importService.filterCustomerOrders(id, showAllOrders);
 
-        model.addAttribute("releases", filter.releases());
-        model.addAttribute("hiddenReleases", filter.hidden());
-        model.addAttribute("allReleases", showAllReleases);
+        model.addAttribute("orders", filter.orders());
+        model.addAttribute("hiddenOrders", filter.hidden());
+        model.addAttribute("allOrders", showAllOrders);
 
-        if (releaseId != null) {
-            model.addAttribute("selectedReleaseId", releaseId);
+        if (customerOrderId != null) {
+            model.addAttribute("selectedOrderId", customerOrderId);
 
             model.addAttribute(
-                    "serials",
-                    importService.serialOptions(releaseId, demand)
+                    "pairs",
+                    importService.pairOptions(id, customerOrderId, demand)
             );
         }
 
         /*
          * Операции показываются только у выбранного датчика: свободный
          * набор принадлежит конкретному серийнику, и другой датчик того
-         * же выпуска имеет другой маршрут.
+         * же заказа имеет другой маршрут.
          */
-        if (serialId != null) {
-            model.addAttribute("selectedSerialId", serialId);
+        if (selection != null
+                && selection.sensorSerialId() != null) {
+            model.addAttribute(
+                    "selectedSystemSerialId",
+                    selection.systemSerialId()
+            );
+            model.addAttribute(
+                    "selectedSensorSerialId",
+                    selection.sensorSerialId()
+            );
             model.addAttribute(
                     "operations",
-                    importService.kittingOperationOptions(serialId)
+                    importService.kittingOperationOptions(
+                            selection.sensorSerialId()
+                    )
+            );
+
+            /*
+             * Предложение операции каждой позиции: по совпадению
+             * изделия ЗНП с полем «Изделие для ЗНП» операции, иначе
+             * первая свободная по маршруту. Предложение показывается
+             * предвыбранным списком, а привязка перепроверяет его.
+             */
+            model.addAttribute(
+                    "suggestedOperations",
+                    importService.suggestedOperations(
+                            id, selection.sensorSerialId()
+                    )
             );
         }
 
@@ -503,12 +540,13 @@ public class DispatcherZnpImportController {
     }
 
     /**
-     * Занесение: создаёт заказы дерева и вкладывает их в датчик.
+     * Занесение: создаёт заказы дерева и привязывает их к серийникам
+     * заказа покупателя.
      *
-     * Отказ возвращает на ту же страницу с тем же выпуском и датчиком:
-     * сообщение о несовпадении количества относится к выбранному
-     * датчику, и диспетчер обязан видеть список датчиков, чтобы выбрать
-     * другой.
+     * Отказ возвращает на ту же страницу с тем же заказом и той же
+     * парой серийников: сообщение о несовпадении количества относится
+     * к выбранному датчику, и диспетчер обязан видеть список пар,
+     * чтобы выбрать другую.
      *
      * Комплектовочные операции приходят парами {@code op_<строка>} →
      * идентификатор операции: диспетчер называет операцию каждой
@@ -517,17 +555,22 @@ public class DispatcherZnpImportController {
     @PostMapping("/buffer/{id}/attach")
     public String attach(
             @PathVariable("id") Long id,
-            @RequestParam(name = "releaseId", required = false) Long releaseId,
-            @RequestParam(name = "serialId", required = false) Long serialId,
+            @RequestParam(name = "customerOrderId", required = false)
+            Long customerOrderId,
+            @RequestParam(name = "systemSerialId", required = false)
+            Long systemSerialId,
+            @RequestParam(name = "sensorSerialId", required = false)
+            Long sensorSerialId,
             @RequestParam(name = "all", required = false,
-                    defaultValue = "false") boolean showAllReleases,
+                    defaultValue = "false") boolean showAllOrders,
             @RequestParam Map<String, String> parameters,
             Authentication authentication,
             RedirectAttributes redirectAttributes
     ) {
         try {
-            String message = importService.attachToRelease(
-                    id, releaseId, serialId,
+            String message = importService.attachToOrder(
+                    id, customerOrderId, systemSerialId,
+                    sensorSerialId,
                     operationsByRow(parameters), author(authentication)
             );
 
@@ -547,19 +590,25 @@ public class DispatcherZnpImportController {
 
             /*
              * Отказ возвращает на ту же страницу в том же режиме
-             * просмотра выпусков: диспетчер отфильтровал список,
+             * просмотра заказов: диспетчер отфильтровал список,
              * получил ошибку по количеству и обязан увидеть тот же
              * список, а не отброшенный фильтром.
              */
-            String query = releaseId == null ? "" : "?zp=" + releaseId;
+            StringBuilder query = new StringBuilder();
 
-            if (serialId != null) {
-                query += query.isEmpty() ? "?serial=" + serialId
-                        : "&serial=" + serialId;
+            if (customerOrderId != null) {
+                query.append("?co=").append(customerOrderId);
             }
 
-            if (showAllReleases) {
-                query += query.isEmpty() ? "?all=true" : "&all=true";
+            if (sensorSerialId != null) {
+                query.append(query.isEmpty() ? "?pair=" : "&pair=")
+                        .append(systemSerialId == null
+                                ? "" : systemSerialId)
+                        .append(":").append(sensorSerialId);
+            }
+
+            if (showAllOrders) {
+                query.append(query.isEmpty() ? "?all=true" : "&all=true");
             }
 
             return target + query;
@@ -572,6 +621,57 @@ public class DispatcherZnpImportController {
 
     /** Префикс поля выбора операции: {@code op_<идентификатор строки>}. */
     private static final String OPERATION_FIELD = "op_";
+
+    /**
+     * Выбор пары серийников на шаге 2: система (может отсутствовать)
+     * и датчик.
+     */
+    private record SerialSelection(
+            Long systemSerialId,
+            Long sensorSerialId
+    ) {
+    }
+
+    /**
+     * Разбор параметра {@code pair}: «система:датчик».
+     *
+     * Система в дереве может отсутствовать — тогда строка начинается
+     * с двоеточия, и выбирается один датчик. Испорченное значение
+     * читается как «ничего не выбрано»: страница просто останется на
+     * шаге 2.
+     */
+    private static SerialSelection parsePair(String pair) {
+
+        if (pair == null || pair.isBlank()) {
+            return null;
+        }
+
+        int separator = pair.indexOf(':');
+
+        if (separator < 0) {
+            return null;
+        }
+
+        try {
+            String systemPart = pair.substring(0, separator).trim();
+            String sensorPart = pair.substring(separator + 1).trim();
+
+            if (sensorPart.isEmpty()) {
+                return null;
+            }
+
+            Long systemId = systemPart.isEmpty()
+                    ? null
+                    : Long.valueOf(systemPart);
+
+            return new SerialSelection(
+                    systemId,
+                    Long.valueOf(sensorPart)
+            );
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
+    }
 
     /**
      * Выбор операций из формы: строка буфера → операция.

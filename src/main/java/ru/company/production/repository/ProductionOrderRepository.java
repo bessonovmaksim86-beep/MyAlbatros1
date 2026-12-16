@@ -11,6 +11,7 @@ import ru.company.production.entity.ProductionOrder;
 import ru.company.production.entity.ProductionOrderStatus;
 import ru.company.production.entity.ZnpKind;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -44,8 +45,10 @@ public interface ProductionOrderRepository
                 ord.orderDate as orderDate,
                 ord.dueDate as dueDate,
                 customerOrder.number as customerOrderNumber,
+                customerOrder.id as customerOrderId,
                 parent.number as parentOrderNumber,
                 parent.id as parentOrderId,
+                operation.id as productionOperationId,
                 ord.znpKind as znpKind,
                 classifier.code as classifierCode,
                 classifier.name as classifierName,
@@ -152,6 +155,24 @@ public interface ProductionOrderRepository
     Optional<ProductionOrder> findByNumber(String number);
 
     boolean existsByNumber(String number);
+
+    /**
+     * Номера заказов, уже существующих в базе, — из перечня.
+     *
+     * Нужен импорту ЗНП: строка выгрузки, чей заказ уже заведён
+     * (привязан к заказу покупателя и серийникам), не должна второй
+     * раз попадать в буфер и рассматриваться диспетчером. Проверка
+     * пачкой, а не по одному номеру, иначе файл в сотни строк делал
+     * бы столько же обращений к базе.
+     */
+    @Query("""
+            select ord.number
+            from ProductionOrder ord
+            where ord.number in :numbers
+            """)
+    List<String> findExistingNumbers(
+            @Param("numbers") Collection<String> numbers
+    );
 
     /*
      * Глобальный поиск по номеру заказа на производство (ЗНП).

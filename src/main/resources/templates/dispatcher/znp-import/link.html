@@ -45,11 +45,12 @@
                     </h1>
 
                     <p>
-                        Производственный ЗНП вкладывается в датчик
-                        действующего выпуска. Вместе с головным
-                        заказом распределяются все входящие в него:
-                        каждый получает свою комплектовочную операцию
-                        того же датчика.
+                        Производственный ЗНП привязывается к заказу
+                        покупателя и его серийникам: система и датчик
+                        берутся из позиций этого заказа. Вместе с
+                        головным заказом распределяются все входящие в
+                        него: каждый получает свою комплектовочную
+                        операцию того же датчика.
                     </p>
 
                 </div>
@@ -304,6 +305,28 @@
                                             варианты: 5116 — ЯТВ11Р
                                         </small>
 
+                                        <!--
+                                            Строка может не найтись в
+                                            классификаторе, но её
+                                            изделие совпадает с полем
+                                            «Изделие для ЗНП» операции
+                                            комплектования — тогда
+                                            заказ всё равно опознан.
+                                        -->
+                                        <small th:if="${
+                                                !#lists.isEmpty(
+                                                    line.znpOperations()
+                                                )
+                                             }"
+                                               th:text="'совпадения в операциях комплектования: '
+                                                        + ${#strings.listJoin(
+                                                            line.znpOperations(), '; '
+                                                        )}"
+                                               class="field-hint">
+                                            совпадения в операциях
+                                            комплектования: 005 · Сборка
+                                        </small>
+
                                     </th:block>
 
                                 </td>
@@ -322,7 +345,7 @@
                 </div>
             </section>
 
-            <!-- Шаг 1: выбор выпуска -->
+            <!-- Шаг 1: выбор заказа покупателя -->
             <section class="card">
 
                 <div class="card-head">
@@ -331,27 +354,25 @@
 
                         <h2>Шаг 1. Заказ покупателя</h2>
 
-                        <small th:if="${allReleases}">
-                            Показаны все действующие выпуски, включая
-                            те, где комплектование уже начато, и чужие
-                            изделия. Номера изделий выбранного заказа
+                        <small th:if="${allOrders}">
+                            Показаны все действующие заказы покупателя.
+                            Свободные серийные номера выбранного заказа
                             откроются на следующем шаге.
                         </small>
 
-                        <small th:unless="${allReleases}">
-                            Показаны заказы с выпусками, где
-                            комплектование ещё не начиналось и которые
-                            выпустили изделие датчика из этого дерева.
-                            Номера изделий откроются на следующем шаге.
+                        <small th:unless="${allOrders}">
+                            Показаны заказы, где есть система и датчик
+                            этого дерева и их серийные номера ещё не
+                            привязаны к заказам на производство.
                         </small>
 
-                        <small th:if="${hiddenReleases > 0}"
+                        <small th:if="${hiddenOrders > 0}"
                                class="field-hint">
-                            <span th:text="${hiddenReleases}">
+                            <span th:text="${hiddenOrders}">
                                 12
                             </span>
-                            заказов скрыто фильтром — они уже начаты или
-                            выпустили другое изделие.
+                            заказов скрыто фильтром — в них нет
+                            свободной пары этого изделия.
                         </small>
 
                     </div>
@@ -360,7 +381,7 @@
                          th:if="${tree != null}">
 
                         <a class="btn secondary compact"
-                           th:if="${allReleases}"
+                           th:if="${allOrders}"
                            th:href="@{
                                /dispatcher/znp-import/buffer/{id}/link(
                                    id = ${row.id()}
@@ -370,7 +391,7 @@
                         </a>
 
                         <a class="btn secondary compact"
-                           th:unless="${allReleases}"
+                           th:unless="${allOrders}"
                            th:href="@{
                                /dispatcher/znp-import/buffer/{id}/link(
                                    id = ${row.id()},
@@ -393,16 +414,16 @@
                               )
                           }">
 
-                        <input th:if="${allReleases}"
+                        <input th:if="${allOrders}"
                                type="hidden"
                                name="all"
                                value="true">
 
                         <div class="field">
 
-                            <label for="zp">Заказ покупателя</label>
+                            <label for="co">Заказ покупателя</label>
 
-                            <select id="zp" name="zp">
+                            <select id="co" name="co">
 
                                 <option value="">
                                     — выберите заказ покупателя —
@@ -411,22 +432,19 @@
                                 <!--
                                     Номер заказа покупателя впереди:
                                     диспетчер помнит его, а не номер
-                                    выпуска. Номер выпуска тот же
-                                    заказ и остаётся в подписи — по
-                                    нему заказ узнают в цеху.
+                                    серийного изделия. Рядом — дата
+                                    заказа и сколько свободных пар в
+                                    нём нашлось.
                                 -->
-                                <option th:each="ord : ${releases}"
-                                        th:value="${ord.id}"
-                                        th:text="${
-                                            ord.customerOrderNumber
-                                            + ' · выпуск ' + ord.number
-                                            + ' · ' + ord.formattedOrderDate
-                                        }"
+                                <option th:each="ord : ${orders}"
+                                        th:value="${ord.customerOrderId()}"
+                                        th:text="${ord.label()}"
                                         th:selected="${
-                                            selectedReleaseId != null
-                                            and selectedReleaseId == ord.id
+                                            selectedOrderId != null
+                                            and selectedOrderId
+                                                == ord.customerOrderId()
                                         }">
-                                    ЗП-001 · выпуск ЗП-2026-014 · 12.10.2026
+                                    ЗП-2026-478 · 24.11.2026 · свободных пар: 46
                                 </option>
 
                             </select>
@@ -436,51 +454,66 @@
                         <div class="form-actions">
 
                             <button type="submit" class="btn primary">
-                                Показать номера изделий
+                                Показать серийные номера
                             </button>
 
                         </div>
                     </form>
 
                     <div class="alert"
-                         th:if="${#lists.isEmpty(releases)}">
-                        Заказов с подходящими выпусками нет: либо все
-                        уже начали комплектовать, либо ни один не
-                        выпустил изделие датчика этого дерева. Нажмите
-                        «Показать все заказы» и проверьте причину
-                        вручную.
+                         th:if="${#lists.isEmpty(orders)}">
+                        Заказов с подходящими изделиями нет: либо все
+                        серийники уже привязаны к заказам на
+                        производство, либо ни один не содержит систему и
+                        датчик этого дерева. Нажмите «Показать все
+                        заказы» и проверьте причину вручную.
                     </div>
 
                 </div>
             </section>
 
-            <!-- Шаг 2: выбор датчика -->
+            <!-- Шаг 2: выбор пары серийников -->
             <section class="card"
-                     th:if="${serials != null}">
+                     th:if="${pairs != null}">
 
                 <div class="card-head">
 
                     <div>
 
-                        <h2>Шаг 2. Номер изделия</h2>
+                        <h2>Шаг 2. Серийные номера</h2>
 
                         <small>
-                            В колонке «операции» показано: нужно /
-                            свободно комплектовочных операций датчика.
-                            Нужно — это входящие в датчик заказы дерева:
-                            система и сам датчик операции не занимают.
-                            Номер, где свободных меньше нужного,
-                            привязать нельзя.
+                            Пара «система + датчик» сопоставляется по
+                            номеру изделия. В колонке «операции»
+                            показано: нужно / свободно комплектовочных
+                            операций датчика. Нужно — это входящие в
+                            датчик заказы дерева: система и сам датчик
+                            операции не занимают. Пара, где свободных
+                            меньше нужного, не привязывается.
                         </small>
 
                         <!--
-                            К какому ЗНП дерева привязывается номер:
-                            номер выпуска и номер ЗНП — разные вещи, и
-                            без подписи диспетчер сверяет не то поле.
+                            К какому ЗНП дерева привязываются номера:
+                            номер заказа покупателя и номер ЗНП — разные
+                            вещи, и без подписи диспетчер сверяет не то
+                            поле.
                         -->
                         <p class="field-hint"
+                           th:if="${systemRow != null}">
+                            Система будет сопоставлена с ЗНП
+                            <strong th:text="${systemRow.orderNumber()}">
+                                0000009193
+                            </strong>
+                            ·
+                            <span th:text="${systemRow.productDisplay()}">
+                                Измеритель температуры многоканальный
+                                ДТМ3 Исполнение 0
+                            </span>
+                        </p>
+
+                        <p class="field-hint"
                            th:if="${sensorRow != null}">
-                            Номер изделия будет сопоставлен с ЗНП
+                            Датчик будет сопоставлен с ЗНП
                             <strong th:text="${sensorRow.orderNumber()}">
                                 0000009194
                             </strong>
@@ -497,28 +530,29 @@
                 <div class="card-body">
 
                     <div class="alert"
-                         th:if="${#lists.isEmpty(serials)}">
-                        Выбранный выпуск ещё не выпустил ни одного
-                        датчика — привязывать заказ не к чему.
+                         th:if="${#lists.isEmpty(pairs)}">
+                        В выбранном заказе нет свободной пары «система +
+                        датчик» этого изделия: серийные номера уже
+                        привязаны к заказам на производство.
                     </div>
 
                     <!--
-                        Если подходящих датчиков нет вообще, привязка
+                        Если подходящих пар нет вообще, привязка
                         заведомо завернётся по количеству: предупреждаем
                         до отправки формы.
                     -->
                     <div class="alert"
                          th:unless="${
-                             #lists.isEmpty(serials)
-                             or !#lists.isEmpty(serials.?[fits()])
+                             #lists.isEmpty(pairs)
+                             or !#lists.isEmpty(pairs.?[fits()])
                          }">
-                        Ни один датчик выпуска не принимает это дерево:
-                        везде заняты комплектовочные операции. Выберите
-                        другой выпуск или освободите операции.
+                        Ни одна пара не принимает это дерево: везде
+                        заняты комплектовочные операции. Выберите
+                        другой заказ или освободите операции.
                     </div>
 
                     <div class="table-wrap"
-                         th:unless="${#lists.isEmpty(serials)}">
+                         th:unless="${#lists.isEmpty(pairs)}">
 
                         <form method="get"
                               th:action="@{
@@ -528,84 +562,70 @@
                               }">
 
                             <input type="hidden"
-                                   name="zp"
-                                   th:value="${selectedReleaseId}">
+                                   name="co"
+                                   th:value="${selectedOrderId}">
 
-                            <input th:if="${allReleases}"
+                            <input th:if="${allOrders}"
                                    type="hidden"
                                    name="all"
                                    value="true">
 
-                            <table class="data-table">
+                            <!--
+                                Пары серийников — выпадающим списком:
+                                в заказе их десятки, и таблица с
+                                radio заставляла прокручивать её туда-
+                                сюда. В подписи — система, датчик и
+                                остаток операций; пары, куда дерево не
+                                влезает, недоступны для выбора.
+                            -->
+                            <div class="field">
 
-                                <thead>
-                                <tr>
-                                    <th>Выбор</th>
-                                    <th>Номер изделия</th>
-                                    <th>Наименование</th>
-                                    <th>Операции (нужно / свободно)</th>
-                                </tr>
-                                </thead>
+                                <label for="pair">
+                                    Пара «система + датчик»
+                                </label>
 
-                                <tbody>
+                                <select id="pair" name="pair">
 
-                                <tr th:each="option : ${serials}">
+                                    <option value="">
+                                        — выберите пару серийных номеров —
+                                    </option>
 
-                                    <td>
+                                    <option th:each="pair : ${pairs}"
+                                            th:value="${pair.key()}"
+                                            th:disabled="${!pair.fits()}"
+                                            th:selected="${
+                                                selectedSensorSerialId != null
+                                                and selectedSensorSerialId
+                                                    == pair.sensorSerialId()
+                                            }"
+                                            th:text="${
+                                                (pair.systemFullNumber() != null
+                                                    ? 'система '
+                                                      + pair.systemFullNumber()
+                                                      + ' + '
+                                                    : 'без системы + ')
+                                                + 'датчик '
+                                                  + pair.sensorFullNumber()
+                                                  + ' · '
+                                                  + pair.sensorDisplayName()
+                                                  + ' · операции '
+                                                  + pair.capacityLabel()
+                                                  + (pair.fits()
+                                                      ? ''
+                                                      : ' — не хватает операций')
+                                            }">
+                                        система 300400001 + датчик 108100001 ·
+                                        ДТМ3-10 · операции 3 / 3
+                                    </option>
 
-                                        <input type="radio"
-                                               name="serial"
-                                               th:value="${option.serialId()}"
-                                               th:disabled="${!option.fits()}"
-                                               th:checked="${
-                                                   selectedSerialId != null
-                                                   and selectedSerialId
-                                                       == option.serialId()
-                                               }">
+                                </select>
 
-                                    </td>
-
-                                    <td>
-
-                                        <strong th:text="${option.fullNumber()}">
-                                            121200022
-                                        </strong>
-
-                                    </td>
-
-                                    <td th:text="${option.displayName()}">
-                                        Датчик давления ДМТ51
-                                    </td>
-
-                                    <td>
-
-                                        <span class="status"
-                                              th:classappend="${
-                                                  option.fits()
-                                                      ? 'ok'
-                                                      : 'attention'
-                                              }"
-                                              th:text="${option.capacityLabel()}">
-                                            2 / 4
-                                        </span>
-
-                                        <small th:unless="${option.fits()}"
-                                               class="field-hint">
-                                            свободных операций меньше,
-                                            чем заказов в дереве
-                                        </small>
-
-                                    </td>
-
-                                </tr>
-
-                                </tbody>
-                            </table>
+                            </div>
 
                             <div class="form-actions">
 
                                 <button type="submit" class="btn primary">
-                                    Выбрать номер датчика
+                                    Выбрать серийные номера
                                 </button>
 
                             </div>
@@ -672,14 +692,18 @@
                                    th:value="${_csrf.token}">
 
                             <input type="hidden"
-                                   name="releaseId"
-                                   th:value="${selectedReleaseId}">
+                                   name="customerOrderId"
+                                   th:value="${selectedOrderId}">
 
                             <input type="hidden"
-                                   name="serialId"
-                                   th:value="${selectedSerialId}">
+                                   name="systemSerialId"
+                                   th:value="${selectedSystemSerialId}">
 
-                            <input th:if="${allReleases}"
+                            <input type="hidden"
+                                   name="sensorSerialId"
+                                   th:value="${selectedSensorSerialId}">
+
+                            <input th:if="${allOrders}"
                                    type="hidden"
                                    name="all"
                                    value="true">
@@ -733,7 +757,15 @@
                                         -->
                                         <select th:if="${line.kitting()}"
                                                 th:name="|op_${line.rowId()}|"
-                                                aria-label="Операция заказа">
+                                                class="op-select"
+                                                aria-label="Операция заказа"
+                                                th:with="suggested=${
+                                                    suggestedOperations != null
+                                                        ? suggestedOperations.get(
+                                                            line.rowId()
+                                                        )
+                                                        : null
+                                                }">
 
                                             <option value="">
                                                 — автоматически —
@@ -741,7 +773,12 @@
 
                                             <option th:each="op : ${operations}"
                                                     th:value="${op.operationId()}"
-                                                    th:text="${op.name()}">
+                                                    th:text="${op.name()}"
+                                                    th:selected="${
+                                                        suggested != null
+                                                        and suggested
+                                                            == op.operationId()
+                                                    }">
                                                 Комплектование узла
                                             </option>
 
@@ -749,8 +786,8 @@
 
                                         <small th:unless="${line.kitting()}"
                                                class="field-hint">
-                                            система — операцию датчика
-                                            не занимает
+                                            система и сам датчик
+                                            операцию не занимают
                                         </small>
 
                                     </td>
@@ -762,13 +799,13 @@
 
                             <!--
                                 Единственная кнопка блока иерархии:
-                                дерево заносится целиком, поэтому
+                                дерево привязывается целиком, поэтому
                                 построчных действий здесь нет.
                             -->
                             <div class="form-actions">
 
                                 <button type="submit" class="btn primary">
-                                    Занести
+                                    Привязать
                                 </button>
 
                                 <a class="btn secondary"
@@ -783,6 +820,61 @@
 
                 </div>
             </section>
+
+            <!--
+                Одна операция принимает один заказ: выбранная в одной
+                позиции операция становится недоступной в остальных
+                списках. Сервер всё равно проверяет уникальность —
+                скрипт лишь не даёт собрать заведомо неверную форму.
+            -->
+            <script>
+                (function () {
+                    var selects = Array.prototype.slice.call(
+                        document.querySelectorAll('.op-select')
+                    );
+
+                    if (selects.length < 2) {
+                        return;
+                    }
+
+                    function sync(changed) {
+                        var taken = {};
+
+                        selects.forEach(function (select) {
+                            if (select !== changed && select.value) {
+                                taken[select.value] = true;
+                            }
+                        });
+
+                        selects.forEach(function (select) {
+                            Array.prototype.forEach.call(
+                                select.options,
+                                function (option) {
+                                    if (!option.value) {
+                                        return;
+                                    }
+
+                                    var busy = taken[option.value] === true;
+
+                                    option.disabled = busy;
+
+                                    if (busy
+                                            && select === changed
+                                            && select.value === option.value) {
+                                        select.value = '';
+                                    }
+                                }
+                            );
+                        });
+                    }
+
+                    selects.forEach(function (select) {
+                        select.addEventListener('change', function () {
+                            sync(select);
+                        });
+                    });
+                })();
+            </script>
 
         </div>
     </main>

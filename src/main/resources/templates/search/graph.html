@@ -217,6 +217,15 @@
                                      th:classappend="'tp-shape-' + ${node.shape}
                                                      + ' tp-type-' + ${node.typeCode}">
 
+                                    <!--
+                                        Обёртка-контур: у clip-path
+                                        фигур внутренний border и
+                                        inset-тень режутся, поэтому
+                                        рамка рисуется фоном этой
+                                        обёртки (см. techprocess.css).
+                                    -->
+                                    <div class="tp-node-border">
+
                                     <div class="tp-node-shape">
 
                                         <span class="tp-node-name"
@@ -230,6 +239,8 @@
                                               }">
                                             1 ч
                                         </span>
+
+                                    </div>
 
                                     </div>
 
@@ -411,18 +422,6 @@
                         </span>
 
                         <span class="tp-legend-item
-                                     tp-shape-hexagon
-                                     tp-type-RETURN">
-                            Возвратная
-                        </span>
-
-                        <span class="tp-legend-item
-                                     tp-shape-diamond
-                                     tp-type-WORK_DISTRIBUTION">
-                            Распределение работ
-                        </span>
-
-                        <span class="tp-legend-item
                                      tp-shape-oval
                                      tp-type-KIT_RECEIPT">
                             Получение комплектации
@@ -431,13 +430,25 @@
                         <span class="tp-legend-item
                                      tp-shape-pentagon
                                      tp-type-KITTING">
-                            Комплектовочная
+                            Комплектование
                         </span>
 
                         <span class="tp-legend-item
                                      tp-shape-octagon
                                      tp-type-CONTROL">
                             Контрольная
+                        </span>
+
+                        <span class="tp-legend-item
+                                     tp-shape-stadium
+                                     tp-type-RECEIVING">
+                            Приёмка на склад
+                        </span>
+
+                        <span class="tp-legend-item
+                                     tp-shape-hexagon
+                                     tp-type-DEVICE_RECEIPT">
+                            Получение прибора для системы
                         </span>
 
                     </div>

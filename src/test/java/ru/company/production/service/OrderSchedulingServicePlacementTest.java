@@ -633,11 +633,129 @@ class OrderSchedulingServicePlacementTest {
         }
     }
 
+    /* ============ ОПЕРАЦИИ С РУКОВЯЩЕЙ РОЛЬЮ ИСПОЛНИТЕЛЯ ============ */
+
+    @Nested
+    @DisplayName("Операции с руководящей ролью исполнителя: способный — руководитель подразделения")
+    class SupervisorOperationTests {
+
+        @Test
+        @DisplayName("Начальник цеха: привязки не нужны, мощность считается по нему")
+        void workshopHeadIsCapable() throws Exception {
+            Long operationId = 1L;
+            TechProcessOperation node =
+                    techProcessOperationNode(operationId, new BigDecimal("8"));
+
+            OrganizationUnit unit = new OrganizationUnit();
+            unit.setId(60L);
+            unit.setCode("WORKSHOP_ASSEMBLY");
+            node.getOperation().setOrganizationUnit(unit);
+            node.getOperation().setExecutorRole(
+                    userRole("HEAD_OF_WORKSHOP_OR_DEPARTMENT"));
+
+            AppUser head = user(101L);
+            head.setRole(Role.SDP_SA_MASTER);
+
+            when(userRepository
+                    .findByOrganizationUnitIdAndActiveTrueOrderByFullNameAscUsernameAsc(
+                            60L))
+                    .thenReturn(List.of(head));
+
+            Object placement = callPlaceOperation(
+                    operationId, node,
+                    LocalDate.of(2026, 10, 21),
+                    new HashMap<>(),
+                    80, snapshotOf()
+            );
+
+            assertTrue(getExecutorBound(placement));
+            assertEquals(1, getCapacityEmployees(placement));
+            verify(staffBindingRepository, never())
+                    .findCapableEmployeeIds(anyLong(), anyList(), anyBoolean());
+        }
+
+        @Test
+        @DisplayName("Руководитель службы: способный — руководитель службы подразделения")
+        void serviceHeadIsCapable() throws Exception {
+            Long operationId = 1L;
+            TechProcessOperation node =
+                    techProcessOperationNode(operationId, new BigDecimal("8"));
+
+            ProductionService service = new ProductionService();
+            service.setId(9L);
+            service.setCode("SDP");
+
+            OrganizationUnit unit = new OrganizationUnit();
+            unit.setId(61L);
+            unit.setCode("WORKSHOP_SETUP");
+            unit.setService(service);
+            node.getOperation().setOrganizationUnit(unit);
+            node.getOperation().setExecutorRole(
+                    userRole("SERVICE_HEAD"));
+
+            AppUser head = user(102L);
+            head.setRole(Role.SDP_SERVICE_HEAD_TECHNOLOGY);
+
+            when(userRepository
+                    .findByServiceIdAndRoleUserAndActiveTrueOrderByFullNameAscUsernameAsc(
+                            9L, RoleUser.SERVICE_HEAD))
+                    .thenReturn(List.of(head));
+
+            Object placement = callPlaceOperation(
+                    operationId, node,
+                    LocalDate.of(2026, 10, 21),
+                    new HashMap<>(),
+                    80, snapshotOf()
+            );
+
+            assertTrue(getExecutorBound(placement));
+            assertEquals(1, getCapacityEmployees(placement));
+            verify(staffBindingRepository, never())
+                    .findCapableEmployeeIds(anyLong(), anyList(), anyBoolean());
+        }
+
+        @Test
+        @DisplayName("Руководителя в подразделении нет: загрузка условная")
+        void missingHeadStaysConditional() throws Exception {
+            Long operationId = 1L;
+            TechProcessOperation node =
+                    techProcessOperationNode(operationId, new BigDecimal("8"));
+
+            OrganizationUnit unit = new OrganizationUnit();
+            unit.setId(62L);
+            unit.setCode("WORKSHOP_TEST");
+            node.getOperation().setOrganizationUnit(unit);
+            node.getOperation().setExecutorRole(
+                    userRole("HEAD_OF_WORKSHOP_OR_DEPARTMENT"));
+
+            when(userRepository
+                    .findByOrganizationUnitIdAndActiveTrueOrderByFullNameAscUsernameAsc(
+                            62L))
+                    .thenReturn(List.of());
+
+            Object placement = callPlaceOperation(
+                    operationId, node,
+                    LocalDate.of(2026, 10, 21),
+                    new HashMap<>(),
+                    80, snapshotOf()
+            );
+
+            assertFalse(getExecutorBound(placement));
+            assertEquals(0, getCapacityEmployees(placement));
+        }
+    }
+
     private static AppUser user(Long id) {
         AppUser user = new AppUser();
         user.setId(id);
         user.setUsername("user" + id);
         return user;
+    }
+
+    private static UserRole userRole(String code) {
+        UserRole role = new UserRole();
+        role.setCode(code);
+        return role;
     }
 
     /* ======================== ВСПОМОГАТЕЛЬНЫЕ МЕТОДЫ ======================== */
@@ -707,6 +825,12 @@ class OrderSchedulingServicePlacementTest {
         java.lang.reflect.Field f = placement.getClass().getDeclaredField("executorBound");
         f.setAccessible(true);
         return (boolean) f.get(placement);
+    }
+
+    private int getCapacityEmployees(Object placement) throws Exception {
+        java.lang.reflect.Field f = placement.getClass().getDeclaredField("capacityEmployees");
+        f.setAccessible(true);
+        return (int) f.get(placement);
     }
 
     private boolean getShiftedPastHorizon(Object placement) throws Exception {

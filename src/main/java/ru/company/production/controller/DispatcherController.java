@@ -1526,6 +1526,78 @@ public class DispatcherController {
     }
 
     /**
+     * Взятие в работу отмеченных в списке заказов.
+     *
+     * Отметка вышестоящего узла в списке уже означает, что в работу
+     * идут все входящие в него заказы: сервис plan() переводит статус
+     * каскадом по поддереву. Отмеченные отдельно дети при этом
+     * пропускаются, если родитель уже перевёл их в «В работе», чтобы
+     * повторная проверка не выдавала лишнюю ошибку.
+     */
+    @PostMapping("/production-order/plan-selected")
+    public String planSelectedProduction(
+            @RequestParam(name = "selected", required = false)
+            List<Long> selected,
+            RedirectAttributes redirectAttributes
+    ) {
+        if (selected == null || selected.isEmpty()) {
+            redirectAttributes.addFlashAttribute(
+                    "errorMessage",
+                    "Не отмечено ни одного заказа для взятия в работу"
+            );
+
+            return "redirect:/dispatcher/production-order";
+        }
+
+        int planned = 0;
+        List<String> errors = new ArrayList<>();
+
+        for (Long id : selected) {
+
+            if (id == null) {
+                continue;
+            }
+
+            boolean alreadyInWork = productionOrderRepository.findById(id)
+                    .map(order -> order.getStatus()
+                            == ru.company.production.entity
+                            .ProductionOrderStatus.IN_WORK)
+                    .orElse(false);
+
+            if (alreadyInWork) {
+                continue;
+            }
+
+            try {
+                productionOrderService.plan(id);
+                planned++;
+            } catch (
+                    EntityNotFoundException
+                    | IllegalArgumentException
+                    | IllegalStateException exception
+            ) {
+                errors.add(exception.getMessage());
+            }
+        }
+
+        if (planned > 0) {
+            redirectAttributes.addFlashAttribute(
+                    "successMessage",
+                    "В работу взято заказов: " + planned
+            );
+        }
+
+        if (!errors.isEmpty()) {
+            redirectAttributes.addFlashAttribute(
+                    "errorMessage",
+                    String.join("; ", errors)
+            );
+        }
+
+        return "redirect:/dispatcher/production-order";
+    }
+
+    /**
      * Выполнение заказа на производство.
      */
     @PostMapping("/production-order/{id}/complete")

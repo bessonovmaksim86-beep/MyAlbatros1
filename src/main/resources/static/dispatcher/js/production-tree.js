@@ -103,6 +103,67 @@
         });
     }
 
+    /*
+     * Все строки-потомки узла (рекурсивно), включая сам узел не нужно.
+     * Используется каскадом отметки: отметил ЗНП — отмечаются все
+     * входящие в него заказы, и они уходят в работу вместе с ним.
+     */
+    function branchOf(rows, nodeId) {
+
+        const result = [];
+        const pending = childrenOf(rows, nodeId);
+
+        while (pending.length > 0) {
+
+            const row = pending.pop();
+
+            result.push(row);
+            pending.push(...childrenOf(rows, row.getAttribute('data-node')));
+        }
+
+        return result;
+    }
+
+    function checkboxOf(row) {
+        return row.querySelector('.order-check');
+    }
+
+    /*
+     * Отметка узла переносится на всю его ветку. Снимается так же:
+     * иначе снятый родитель оставил бы детей отмеченными, и в работу
+     * ушла бы часть дерева, которую диспетчер уже отменил.
+     */
+    function cascadeCheck(rows, source) {
+
+        const checked = source.checked;
+        const nodeId = source.getAttribute('data-node');
+
+        branchOf(rows, nodeId).forEach((row) => {
+
+            const checkbox = checkboxOf(row);
+
+            if (checkbox && !checkbox.disabled) {
+                checkbox.checked = checked;
+            }
+        });
+    }
+
+    function updatePlanButton() {
+
+        const button = document.getElementById('planSelectedBtn');
+
+        if (!button) {
+            return;
+        }
+
+        const anyChecked = Array.prototype.some.call(
+            document.querySelectorAll('.order-check'),
+            (checkbox) => checkbox.checked && !checkbox.disabled
+        );
+
+        button.disabled = !anyChecked;
+    }
+
     function init() {
         const rows = Array.prototype.slice.call(
             document.querySelectorAll(ROW)
@@ -140,6 +201,25 @@
                 }
             });
         }
+
+        /*
+         * Отметки «В работу»: отметка вышестоящего ЗНП переносится на
+         * всю его ветку. Слушатель один на документ — чекбоксов может
+         * быть сотня, и отдельный обработчик на каждый лишний.
+         */
+        document.addEventListener('change', (event) => {
+
+            const checkbox = event.target.closest('.order-check');
+
+            if (!checkbox) {
+                return;
+            }
+
+            cascadeCheck(rows, checkbox);
+            updatePlanButton();
+        });
+
+        updatePlanButton();
 
         /*
          * Стрелки в строках: делегирование на таблицу, а не слушатель
