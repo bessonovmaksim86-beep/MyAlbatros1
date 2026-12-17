@@ -233,4 +233,13 @@ public interface PendingDefectRepository
             where defect.receivingBatch.id = :batchId
             """)
     int deleteByBatchId(@Param("batchId") Long batchId);
+
+    /** Снимает ссылку на удаляемые номера, заявку сохраняя. */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("""
+            update PendingDefect defect
+            set defect.serial = null
+            where defect.serial.id in :serialIds
+            """)
+    int detachSerialBySerialIds(@Param("serialIds") Collection<Long> serialIds);
 }

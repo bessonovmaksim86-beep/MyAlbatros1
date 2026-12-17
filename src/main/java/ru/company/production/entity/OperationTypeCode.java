@@ -48,4 +48,24 @@ public enum OperationTypeCode {
             KITTING_DEFECT_UNITS
         );
     }
+
+    /**
+     * Виды операций, под которые диспетчер поднимает заказ-комплектующий
+     * у серийника изделия.
+     *
+     * От {@link #kittingCodes()} отличается одним
+     * {@link #DEVICE_RECEIPT}: прибор для системы получает склад
+     * готовой продукции, и работа этого склада — тоже задание, под
+     * которое нужен документ комплектования. В проверку групп
+     * комплектования вид не входит: номер ЗНП ведётся по группам
+     * маршрута датчика, а получение прибора группы не имеет.
+     */
+    public static List<OperationTypeCode> serialBoundCodes() {
+        return java.util.stream.Stream
+                .concat(
+                        kittingCodes().stream(),
+                        java.util.stream.Stream.of(DEVICE_RECEIPT)
+                )
+                .toList();
+    }
 }

@@ -116,6 +116,19 @@
         }
 
         /*
+         * Данные заказа под номером: серийники, название ЗНП и
+         * наименование комплектовочной операции. Мелкий шрифт —
+         * это сведения, а не основной текст строки.
+         */
+        .tree-table .tree-meta {
+            margin-top: 2px;
+            font-size: 11px;
+            color: #5b6675;
+            font-weight: 400;
+            line-height: 1.4;
+        }
+
+        /*
          * Отступ номера по глубине: иерархия должна читаться глазами,
          * а не только стрелками.
          */
@@ -548,9 +561,42 @@
                                 </td>
 
                                 <td class="cell-number"
-                                    th:style="|padding-left: ${node['depth'] * 20}px|"
-                                    th:text="${node['number']}">
-                                    ЗНП-2026-001
+                                    th:style="|padding-left: ${node['depth'] * 20}px|">
+
+                                    <span th:text="${node['number']}">
+                                        ЗНП-2026-001
+                                    </span>
+
+                                    <!--
+                                        Данные заказа, которые дерево
+                                        подхватывает из выгрузки и
+                                        маршрута: серийные номера,
+                                        название ЗНП и наименование
+                                        комплектовочной операции.
+                                    -->
+                                    <div class="tree-meta"
+                                         th:unless="${node['customer']}">
+
+                                        <div th:if="${node['serials'] != null
+                                                     and node['serials'] != '—'}"
+                                             th:text="${'Серийники: ' + node['serials']}">
+                                            Серийники
+                                        </div>
+
+                                        <div th:if="${node['znpNumber'] != null
+                                                     and node['znpNumber'] != '—'}"
+                                             th:text="${'ЗНП: ' + node['znpNumber']}">
+                                            ЗНП
+                                        </div>
+
+                                        <div th:if="${node['operationName'] != null
+                                                     and node['operationName'] != '—'}"
+                                             th:text="${'Операция: ' + node['operationName']}">
+                                            Операция
+                                        </div>
+
+                                    </div>
+
                                 </td>
 
                                 <!--

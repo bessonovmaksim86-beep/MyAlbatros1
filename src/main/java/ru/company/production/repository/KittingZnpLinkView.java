@@ -20,5 +20,13 @@ public interface KittingZnpLinkView {
 
     Long getOperationId();
 
+    /**
+     * Идентификатор заказ-комплектующего.
+     *
+     * Нужен разделу, чтобы прочитать состав изделия-носителя: предел
+     * ячеек задан справочником (V10, V130), а он ищется по заказу.
+     */
+    Long getOrderId();
+
     String getZnpNumber();
 }

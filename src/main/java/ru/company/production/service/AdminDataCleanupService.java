@@ -19,6 +19,7 @@ import ru.company.production.entity.ProductSerial;
 import ru.company.production.entity.ProductionOrder;
 import ru.company.production.entity.ProductionOrderStatus;
 import ru.company.production.repository.AdminDeletionRepository;
+import ru.company.production.repository.CellInstrumentBindingRepository;
 import ru.company.production.repository.CellReceivingBatchRepository;
 import ru.company.production.repository.CustomerOrderItemRepository;
 import ru.company.production.repository.CustomerOrderRepository;
@@ -27,6 +28,7 @@ import ru.company.production.repository.InputControlCardReasonRepository;
 import ru.company.production.repository.InputControlCardRepository;
 import ru.company.production.repository.InputControlDefectGroupRepository;
 import ru.company.production.repository.OrderScheduleRowRepository;
+import ru.company.production.repository.PendingDefectRepository;
 import ru.company.production.repository.ProductSerialOperationRepository;
 import ru.company.production.repository.ProductSerialRepository;
 import ru.company.production.repository.ProductionItemLinkRepository;
@@ -35,8 +37,10 @@ import ru.company.production.repository.ProductionOrderRepository;
 import ru.company.production.repository.QuarantineTransferRepository;
 import ru.company.production.repository.RepairKittingItemRepository;
 import ru.company.production.repository.RepairOrderItemRepository;
+import ru.company.production.repository.ScrappedScheduleInstanceRepository;
 import ru.company.production.repository.SerialMovementEventRepository;
 import ru.company.production.repository.SerialProductionOrderRepository;
+import ru.company.production.repository.ZnpImportRowRepository;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -99,6 +103,10 @@ public class AdminDataCleanupService {
     private final RepairKittingItemRepository repairKittingItemRepository;
     private final RepairOrderItemRepository repairOrderItemRepository;
     private final SerialMovementEventRepository movementEventRepository;
+    private final CellInstrumentBindingRepository cellInstrumentBindingRepository;
+    private final ScrappedScheduleInstanceRepository scrappedScheduleInstanceRepository;
+    private final ZnpImportRowRepository importRowRepository;
+    private final PendingDefectRepository pendingDefectRepository;
     private final CellReceivingBatchRepository batchRepository;
     private final InputControlCardRepository inputControlCardRepository;
     private final InputControlCardCellRepository inputControlCardCellRepository;
@@ -550,19 +558,29 @@ public class AdminDataCleanupService {
      * чтобы номер освободился и заказ можно было завести заново.
      *
      * Позиции и строки графика уходят каскадом схемы (V12, V43), и
-     * перечень показывает их как обязательные: выбора там нет. Резерв
-     * номеров снимается отдельной отметкой — номера можно оставить в
-     * реестре, отвязав их от заказа.
+     * перечень показывает их как обязательные: выбора там нет. Входящие
+     * заказы на производство (выпуск и вложенные ЗНП) показываются
+     * отдельной обязательной группой: ключ основания стоит с
+     * ограничением (V16), и оставить их при удалении заказа нельзя.
+     * Резерв номеров снимается отдельной отметкой — номера можно
+     * оставить в реестре, отвязав их от заказа.
      */
     @Transactional(readOnly = true)
     public DeletionPreview previewCustomerOrder(Long orderId) {
 
         CustomerOrder order = requireCustomerOrder(orderId);
 
+        List<ProductionOrder> productionOrders = customerOrderSubtree(orderId);
+
+        List<Long> productionOrderIds = productionOrders.stream()
+                .map(ProductionOrder::getId)
+                .filter(Objects::nonNull)
+                .toList();
+
         long items = customerOrderItemRepository.countByOrderId(orderId);
 
         List<ProductSerial> serials =
-                productSerialRepository.findDetailsByCustomerOrderId(orderId);
+                customerOrderSerials(orderId, productionOrderIds);
 
         List<Long> serialIds = serials.stream()
                 .map(ProductSerial::getId)
@@ -577,14 +595,27 @@ public class AdminDataCleanupService {
         ));
 
         groups.add(new DeletionGroup(
+                DeletionGroupKind.CUSTOMER_ORDER_PRODUCTION_ORDERS,
+                productionOrders.size(),
+                productionOrders.stream()
+                        .map(ProductionOrder::getNumber)
+                        .toList()
+        ));
+
+        groups.add(new DeletionGroup(
                 DeletionGroupKind.CUSTOMER_ORDER_SERIALS,
                 serials.size(),
                 serials.stream().map(ProductSerial::getFullNumber).toList()
         ));
 
+        long scheduleRows = scheduleRowRepository.countByCustomerOrderId(orderId)
+                + productionOrderIds.stream()
+                        .mapToLong(scheduleRowRepository::countByProductionOrder_Id)
+                        .sum();
+
         groups.add(new DeletionGroup(
                 DeletionGroupKind.CUSTOMER_ORDER_SCHEDULE,
-                scheduleRowRepository.countByCustomerOrderId(orderId),
+                scheduleRows,
                 List.of()
         ));
 
@@ -606,46 +637,68 @@ public class AdminDataCleanupService {
 
         /*
          * Маршрут изделий заказа удаляется вместе с номерами каскадом
-         * реестра (V19): отдельной группы нет, но факт работ цеха —
-         * событие чужой работы, и администратор обязан подтвердить его
-         * удаление осознанно.
+         * реестра (V19), а операции входящих заказов на производство —
+         * своим ключом на заказ (V20): факт работ цеха — событие чужой
+         * работы, и администратор обязан подтвердить его удаление
+         * осознанно.
          */
-        long performed = serialIds.isEmpty()
-                ? 0
-                : serialOperationRepository.countPerformedBySerialIdIn(serialIds);
+        long performed =
+                serialOperationRepository.countPerformedByCustomerOrderId(orderId);
 
         if (performed > 0) {
+            if (productionOrders.isEmpty()) {
+                warnings.add(new DeletionWarning(
+                        DeletionWarningLevel.ATTENTION,
+                        "По изделиям заказа проведены работы: "
+                                + performed + " стр.",
+                        "Маршрут изделий удаляется вместе с номерами: "
+                                + "отметки цеха о выполненной работе не "
+                                + "переживают удаление резерва. Снимите "
+                                + "отметку «Серийные номера заказа», чтобы "
+                                + "оставить реестр и историю."
+                ));
+            } else {
+                warnings.add(new DeletionWarning(
+                        DeletionWarningLevel.ATTENTION,
+                        "По изделиям и заказам на производство проведены "
+                                + "работы: " + performed + " стр.",
+                        "Отметки цеха о выполненной работе по входящим "
+                                + "заказам на производство удаляются вместе "
+                                + "с ними; восстановит их только повторная "
+                                + "отметка исполнителя."
+                ));
+            }
+        }
+
+        long completedRows = productionOrderIds.stream()
+                .mapToLong(scheduleRowRepository::countCompletedByProductionOrderId)
+                .sum();
+
+        if (completedRows > 0) {
             warnings.add(new DeletionWarning(
                     DeletionWarningLevel.ATTENTION,
-                    "По изделиям заказа проведены работы: " + performed + " стр.",
-                    "Маршрут изделий удаляется вместе с номерами: отметки "
-                            + "цеха о выполненной работе не переживают "
-                            + "удаление резерва. Снимите отметку «Серийные "
-                            + "номера заказа», чтобы оставить реестр и историю."
+                    "В графике входящих заказов есть закрытые строки: "
+                            + completedRows + " шт.",
+                    "Закрытая строка графика — отметка, что этап пройден. "
+                            + "Ключ графика удалится вместе с заказом "
+                            + "каскадом (V56), и вернуть её будет нечем."
             ));
         }
 
-        /*
-         * Заказ на производство — основание выпуска, и его ключ висит
-         * на заказе покупателя с ограничением (V16). Удалять чужое
-         * производственное дерево каскадом нельзя: у него свои номера,
-         * график и прослеживаемость. Администратор сначала удаляет
-         * выпуск отдельной строкой этого же раздела.
-         */
-        List<ProductionOrder> releases =
-                productionOrderRepository.findAllByCustomerOrderId(orderId);
+        boolean anyClosed = productionOrders.stream()
+                .anyMatch(candidate -> candidate.getStatus()
+                        == ProductionOrderStatus.DONE
+                        || candidate.getStatus()
+                        == ProductionOrderStatus.CANCELLED);
 
-        if (!releases.isEmpty()) {
+        if (anyClosed) {
             warnings.add(new DeletionWarning(
-                    DeletionWarningLevel.BLOCKING,
-                    "По заказу есть заказ(ы) на производство: " + releases.size(),
-                    "Сначала удалите их в этом же разделе — ключ основания "
-                            + "висит на заказе покупателя с ограничением, и "
-                            + "оставить выпуск нельзя ("
-                            + join(releases.stream()
-                                    .map(ProductionOrder::getNumber)
-                                    .toList())
-                            + ")."
+                    DeletionWarningLevel.ATTENTION,
+                    "Среди входящих заказов на производство есть закрытые",
+                    "Заказ в статусе «Выполнен» или «Отменён» — запись "
+                            + "истории: его удаление означает, что выпуск "
+                            + "проводили по ошибке и его строки мешают "
+                            + "работе остальных разделов."
             ));
         }
 
@@ -754,17 +807,15 @@ public class AdminDataCleanupService {
         orderIds.forEach(productionOrderItemRepository::deleteAllByOrderId);
 
         /*
-         * Обход дерева в обратном порядке: ключ parent_production_order_id
-         * висит на заказе с RESTRICT (V21), поэтому вложенный ЗНП обязан
-         * уйти раньше выпуска. Порядок списка — обход в ширину, где
-         * родитель всегда раньше потомка, и разворот списка даёт
-         * корректный порядок удаления для дерева любой глубины.
+         * Связь «родитель» снимается до удаления: ключ
+         * parent_production_order_id висит на заказе с RESTRICT (V21),
+         * а MySQL не гарантирует порядок строк внутри одного DELETE,
+         * поэтому дерево сначала становится плоским, а уходит потом
+         * одним запросом.
          */
-        List<Long> removalOrder = new ArrayList<>(orderIds);
+        productionOrderRepository.detachParents(orderIds);
 
-        java.util.Collections.reverse(removalOrder);
-
-        productionOrderRepository.deleteAllByIdInBatch(removalOrder);
+        productionOrderRepository.deleteAllByIdInBatch(orderIds);
 
         record(preview, note, actor, impersonatedBy);
 
@@ -772,7 +823,8 @@ public class AdminDataCleanupService {
     }
 
     /**
-     * Удаляет заказ покупателя вместе с отмеченным составом.
+     * Удаляет заказ покупателя вместе с отмеченным составом и входящими
+     * в него заказами на производство.
      *
      * Номер освобождается: после удаления заказ можно завести заново
      * тем же номером — ради этого раздел и существует, потому что
@@ -781,8 +833,9 @@ public class AdminDataCleanupService {
      * Порядок обхода задан вручную, а не каскадом схемы: ключи
      * разбросаны по миграциям с разными правилами (V12 — CASCADE на
      * позициях, V43 — CASCADE на графике, V45 — ограничение на
-     * резерве номеров). Сначала снимаются ограничивающие строки,
-     * потом запись.
+     * резерве номеров, V16/V21 — RESTRICT на заказах на производство).
+     * Сначала снимаются ограничивающие строки, потом дерево заказов на
+     * производство (с потомков к корню), потом запись.
      */
     @Transactional
     public String deleteCustomerOrder(Long orderId,
@@ -800,8 +853,15 @@ public class AdminDataCleanupService {
         CustomerOrder order = requireCustomerOrder(orderId);
         String number = order.getNumber();
 
+        List<ProductionOrder> productionOrders = customerOrderSubtree(orderId);
+
+        List<Long> orderIds = productionOrders.stream()
+                .map(ProductionOrder::getId)
+                .filter(Objects::nonNull)
+                .toList();
+
         List<ProductSerial> serials =
-                productSerialRepository.findDetailsByCustomerOrderId(orderId);
+                customerOrderSerials(orderId, orderIds);
 
         List<Long> serialIds = serials.stream()
                 .map(ProductSerial::getId)
@@ -811,11 +871,29 @@ public class AdminDataCleanupService {
         boolean deleteSerials =
                 groups.contains(DeletionGroupKind.CUSTOMER_ORDER_SERIALS);
 
+        /*
+         * Строки графика снимаются до номеров: у строки есть ключ на
+         * номер экземпляра (instance_serial_id, V104) с ограничением.
+         * Сам график заказа покупателя уходит каскадом (V43), но явный
+         * запрос не даёт порядку каскадов MySQL влиять на исход.
+         */
+        scheduleRowRepository.deleteAllByCustomerOrderId(orderId);
+
+        /*
+         * План по изделиям снимается до позиций и до отвязки номеров:
+         * у операции две ветви привязки — заказ на производство и
+         * позиция заказа покупателя, — и после удаления позиций вторая
+         * перестала бы находиться. Факт работ по входящим заказам на
+         * производство уходит ниже своим ключом на заказ (V20), о чём
+         * предупреждает предпросмотр.
+         */
+        serialOperationRepository.deletePlannedByCustomerOrderId(orderId);
+
         if (deleteSerials && !serialIds.isEmpty()) {
             /*
-             * Журнал, сборка и комплектование снимаются первыми: их
-             * ключи висят на реестре с ограничением, и удаление номера
-             * упёрлось бы в них.
+             * Журнал, сборка, комплектование и заявки на отбраковку
+             * снимаются первыми: их ключи висят на реестре с
+             * ограничением, и удаление номера упёрлось бы в них.
              */
             movementEventRepository.deleteBySerialIdIn(serialIds);
 
@@ -823,31 +901,81 @@ public class AdminDataCleanupService {
                     itemLinkRepository.findBySerialIdIn(serialIds));
 
             kittingLinkRepository.deleteBySerialIdIn(serialIds);
-        }
 
-        /*
-         * План по изделиям снимается до позиций: у операции две ветви
-         * привязки — заказ на производство и позиция заказа
-         * покупателя, — и после удаления позиций вторая перестала бы
-         * находиться. Факт работ уходит только вместе с номерами
-         * (каскад V19), о чём предупреждает предпросмотр.
-         */
-        serialOperationRepository.deletePlannedByCustomerOrderId(orderId);
-
-        if (deleteSerials && !serialIds.isEmpty()) {
-            productSerialRepository.deleteAllByIdInBatch(serialIds);
+            pendingDefectRepository.detachSerialBySerialIds(serialIds);
         } else {
             /*
              * Номера остаются в реестре: свободный резерв удаляется,
              * выпущенный — только теряет привязку к заказу (те же
-             * вызовы, что при мягком удалении заказа).
+             * вызовы, что при мягком удалении заказа). Делается до
+             * удаления заказов на производство, пока номера ещё
+             * привязаны к ним и не приняли их за свободные.
              */
             productSerialRepository.deleteFreeByCustomerOrderId(orderId);
             productSerialRepository.unlinkReleasedByCustomerOrderId(orderId);
         }
 
+        if (!orderIds.isEmpty()) {
+            /*
+             * Журнал, связи сборки и строки выгрузки 1С отвязываются от
+             * заказов: их ключи на заказ стоят с RESTRICT (V42, V104,
+             * V100), а сами записи переживают удаляемый заказ.
+             */
+            orderIds.forEach(movementEventRepository::detachProductionOrder);
+
+            itemLinkRepository.detachProductionOrders(orderIds);
+
+            importRowRepository.detachProductionOrders(orderIds);
+
+            /*
+             * Все строки маршрута входящих заказов удаляются: ключ
+             * product_serial_operations.production_order_id стоит с
+             * RESTRICT (V20), и оставленный факт работы удержал бы
+             * заказ от удаления.
+             */
+            orderIds.forEach(
+                    serialOperationRepository::deleteAllByProductionOrderId);
+
+            orderIds.forEach(scheduleRowRepository::deleteAllByProductionOrderId);
+
+            orderIds.forEach(repairKittingItemRepository::deleteAllByOrderId);
+
+            orderIds.forEach(kittingLinkRepository::deleteByProductionOrderId);
+
+            orderIds.forEach(
+                    cellInstrumentBindingRepository::deleteByProductionOrderId);
+
+            orderIds.forEach(
+                    scrappedScheduleInstanceRepository::deleteAllByProductionOrderId);
+
+            if (deleteSerials && !serialIds.isEmpty()) {
+                productionOrderItemRepository.detachSerials(serialIds);
+
+                productSerialRepository.deleteAllByIdInBatch(serialIds);
+            } else {
+                orderIds.forEach(productSerialRepository::detachProductionOrder);
+            }
+
+            orderIds.forEach(productionOrderItemRepository::deleteAllByOrderId);
+
+            /*
+             * Связь «родитель» снимается до удаления: ключ
+             * parent_production_order_id висит на заказе с RESTRICT
+             * (V21), а MySQL не гарантирует порядок строк внутри
+             * одного DELETE, поэтому дерево сначала становится
+             * плоским, а уходит потом одним запросом.
+             */
+            productionOrderRepository.detachParents(orderIds);
+
+            productionOrderRepository.deleteAllByIdInBatch(orderIds);
+        } else if (deleteSerials && !serialIds.isEmpty()) {
+            productionOrderItemRepository.detachSerials(serialIds);
+
+            productSerialRepository.deleteAllByIdInBatch(serialIds);
+        }
+
         /*
-         * Позиции и строки графика уходят каскадом схемы (V12, V43).
+         * Позиции заказа уходят каскадом схемы (V12).
          */
         customerOrderRepository.delete(order);
 
@@ -1187,6 +1315,7 @@ public class AdminDataCleanupService {
             );
             case CUSTOMER_ORDER -> EnumSet.of(
                     DeletionGroupKind.CUSTOMER_ORDER_ITEMS,
+                    DeletionGroupKind.CUSTOMER_ORDER_PRODUCTION_ORDERS,
                     DeletionGroupKind.CUSTOMER_ORDER_SERIALS,
                     DeletionGroupKind.CUSTOMER_ORDER_SCHEDULE
             );
@@ -1294,6 +1423,10 @@ public class AdminDataCleanupService {
     /**
      * Заказ и все вложенные в него ЗНП, родитель первым.
      *
+     * Берутся все дети, включая снятых с работы: ключ родителя стоит с
+     * RESTRICT (V21), и мягко удалённый ЗНП всё равно удерживает
+     * жёсткое удаление от завершения.
+     *
      * Обход в ширину с защитой от цикла: колонка родителя формально
      * допускает кольцо (CHECK не выражает рекурсию, см. V21), и
      * зациклиться на нём значит уйти в бесконечный обход до таймаута
@@ -1312,7 +1445,7 @@ public class AdminDataCleanupService {
             Long current = subtree.get(index).getId();
 
             for (ProductionOrder child
-                    : productionOrderRepository.findActiveChildren(current)) {
+                    : productionOrderRepository.findAllChildren(current)) {
 
                 if (visited.contains(child.getId())) {
                     continue;
@@ -1324,6 +1457,124 @@ public class AdminDataCleanupService {
         }
 
         return subtree;
+    }
+
+    /**
+     * Все заказы на производство, привязанные к заказу покупателя, —
+     * выпуск и вложенные ЗНП, родитель первым.
+     *
+     * Заказы ищутся по основанию (V16), а обход идёт по колонке
+     * родителя (V21): мягко удалённые записи остаются в дереве и
+     * удерживают внешний ключ, поэтому фильтр «active» здесь не нужен.
+     */
+    private List<ProductionOrder> customerOrderSubtree(Long customerOrderId) {
+
+        List<ProductionOrder> linked =
+                productionOrderRepository.findAllByCustomerOrderId(customerOrderId);
+
+        if (linked.isEmpty()) {
+            return List.of();
+        }
+
+        Set<Long> linkedIds = linked.stream()
+                .map(ProductionOrder::getId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+
+        List<ProductionOrder> subtree = new ArrayList<>();
+        List<Long> visited = new ArrayList<>();
+
+        for (ProductionOrder candidate : linked) {
+            boolean root = candidate.getParentProductionOrder() == null
+                    || !linkedIds.contains(
+                            candidate.getParentProductionOrder().getId());
+
+            if (!root || candidate.getId() == null
+                    || visited.contains(candidate.getId())) {
+                continue;
+            }
+
+            visited.add(candidate.getId());
+            subtree.add(candidate);
+        }
+
+        int index = 0;
+
+        while (true) {
+
+            while (index < subtree.size()) {
+
+                Long current = subtree.get(index++).getId();
+
+                if (current == null) {
+                    continue;
+                }
+
+                for (ProductionOrder child
+                        : productionOrderRepository.findAllChildren(current)) {
+
+                    if (visited.contains(child.getId())) {
+                        continue;
+                    }
+
+                    visited.add(child.getId());
+                    subtree.add(child);
+                }
+            }
+
+            /*
+             * Защита от повреждённой колонки родителя: заказ, привязанный
+             * к заказу покупателя, но не дошедший от корня, всё равно
+             * обязан уйти вместе с ним.
+             */
+            ProductionOrder seed = linked.stream()
+                    .filter(candidate -> candidate.getId() != null
+                            && !visited.contains(candidate.getId()))
+                    .findFirst()
+                    .orElse(null);
+
+            if (seed == null) {
+                break;
+            }
+
+            visited.add(seed.getId());
+            subtree.add(seed);
+        }
+
+        return subtree;
+    }
+
+    /**
+     * Серийные номера заказа покупателя и номера, выданные его
+     * заказам на производство.
+     *
+     * Выпущенный заказом номер может не иметь привязки к позиции заказа
+     * (V45): номер создан непосредственно выпуском, и только жёсткое
+     * удаление вместе с ЗНП забирает его из реестра.
+     */
+    private List<ProductSerial> customerOrderSerials(Long customerOrderId,
+                                                     List<Long> productionOrderIds) {
+
+        List<ProductSerial> serials = new ArrayList<>(
+                productSerialRepository.findDetailsByCustomerOrderId(customerOrderId)
+        );
+
+        Set<Long> seen = serials.stream()
+                .map(ProductSerial::getId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+
+        if (!productionOrderIds.isEmpty()) {
+            for (ProductSerial serial
+                    : productSerialRepository.findByProductionOrderIds(productionOrderIds)) {
+
+                if (serial.getId() == null || seen.add(serial.getId())) {
+                    serials.add(serial);
+                }
+            }
+        }
+
+        return serials;
     }
 
     private ProductionOrder requireOrder(Long id) {

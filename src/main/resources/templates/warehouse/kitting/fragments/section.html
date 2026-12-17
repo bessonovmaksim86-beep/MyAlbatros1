@@ -27,11 +27,11 @@
         <div class="page-title">
 
             <h1 th:text="${sectionTitle}">
-                Комплектование ЗНП
+                Комплектование ячеек по ЗНП
             </h1>
 
             <p th:text="${sectionDescription}">
-                Заказы-комплектующие склада комплектования
+                Ячейки по заказам-комплектующим склада комплектования
             </p>
 
         </div>
@@ -54,7 +54,7 @@
             <a class="btn secondary"
                th:unless="${sectionKey == 'znp'}"
                th:href="@{/warehouse/kitting-znp}">
-                Комплектование ЗНП
+                Комплектование ячеек по ЗНП
             </a>
 
             <a class="btn secondary"

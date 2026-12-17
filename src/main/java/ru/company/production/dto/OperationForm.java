@@ -30,26 +30,12 @@ public class OperationForm {
     )
     private String note;
 
-    @Size(
-            max = 255,
-            message = "Название изделия не должно превышать 255 символов"
-    )
-    private String znpItemName;
-
     public String getNote() {
         return note;
     }
 
     public void setNote(String note) {
         this.note = note;
-    }
-
-    public String getZnpItemName() {
-        return znpItemName;
-    }
-
-    public void setZnpItemName(String znpItemName) {
-        this.znpItemName = znpItemName;
     }
 
     public String getOperationName() {

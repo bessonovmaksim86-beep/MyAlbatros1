@@ -230,6 +230,31 @@ public interface OrderScheduleRowRepository
             @Param("status") ScheduleRowStatus status
     );
 
+    /*
+     * Незакрытые комплектовочные строки заказа на производство.
+     *
+     * Нужны складу: заказ-комплектующий закрывается, когда проведены
+     * ВСЕ входящие в него комплектования, а не первое из них.
+     * Заказы, у которых ЗНП разбит на несколько комплектований
+     * (ячейки и материалы), считаются отдельно по каждому, и
+     * закрытие всего заказа наступает только по последнему.
+     *
+     * Типы операций передаются параметром: перечень комплектовочных
+     * типов держит справочник операций, а не запрос.
+     */
+    @Query("""
+            select count(row.id)
+            from OrderScheduleRow row
+            where row.productionOrder.id = :productionOrderId
+              and row.completedAt is null
+              and upper(trim(row.operation.operationType.code))
+                  in :typeCodes
+            """)
+    long countOpenKittingRows(
+            @Param("productionOrderId") Long productionOrderId,
+            @Param("typeCodes") List<String> typeCodes
+    );
+
     /** План заказа на производство в порядке расчёта. */
     @Query("""
             select row
@@ -677,6 +702,22 @@ public interface OrderScheduleRowRepository
             where row.customerOrder.id = :customerOrderId
             """)
     long countByCustomerOrderId(
+            @Param("customerOrderId") Long customerOrderId
+    );
+
+    /**
+     * Удаляет все строки графика заказа покупателя.
+     *
+     * Нужен жёсткому удалению заказа вместе с входящими ЗНП: ключ
+     * {@code instance_serial_id} стоит с RESTRICT (V104), поэтому
+     * строки графика снимаются до удаления серийных номеров.
+     */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            delete from OrderScheduleRow row
+            where row.customerOrder.id = :customerOrderId
+            """)
+    int deleteAllByCustomerOrderId(
             @Param("customerOrderId") Long customerOrderId
     );
 

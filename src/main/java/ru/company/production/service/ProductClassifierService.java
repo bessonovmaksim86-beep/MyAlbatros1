@@ -71,6 +71,9 @@ public class ProductClassifierService {
             row.setTargetId(inclusion.getTarget().getId());
             row.setQuantity(inclusion.getQuantity());
             row.setMaxQuantity(inclusion.getMaxQuantity());
+            row.setQuantityFromName(inclusion.isQuantityFromName());
+            row.setNamePhrase(inclusion.getNamePhrase());
+            row.setNameSeparator(inclusion.getNameSeparator());
             row.setUnit(inclusion.getUnit());
             row.setInclusionMode(inclusion.getInclusionMode());
             rows.add(row);
@@ -197,6 +200,9 @@ public class ProductClassifierService {
             inclusion.setTarget(targets.get(row.getTargetId()));
             inclusion.setQuantity(row.getQuantity());
             inclusion.setMaxQuantity(row.getMaxQuantity());
+            inclusion.setQuantityFromName(row.isQuantityFromName());
+            inclusion.setNamePhrase(row.isQuantityFromName() ? trim(row.getNamePhrase()) : null);
+            inclusion.setNameSeparator(row.isQuantityFromName() ? trim(row.getNameSeparator()) : null);
             inclusion.setUnit(row.getUnit());
             inclusion.setInclusionMode(row.getInclusionMode());
             inclusion.setPosition(position++);
@@ -335,6 +341,19 @@ public class ProductClassifierService {
         }
         if (row.getInclusionMode() == null) throw new IllegalArgumentException("Выберите режим включения изделия");
         if (row.getUnit() == null) throw new IllegalArgumentException("Выберите единицу измерения");
+        /*
+         * Количество из наименования (V130) без фразы и разделителя
+         * не имеет источника: перечисление негде искать, и предел
+         * получился бы нулевым для всех изделий позиции.
+         */
+        if (row.isQuantityFromName()) {
+            if (trim(row.getNamePhrase()) == null) {
+                throw new IllegalArgumentException("Укажите фразу, после которой в наименовании идёт перечисление");
+            }
+            if (trim(row.getNameSeparator()) == null) {
+                throw new IllegalArgumentException("Укажите разделитель элементов перечисления");
+            }
+        }
     }
 
     /**

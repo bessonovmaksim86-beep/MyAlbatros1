@@ -139,26 +139,31 @@ public class WarehouseViewAdvice {
          * Счётчики комплектования: незакрытые работы склада видно из
          * любого раздела модуля, иначе кладовщик узнавал бы об объёме
          * комплектования, только открыв сам раздел.
+         *
+         * Считаются одним отбором с самими разделами: цифра «ячеек по
+         * ЗНП» показывает только работу с поднятым заказом-
+         * комплектующим, а «деталей и материалов» — остальное.
+         */
+        WarehouseKittingService.KittingCounts kittingCounts =
+                kittingService.countSections();
+
+        model.addAttribute("kittingZnpCount", kittingCounts.znp());
+
+        model.addAttribute(
+                "kittingSemiCount", kittingCounts.semiFinished()
+        );
+
+        model.addAttribute(
+                "kittingPlainCount", kittingCounts.plain()
+        );
+
+        /*
+         * Склад готовой продукции: прибор под систему. Счётчик
+         * нулевой, если в маршрутах нет операции получения прибора, —
+         * задание на склад тогда просто не появляется.
          */
         model.addAttribute(
-                "kittingZnpCount",
-                kittingService.countOperations(
-                        WarehouseKittingService.Section.ZNP
-                )
-        );
-
-        model.addAttribute(
-                "kittingSemiCount",
-                kittingService.countOperations(
-                        WarehouseKittingService.Section.SEMI_FINISHED
-                )
-        );
-
-        model.addAttribute(
-                "kittingPlainCount",
-                kittingService.countPlainOperations(
-                        WarehouseKittingService.Section.PLAIN
-                )
+                "kittingDeviceCount", kittingCounts.device()
         );
 
         /*

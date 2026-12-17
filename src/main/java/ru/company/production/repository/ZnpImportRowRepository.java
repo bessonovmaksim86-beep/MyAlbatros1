@@ -1,6 +1,7 @@
 package ru.company.production.repository;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -117,4 +118,22 @@ public interface ZnpImportRowRepository extends JpaRepository<ZnpImportRow, Long
      * заказ.
      */
     List<ZnpImportRow> findByParentRowIdIn(Collection<Long> parentIds);
+
+    /**
+     * Снимает связь строки выгрузки с удаляемым заказом.
+     *
+     * Ключ {@code production_order_id} стоит с RESTRICT (V100), поэтому
+     * жёсткое удаление заказа покупателя вместе с входящими ЗНП обязано
+     * освободить его раньше: строка выгрузки остаётся в буфере как
+     * свидетельство, из какой выгрузки заказ появился.
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("""
+            update ZnpImportRow row
+            set row.productionOrder = null
+            where row.productionOrder.id in :orderIds
+            """)
+    int detachProductionOrders(
+            @Param("orderIds") Collection<Long> orderIds
+    );
 }

@@ -224,22 +224,39 @@ public class GlobalNotificationService {
                 subassemblyKittingService.countPending()
         ));
 
+        /*
+         * Счётчики комплектования считаются тем же отбором, что и
+         * списки разделов: строки плана без поднятого заказ-
+         * комплектующего в «ячейки по ЗНП» не попадают, иначе цифра
+         * завышала бы работу склада.
+         */
+        WarehouseKittingService.KittingCounts kittingCounts =
+                kittingService.countSections();
+
         result.add(new CounterItem(
                 "warehouse-kitting-znp",
-                "Комплектование ЗНП",
+                "Комплектование ячеек по ЗНП",
                 "/warehouse/kitting-znp",
-                kittingService.countOperations(
-                        WarehouseKittingService.Section.ZNP
-                )
+                kittingCounts.znp()
         ));
 
         result.add(new CounterItem(
                 "warehouse-kitting-semi",
                 "Комплектование полуфабрикатов",
                 "/warehouse/kitting-semi",
-                kittingService.countOperations(
-                        WarehouseKittingService.Section.SEMI_FINISHED
-                )
+                kittingCounts.semiFinished()
+        ));
+
+        /*
+         * Склад готовой продукции: прибор под систему. Ноль, если в
+         * маршрутах нет операции получения прибора, — тогда и задания
+         * на склад нет.
+         */
+        result.add(new CounterItem(
+                "warehouse-kitting-device",
+                "Комплектование приборов",
+                "/warehouse/kitting-device",
+                kittingCounts.device()
         ));
     }
 

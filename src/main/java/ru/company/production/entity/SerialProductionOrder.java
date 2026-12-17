@@ -40,7 +40,14 @@ import java.time.LocalDateTime;
  *   эта таблица — чем датчик УКОМПЛЕКТОВАН: один ЗНП даёт строку
  *       на каждый датчик группы.
  *
- * Соответствует таблице serial_production_orders (миграция V20).
+ * Строка несёт и комплектовочную операцию. Группа комплектования —
+ * единица учёта номера ЗНП, а операций в ней может быть несколько
+ * (комплектование изделия и комплектование ячеек под него), поэтому
+ * заказ связывается с КАЖДОЙ операцией своей группы: склад видит
+ * работу по каждой из них. Отсюда ключ
+ * (serial_id, production_order_id, operation_id) — V129.
+ *
+ * Соответствует таблице serial_production_orders (миграции V20, V129).
  */
 @Getter
 @Setter
@@ -49,8 +56,12 @@ import java.time.LocalDateTime;
 @Table(
         name = "serial_production_orders",
         uniqueConstraints = @UniqueConstraint(
-                name = "uk_spo_serial_order",
-                columnNames = {"serial_id", "production_order_id"}
+                name = "uk_spo_serial_order_operation",
+                columnNames = {
+                        "serial_id",
+                        "production_order_id",
+                        "operation_id"
+                }
         )
 )
 public class SerialProductionOrder {

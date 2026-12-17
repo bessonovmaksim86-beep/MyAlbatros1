@@ -37,7 +37,39 @@ public class TechProcessForm {
     private List<TechProcessOperationForm> operations =
             new ArrayList<>();
 
+    /*
+     * Группы комплектования маршрута: слот (1..10), название
+     * группы и название изделия для автоматической привязки ЗНП.
+     * Форму несут все десять слотов, но при сохранении учитываются
+     * только те, что заняты операциями.
+     */
+    @Valid
+    private List<KittingGroupForm> kittingGroups =
+            defaultKittingGroups();
+
+    /*
+     * Слот группы, чей ЗНП включает головной датчик
+     * (радиокнопка «Основной датчик», одна на весь маршрут).
+     */
+    private Integer mainSensorGroupSlot;
+
     private Long version;
+
+    /*
+     * Десять слотов групп комплектования — столько, сколько
+     * позволяет выпадающий список операции. Строки есть всегда,
+     * чтобы форма и её проверка не зависели от того, какие слоты
+     * заняты операциями.
+     */
+    private static List<KittingGroupForm> defaultKittingGroups() {
+        List<KittingGroupForm> groups = new ArrayList<>();
+        for (int slot = 1; slot <= 10; slot++) {
+            KittingGroupForm group = new KittingGroupForm();
+            group.setSlot(slot);
+            groups.add(group);
+        }
+        return groups;
+    }
 
     @Getter
     @Setter
@@ -82,6 +114,15 @@ public class TechProcessForm {
         private String note;
 
         /*
+         * Слот группы комплектования (1..10). Обязателен у
+         * операций комплектования и у парных им операций
+         * получения комплектации; проверяет сервис, потому что
+         * для прочих видов операций слот не заполняется.
+         */
+        @Min(value = 1, message = "Номер группы — от 1 до 10")
+        private Integer kittingGroupSlot;
+
+        /*
          * Рабочие места, на которых выполняется операция.
          * Операция может быть распределена между несколькими РМ.
          */
@@ -102,6 +143,36 @@ public class TechProcessForm {
         @Valid
         private List<ControlParamRow> controlParams =
                 new ArrayList<>();
+    }
+
+    @Getter
+    @Setter
+    @NoArgsConstructor
+    public static class KittingGroupForm {
+
+        /*
+         * Номер слота группы (1..10). Слот — это то, что видит
+         * технолог в выпадающем списке операции комплектования;
+         * цифра не является названием.
+         */
+        @NotNull(message = "Не указан номер группы")
+        @Min(value = 1, message = "Номер группы — от 1 до 10")
+        private Integer slot;
+
+        /*
+         * Название группы комплектования, вводит технолог.
+         * Может оставаться пустым — тогда группа пока не
+         * участвует в сопоставлении при парсинге выгрузки.
+         */
+        @Size(max = 255, message = "Не более 255 символов")
+        private String name;
+
+        /*
+         * Название изделия для автоматической привязки к ЗНП:
+         * сверяется с наименованием ЗНП в выгрузке 1С.
+         */
+        @Size(max = 255, message = "Не более 255 символов")
+        private String itemName;
     }
 
     @Getter

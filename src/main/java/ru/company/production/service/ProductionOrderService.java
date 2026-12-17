@@ -21,7 +21,9 @@ import ru.company.production.entity.ProductionOrder;
 import ru.company.production.entity.ProductionOrderItem;
 import ru.company.production.entity.ProductionOrderStatus;      
 import ru.company.production.entity.ScheduleRowStatus;
+import ru.company.production.entity.SerialProductionOrder;
 import ru.company.production.entity.TechProcess;
+import ru.company.production.entity.TechProcessKittingGroup;
 import ru.company.production.entity.TechProcessOperation;
 import ru.company.production.entity.ZnpKind;
 import ru.company.production.repository.ClassifierRouteOptionView;
@@ -35,6 +37,7 @@ import ru.company.production.repository.ProductionOrderItemRepository;
 import ru.company.production.repository.ProductionOrderRepository;
 import ru.company.production.repository.SerialProductionOrderRepository;
 import ru.company.production.repository.TechProcessClassifierRepository;
+import ru.company.production.repository.TechProcessKittingGroupRepository;
 import ru.company.production.repository.TechProcessRepository;
 import ru.company.production.repository.TechProcessOperationRepository;
 
@@ -83,6 +86,14 @@ public class ProductionOrderService {
 
     private final TechProcessOperationRepository
             techProcessOperationRepository;
+
+    /*
+     * Группы комплектования маршрута: номер ЗНП один на группу, а
+     * операций в группе может быть несколько, поэтому проверка
+     * взятия в работу сверяет номера с группами, а не с операциями.
+     */
+    private final TechProcessKittingGroupRepository
+            kittingGroupRepository;
 
     /*
      * График заказов покупателя — источник признака «поставлен в
@@ -219,7 +230,10 @@ public class ProductionOrderService {
      * комплектовочные виды — «Комплектовочная» (склад комплектации),
      * «Комплектование ячеек» и «Комплектование подсборок»: заказ
      * заводится на каждую такую операцию, и их число задаёт, сколько
-     * ЗНП войдёт в датчик. Пустой список означает, что у серийника нет
+     * ЗНП войдёт в датчик. Если в маршруте есть получение прибора для
+     * системы, оно тоже попадает в список: работу этого вида ведёт
+     * склад готовой продукции, и без заказа она осталась бы без
+     * номера. Пустой список означает, что у серийника нет
      * изделия или изделие не имеет базового маршрута — диспетчер увидит
      * пустой выбор и поймёт, что маршрут не настроен.
      */
@@ -243,7 +257,7 @@ public class ProductionOrderService {
                 : techProcessOperationRepository
                 .findBasicProcessKittingByClassifier(
                         serial.getProductClassifier().getId(),
-                        OperationTypeCode.kittingCodes()
+                        OperationTypeCode.serialBoundCodes()
                                 .stream()
                                 .map(Enum::name)
                                 .toList())) {
@@ -1274,6 +1288,19 @@ public class ProductionOrderService {
         requireChildrenPlanned(order);
 
         /*
+         * Заказ из выгрузки 1С не проходит через форму создания:
+         * диспетчер привязывает к нему серийники системы и датчика, и
+         * состав выпуска у него не заводится. Без состава строки
+         * графика не находят номер экземпляра — ключ у графика
+         * «заказ покупателя + позиция + порядок», и читается он из
+         * состава. Разделы склада тогда не узнают номер и уводят всю
+         * работу в «Комплектование без заказа».
+         */
+        if (order.isSerialBasedKind()) {
+            issueImportedRelease(order);
+        }
+
+        /*
          * Для группового ЗНП на приборы серийники изделия заводятся ДО
          * перевода заказа в работу: пакетное обновление статусов
          * (applyStatus) захватывает их тем же запросом, и прибор
@@ -1313,6 +1340,67 @@ public class ProductionOrderService {
         }
 
         return order;
+    }
+
+    /**
+     * Состав выпуска заказа, привязанного из выгрузки 1С.
+     *
+     * Привязка выдаёт серийникам заказ, но состав выпуска не строит:
+     * форма создания заказа к выгрузке не относится. А график
+     * подписывает экземпляр номером из состава — по ключу «заказ
+     * покупателя + позиция + порядок» ({@code
+     * WorkshopDistributionSerialService}), и без состава строка графика
+     * остаётся без номера. Разделы склада отбирают работу по паре
+     * «серийник + операция → заказ», не зная номера: работа ушла бы в
+     * «Комплектование без заказа» вместо своего раздела.
+     *
+     * Состав заводится по уже выпущенным номерам поддерева — новых
+     * номеров здесь не выдаётся. Номер ЗНП изделия равен номеру его
+     * заказа, поэтому он же пишется в карточку серийника: поле
+     * заполняют вручную только в выпуске, заведённом формой, а проверка
+     * «внесены ли все номера ЗНП» читает именно его.
+     *
+     * Повторное взятие в работу состав не пересобирает: пересборка
+     * обнулила бы уже заведённые позиции.
+     */
+    private void issueImportedRelease(ProductionOrder order) {
+
+        if (productionOrderItemRepository.countByOrderId(order.getId()) > 0) {
+            return;
+        }
+
+        for (ProductionOrder node : subtree(order)) {
+
+            if (node.getId() == null) {
+                continue;
+            }
+
+            int position = 0;
+
+            for (ProductSerial serial
+                    : productSerialRepository.findByProductionOrderId(
+                            node.getId())) {
+
+                if (serial.getCustomerOrderItem() == null
+                        || serial.getProductClassifier() == null) {
+                    continue;
+                }
+
+                serial.setZnpNumber(node.getNumber());
+                productSerialRepository.save(serial);
+
+                ProductionOrderItem item = new ProductionOrderItem();
+
+                item.setProductionOrder(node);
+                item.setProductClassifier(serial.getProductClassifier());
+                item.setCustomerOrderItem(serial.getCustomerOrderItem());
+                item.setSerial(serial);
+                item.setPosition(++position);
+                item.setStatus(ProductionItemStatus.NEW);
+
+                productionOrderItemRepository.save(item);
+            }
+        }
     }
 
     /**
@@ -1451,13 +1539,20 @@ public class ProductionOrderService {
     }
 
     /**
-     * Все ли операции комплектования изделия закрыты вложенным ЗНП.
+     * Все ли группы комплектования изделия закрыты вложенным ЗНП.
      *
-     * Состав заказ-комплектующего — операции базового маршрута того
-     * изделия, в которое он вошёл. Операция считается закрытой, если в
-     * это изделие вошёл активный заказ именно этой операцией; сам
-     * проверяемый заказ закрывает свою операцию и требовать второго
-     * ЗНП на неё незачем.
+     * Единичный заказ — номер ЗНП в изделии, а групп комплектования в
+     * маршруте может быть больше, чем операций: на одну группу технолог
+     * ставит несколько комплектовочных операций (само изделие и ячейки
+     * под него). Поэтому заказ закрывает ГРУППУ целиком, и требовать
+     * отдельного номера ЗНП на каждую операцию группы незачем — иначе
+     * маршрут, где на четыре ЗНП шесть комплектовочных операций, никогда
+     * не берётся в работу.
+     *
+     * Группа считается закрытой, если в изделие вошёл активный заказ
+     * любой своей операцией. Отдельное правило — группа «Основной
+     * датчик»: её серийник не входит в датчик, а выпущен им, поэтому
+     * закрывается фактом выпуска номера заказом поддерева.
      *
      * Проверяется не сам заказ, а всё его поддерево. Позиция заказа
      * покупателя (система, датчик внутри неё и номера ЗНП в датчике)
@@ -1469,7 +1564,7 @@ public class ProductionOrderService {
      * заказу молча прошла бы как выполненная.
      *
      * Изделие без настроенного маршрута проверять нечем — пустой
-     * перечень операций не блокирует взятие в работу.
+     * перечень групп не блокирует взятие в работу.
      */
     private void requireNestedZnpCovered(ProductionOrder order) {
 
@@ -1486,22 +1581,7 @@ public class ProductionOrderService {
                     continue;
                 }
 
-                Set<Long> covered = serialProductionOrderRepository
-                        .findCoveredOperationIdsBySerialId(serial.getId());
-
-                for (Operation operation
-                        : findSerialKittingOperations(serial.getId())) {
-
-                    if (operation.getId() != null
-                            && !covered.contains(operation.getId())) {
-
-                        uncoveredNames.add(
-                                operation.getOperationName() == null
-                                        ? ""
-                                        : operation.getOperationName().getName()
-                        );
-                    }
-                }
+                uncoveredNames.addAll(uncoveredZnpGroups(serial));
             }
         }
 
@@ -1509,12 +1589,155 @@ public class ProductionOrderService {
             throw new IllegalStateException(
                     "Нельзя взять заказ «" + order.getNumber()
                             + "» в работу: не все номера ЗНП внесены. Без "
-                            + "номера ЗНП остались операции: "
+                            + "номера ЗНП остались группы: "
                             + String.join(", ", uncoveredNames)
                             + " — заведите заказ-комплектующий напротив "
                             + "каждой из них"
             );
         }
+    }
+
+    /**
+     * Группы комплектования изделия, под которые не поднят номер ЗНП.
+     *
+     * Группа — единица учёта номера, а операций в ней может быть
+     * несколько: технолог ставит на одну группу и комплектование самого
+     * изделия, и комплектование ячеек под него. Номер ЗНП один на
+     * группу, поэтому и закрытие проверяется по группе.
+     *
+     * Группа «Основной датчик» закрывается не связью «заказ вошёл в
+     * изделие», а выпуском номера: её ЗНП — сам головной датчик.
+     *
+     * @param serial серийник изделия, чьи группы сверяются
+     * @return названия незакрытых групп; пусто — все номера внесены
+     */
+    private Set<String> uncoveredZnpGroups(ProductSerial serial) {
+
+        if (serial.getProductClassifier() == null) {
+            return Set.of();
+        }
+
+        Long classifierId = serial.getProductClassifier().getId();
+
+        List<TechProcessOperation> route =
+                techProcessOperationRepository
+                        .findBasicProcessKittingByClassifier(
+                                classifierId,
+                                OperationTypeCode.kittingCodes()
+                                        .stream()
+                                        .map(Enum::name)
+                                        .toList()
+                        );
+
+        if (route.isEmpty()) {
+            return Set.of();
+        }
+
+        Map<Integer, List<TechProcessOperation>> bySlot =
+                new LinkedHashMap<>();
+
+        for (TechProcessOperation node : route) {
+
+            if (node.getKittingGroupSlot() == null
+                    || node.getOperation() == null
+                    || node.getOperation().getId() == null) {
+                continue;
+            }
+
+            bySlot
+                    .computeIfAbsent(
+                            node.getKittingGroupSlot(),
+                            key -> new ArrayList<>()
+                    )
+                    .add(node);
+        }
+
+        if (bySlot.isEmpty()) {
+            return Set.of();
+        }
+
+        List<TechProcessKittingGroup> groups =
+                kittingGroupRepository.findBasicByClassifier(classifierId);
+
+        Map<Integer, TechProcessKittingGroup> groupBySlot =
+                new LinkedHashMap<>();
+
+        for (TechProcessKittingGroup group : groups) {
+            groupBySlot.put(group.getSlot(), group);
+        }
+
+        Integer mainSlot = techProcessClassifierRepository
+                .findBasicForClassifier(classifierId)
+                .map(link -> link.getTechProcess()
+                        .getMainSensorGroupSlot())
+                .orElse(null);
+
+        boolean issued = serial.getIssuedProductionOrder() != null;
+
+        Set<Long> covered = serialProductionOrderRepository
+                .findCoveredOperationIdsBySerialId(serial.getId());
+
+        Set<String> uncovered = new LinkedHashSet<>();
+
+        for (Map.Entry<Integer, List<TechProcessOperation>> entry
+                : bySlot.entrySet()) {
+
+            boolean closed = false;
+
+            for (TechProcessOperation node : entry.getValue()) {
+                if (covered.contains(node.getOperation().getId())) {
+                    closed = true;
+                    break;
+                }
+            }
+
+            /*
+             * Головной датчик входит в свой же ЗНП: его номер выпущен
+             * заказом, а не привязан связью комплектования.
+             */
+            if (!closed
+                    && mainSlot != null
+                    && mainSlot.equals(entry.getKey())
+                    && issued) {
+                closed = true;
+            }
+
+            if (closed) {
+                continue;
+            }
+
+            uncovered.add(
+                    groupTitle(
+                            groupBySlot.get(entry.getKey()),
+                            entry.getValue().get(0)
+                    )
+            );
+        }
+
+        return uncovered;
+    }
+
+    /** Подпись незакрытой группы: название изделия, имя или операция. */
+    private static String groupTitle(
+            TechProcessKittingGroup group,
+            TechProcessOperation node
+    ) {
+
+        if (group != null) {
+
+            if (group.getItemName() != null
+                    && !group.getItemName().isBlank()) {
+                return group.getItemName();
+            }
+
+            if (group.getName() != null && !group.getName().isBlank()) {
+                return group.getName();
+            }
+        }
+
+        return node.getOperation().getOperationName() == null
+                ? ""
+                : node.getOperation().getOperationName().getName();
     }
 
     /**
@@ -1903,17 +2126,29 @@ public class ProductionOrderService {
          * Освобождение не привязано к корню: номер мог быть выдан и
          * вложенному ЗНП, а его удаление обязано вернуть номер в резерв
          * так же, как удаление выпуска.
+         *
+         * Снимаются только висячие связи — с заказами, которых больше
+         * нет в работе. Связи с действующими заказами остаются: номер
+         * мог входить в несколько ЗНП, и удаление одного не имеет права
+         * отвязать его от остальных.
          */
         List<ProductSerial> released = new ArrayList<>();
 
         for (ProductSerial serial : productSerialRepository
                 .findByProductionOrderId(id)) {
 
-            serialProductionOrderRepository
-                    .findDetailsBySerialId(serial.getId())
-                    .forEach(link ->
-                            serialProductionOrderRepository
-                                    .delete(link));
+            for (SerialProductionOrder link
+                    : serialProductionOrderRepository
+                    .findDetailsBySerialId(serial.getId())) {
+
+                ProductionOrder linkOrder = link.getProductionOrder();
+
+                if (linkOrder == null || linkOrder.isActive()) {
+                    continue;
+                }
+
+                serialProductionOrderRepository.delete(link);
+            }
 
             serial.setStatus(ProductSerialStatus.NEW);
             serial.setIssuedProductionOrder(null);
@@ -2556,9 +2791,15 @@ public class ProductionOrderService {
          * заводится на каждую операцию комплектования изделия, и если
          * проверять только первый вид, ЗНП на ячейки не создать, хотя
          * операция в маршруте датчика есть.
+         *
+         * Получение прибора для системы тоже допустимо: работу этого
+         * вида ведёт склад готовой продукции, и заказ на него нужен
+         * наравне с остальными — иначе склад готовой продукции
+         * остался бы без номера, а задания на выдачу прибора не
+         * создались бы вовсе.
          */
         if (code == null
-                || !OperationTypeCode.kittingCodes()
+                || !OperationTypeCode.serialBoundCodes()
                 .stream()
                 .map(Enum::name)
                 .anyMatch(code::equals)) {

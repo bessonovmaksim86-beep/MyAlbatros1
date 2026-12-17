@@ -361,6 +361,37 @@ public interface ProductSerialOperationRepository
             @Param("customerOrderId") Long customerOrderId
     );
 
+    /**
+     * Проведённые фактом строки маршрута по заказу покупателя —
+     * количество для предпросмотра жёсткого удаления.
+     *
+     * Считает обе ветви привязки, как и {@link #deletePlannedByCustomerOrderId}:
+     * операция поставлена в рамках заказа на производство с этим
+     * заказом покупателя основанием, либо изделие зарезервировано
+     * позицией самого заказа.
+     */
+    @Query("""
+            select count(op)
+            from ProductSerialOperation op
+            where op.actualDate is not null
+              and (
+                    op.productionOrder.id in (
+                        select ord.id
+                        from ProductionOrder ord
+                        where ord.customerOrder.id = :customerOrderId
+                    )
+                 or op.serial.id in (
+                        select serial.id
+                        from ProductSerial serial
+                        where serial.customerOrderItem
+                                  .customerOrder.id = :customerOrderId
+                    )
+              )
+            """)
+    long countPerformedByCustomerOrderId(
+            @Param("customerOrderId") Long customerOrderId
+    );
+
     /*
      * ============================================================
      * Жёсткое удаление заказа (раздел «Очистка данных»)

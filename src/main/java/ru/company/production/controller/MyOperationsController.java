@@ -788,6 +788,7 @@ public class MyOperationsController {
 
             controlParamService.completeWithControlParams(rowId, user, values);
             closureService.onRowCompleted(rowId);
+            closureService.onKittingRowCompleted(rowId);
 
             redirectAttributes.addFlashAttribute(
                     "successMessage",
@@ -1017,6 +1018,13 @@ public class MyOperationsController {
              */
             closureService.onRowCompleted(rowId);
 
+            /*
+             * Закрытие ЗНП по комплектованиям: цех получает
+             * комплектацию отдельно от склада, и заказ закрывается
+             * только когда проведены все его комплектовочные строки.
+             */
+            closureService.onKittingRowCompleted(rowId);
+
             redirectAttributes.addFlashAttribute(
                     "successMessage",
                     "Экземпляр проведён"
@@ -1132,6 +1140,7 @@ public class MyOperationsController {
                  * графика, поэтому вызывается после записи факта.
                  */
                 closureService.onRowCompleted(rowId);
+                closureService.onKittingRowCompleted(rowId);
                 completed++;
             } catch (RuntimeException ex) {
                 failure = ex.getMessage();
@@ -1238,6 +1247,7 @@ public class MyOperationsController {
                              * актуальное состояние графика.
                              */
                             closureService.onRowCompleted(id);
+                            closureService.onKittingRowCompleted(id);
                             completedCount++;
                         } catch (RuntimeException ex) {
                             /*

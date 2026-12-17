@@ -147,9 +147,10 @@ public final class MenuCatalog {
         items.add(item("warehouse.quarantine-transfer", "Перемещение из изолятора", "/warehouse/quarantine-transfer", "warehouse", "Подсборки", ICON_DOC));
         items.add(item("warehouse.znp-acceptance", "Приёмка ячеек", "/warehouse/znp-acceptance", "warehouse", "Подсборки", ICON_DOC));
         items.add(item("warehouse.subassembly-kitting", "Комплектование подсборок", "/warehouse/subassembly-kitting", "warehouse", "Подсборки", ICON_DOC));
-        items.add(item("warehouse.kitting-znp", "Комплектование ЗНП", "/warehouse/kitting-znp", "warehouse", "Комплектование", ICON_DOC));
-        items.add(item("warehouse.kitting-plain", "Комплектование без заказа", "/warehouse/kitting-plain", "warehouse", "Комплектование", ICON_DOC));
+        items.add(item("warehouse.kitting-znp", "Комплектование ячеек по ЗНП", "/warehouse/kitting-znp", "warehouse", "Комплектование", ICON_DOC));
+        items.add(item("warehouse.kitting-plain", "Комплектование деталей и материалов", "/warehouse/kitting-plain", "warehouse", "Комплектование", ICON_DOC));
         items.add(item("warehouse.kitting-semi", "Комплектование полуфабрикатов", "/warehouse/kitting-semi", "warehouse", "Комплектование", ICON_DOC));
+        items.add(item("warehouse.kitting-device", "Комплектование приборов", "/warehouse/kitting-device", "warehouse", "Комплектование", ICON_DOC));
         items.add(item("warehouse.instrument-kitting", "Комплектация групп ЗНП на приборы", "/warehouse/instrument-kitting", "warehouse", "Комплектование", ICON_DOC));
         items.add(item("warehouse.devices", "Приёмка групповых ЗНП", "/warehouse/devices", "warehouse", "Приборы", ICON_DOC));
         items.add(item("warehouse.quarantine-transfer-cells", "Перемещение из изолятора", "/warehouse/quarantine-transfer/cells", "warehouse", "Ячейки", ICON_DOC));
@@ -302,6 +303,7 @@ public final class MenuCatalog {
                     "warehouse.kitting-znp",
                     "warehouse.kitting-plain",
                     "warehouse.kitting-semi",
+                    "warehouse.kitting-device",
                     "warehouse.instrument-kitting",
                     "warehouse.devices",
                     "warehouse.quarantine-transfer-cells",

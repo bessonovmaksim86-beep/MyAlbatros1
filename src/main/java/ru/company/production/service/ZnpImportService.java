@@ -19,7 +19,7 @@ import ru.company.production.entity.ZnpImportRow;
 import ru.company.production.entity.ZnpImportStatus;
 import ru.company.production.entity.ZnpKind;
 import ru.company.production.repository.CustomerOrderRepository;
-import ru.company.production.repository.OperationRepository;
+
 import ru.company.production.repository.ProductionOrderRepository;
 import ru.company.production.repository.ProductSerialRepository;
 import ru.company.production.repository.SerialProductionOrderRepository;
@@ -85,7 +85,7 @@ public class ZnpImportService {
     private final ProductSerialRepository productSerialRepository;
     private final CustomerOrderRepository customerOrderRepository;
     private final ZnpImportProductMatcher productMatcher;
-    private final OperationRepository operationRepository;
+    private final ZnpKittingGroupMatcher kittingGroupMatcher;
 
     /* ================================================================
      * Стадия 1: загрузка и разбор файла
@@ -706,21 +706,101 @@ public class ZnpImportService {
     }
 
     /**
-     * Свободные комплектовочные операции датчика.
+     * Группы комплектования маршрута для страницы привязки.
      *
-     * Операции берутся из маршрута изделия датчика и исключают
-     * уже покрытые действующими заказами. Порядок — по маршруту,
-     * чтобы при повторной загрузке того же файла распределение
-     * было предсказуемым.
+     * Диспетчер видит, как технолог разбил маршрут датчика на группы:
+     * слот, название группы, название изделия для привязки к ней, и
+     * отметка «Основной датчик» подсказывает, какая группа забирает
+     * серийник головного датчика.
+     *
+     * Операций в группе может быть несколько: номер ЗНП один на группу,
+     * а комплектовать группа обязана каждой своей операцией.
+     */
+    public record KittingGroupView(
+            int slot,
+            String name,
+            String itemName,
+            String operationLabel,
+            java.util.List<String> operationLabels,
+            boolean mainSensor
+    ) {
+    }
+
+    /**
+     * Группы комплектования маршрута изделия, к которому привязано
+     * дерево, — в порядке слотов.
+     */
+    @Transactional(readOnly = true)
+    public List<KittingGroupView> kittingGroupViews(Long rowId) {
+
+        List<ZnpImportRow> tree = collectTree(requirePending(rowId));
+
+        List<ZnpKittingGroupMatcher.KittingGroup> groups =
+                kittingGroups(tree);
+
+        Integer mainSlot = mainSensorGroupSlot(tree);
+
+        List<KittingGroupView> views = new ArrayList<>();
+
+        for (ZnpKittingGroupMatcher.KittingGroup group : groups) {
+            views.add(new KittingGroupView(
+                    group.slot(),
+                    group.name(),
+                    group.itemName(),
+                    group.operationLabel(),
+                    group.operationLabels(),
+                    mainSlot != null && mainSlot == group.slot()
+            ));
+        }
+
+        return views;
+    }
+
+    /**
+     * Свободные группы комплектования датчика для выбора диспетчером.
+     *
+     * В списке одна строка на группу — её первая операция по маршруту:
+     * выбранная операция однозначно называет группу, и заказ закроет
+     * все её операции. Показывать каждую операцию отдельно значило бы
+     * предлагать диспетчеру одну группу несколько раз.
      */
     @Transactional(readOnly = true)
     public List<OperationOption> kittingOperationOptions(Long serialId) {
 
-        return freeKittingOperations(serialId).stream()
-                .map(op -> new OperationOption(
-                        op.getId(), operationNameOnly(op)
-                ))
-                .toList();
+        ProductSerial serial = serialId == null
+                ? null
+                : productSerialRepository.findById(serialId).orElse(null);
+
+        if (serial == null || serial.getProductClassifier() == null) {
+            return List.of();
+        }
+
+        List<ZnpKittingGroupMatcher.KittingGroup> groups =
+                kittingGroupMatcher.groupsOf(
+                        serial.getProductClassifier().getId()
+                );
+
+        Integer mainSlot = kittingGroupMatcher.mainSensorGroupSlot(
+                serial.getProductClassifier().getId()
+        );
+
+        List<ZnpKittingGroupMatcher.KittingGroup> available =
+                withoutMainGroup(
+                        freeKittingGroups(groups, serialId),
+                        effectiveMainSlot(groups, mainSlot)
+                );
+
+        List<OperationOption> options = new ArrayList<>();
+
+        for (ZnpKittingGroupMatcher.KittingGroup group : available) {
+            if (group.operationId() != null) {
+                options.add(new OperationOption(
+                        group.operationId(), group.operationLabel()
+                ));
+            }
+        }
+
+        return options;
     }
 
     /**
@@ -743,15 +823,15 @@ public class ZnpImportService {
     }
 
     /**
-     * Предлагаемая операция для каждой позиции дерева у выбранного
-     * датчика: строка буфера → идентификатор операции.
+     * Предлагаемая группа для каждой позиции дерева у выбранного
+     * датчика: строка буфера → идентификатор первой операции группы.
      *
      * Распределение то же, что при автоматической привязке: сначала
-     * совпадение изделия ЗНП с полем «Изделие для ЗНП» операции, затем
-     * первая свободная по маршруту. Операция предлагается только один
-     * раз — две позиции дерева не могут получить одну и ту же
-     * операцию. Страница показывает предложение предвыбранным в
-     * списке, а привязка повторно проверяет уникальность.
+     * совпадение изделия ЗНП с полем «Изделие для ЗНП» группы, затем
+     * первая свободная группа по маршруту. Группа предлагается только
+     * один раз — две позиции дерева не могут получить одну группу.
+     * Страница показывает предложение предвыбранным в списке, а
+     * привязка повторно проверяет уникальность.
      */
     @Transactional(readOnly = true)
     public Map<Long, Long> suggestedOperations(
@@ -765,38 +845,55 @@ public class ZnpImportService {
 
         List<ZnpImportRow> tree = collectTree(requirePending(rowId));
 
-        List<Operation> free = freeKittingOperations(sensorSerialId);
+        List<ZnpKittingGroupMatcher.KittingGroup> groups =
+                kittingGroups(tree);
 
-        if (free.isEmpty()) {
+        if (groups.isEmpty()) {
             return Map.of();
         }
 
-        List<ZnpImportRow> kitting = kittingRows(tree);
+        Integer mainSlot = distributionMainSlot(tree, groups);
+
+        List<ZnpKittingGroupMatcher.KittingGroup> available =
+                withoutMainGroup(
+                        freeKittingGroups(groups, sensorSerialId),
+                        mainSlot
+                );
+
+        if (available.isEmpty()) {
+            return Map.of();
+        }
 
         Map<Long, Long> suggestions = new LinkedHashMap<>();
-        Set<Long> used = new HashSet<>();
+        Set<Integer> used = new HashSet<>();
 
-        for (ZnpImportRow node : kitting) {
+        for (ZnpImportRow node : kittingRows(tree)) {
 
-            Operation operation = findOperationByZnpItemName(
-                    node, free, used
-            );
+            ZnpKittingGroupMatcher.KittingGroup group =
+                    kittingGroupMatcher.match(
+                            node.getProductLabel(), available
+                    );
 
-            if (operation == null) {
-                for (Operation candidate : free) {
-                    if (!used.contains(candidate.getId())) {
-                        operation = candidate;
+            if (group != null && used.contains(group.slot())) {
+                group = null;
+            }
+
+            if (group == null) {
+                for (ZnpKittingGroupMatcher.KittingGroup candidate
+                        : available) {
+                    if (!used.contains(candidate.slot())) {
+                        group = candidate;
                         break;
                     }
                 }
             }
 
-            if (operation == null) {
+            if (group == null || group.operationId() == null) {
                 break;
             }
 
-            used.add(operation.getId());
-            suggestions.put(node.getId(), operation.getId());
+            used.add(group.slot());
+            suggestions.put(node.getId(), group.operationId());
         }
 
         return suggestions;
@@ -1390,9 +1487,9 @@ public class ZnpImportService {
      * @param sensorSerialId    серийник датчика
      * @param sensorFullNumber  полный номер датчика
      * @param sensorDisplayName наименование датчика
-     * @param freeOperations    сколько комплектовочных операций датчика
+     * @param freeGroups        Сколько групп комплектования датчика
      *                          свободно действующими заказами
-     * @param needed            сколько операций займёт это дерево
+     * @param needed            Сколько групп занимает это дерево
      */
     public record SerialPairOption(
             Long systemSerialId,
@@ -1401,18 +1498,18 @@ public class ZnpImportService {
             Long sensorSerialId,
             String sensorFullNumber,
             String sensorDisplayName,
-            long freeOperations,
+            long freeGroups,
             int needed
     ) {
 
-        /** Хватает ли датчику свободных операций для всей привязки. */
+        /** Хватает ли датчику свободных групп для всей привязки. */
         public boolean fits() {
-            return freeOperations >= needed;
+            return freeGroups >= needed;
         }
 
-        /** Краткая подпись несовпадения для колонки «операции». */
+        /** Краткая подпись несовпадения для колонки «группы». */
         public String capacityLabel() {
-            return needed + " / " + freeOperations;
+            return needed + " / " + freeGroups;
         }
 
         /** Ключ выбора на странице: «система:датчик». */
@@ -1447,6 +1544,17 @@ public class ZnpImportService {
 
         Long systemClassId = systemClassifierId(tree, match);
 
+        /*
+         * Считаются группы, а не операции: номер ЗНП один на группу, и
+         * в группе может стоять несколько комплектовочных операций.
+         */
+        List<ZnpKittingGroupMatcher.KittingGroup> groups =
+                kittingGroups(tree);
+
+        Integer mainSlot = effectiveMainSlot(
+                groups, mainSensorGroupSlot(tree)
+        );
+
         List<ProductSerial> free = productSerialRepository
                 .findAssignableReleaseDetailsByCustomerOrderId(
                         customerOrderId,
@@ -1463,6 +1571,11 @@ public class ZnpImportService {
         )) {
             ProductSerial sensor = pair.sensor();
 
+            List<ZnpKittingGroupMatcher.KittingGroup> sensorGroups =
+                    kittingGroupMatcher.groupsOf(
+                            sensorClassifierId(sensor)
+                    );
+
             options.add(new SerialPairOption(
                     pair.system() == null
                             ? null
@@ -1476,12 +1589,28 @@ public class ZnpImportService {
                     sensor.getId(),
                     sensor.getFullNumber(),
                     sensor.getDisplayName(),
-                    freeKittingOperations(sensor.getId()).size(),
+                    withoutMainGroup(
+                            freeKittingGroups(sensorGroups, sensor.getId()),
+                            effectiveMainSlot(
+                                    sensorGroups,
+                                    kittingGroupMatcher
+                                            .mainSensorGroupSlot(
+                                                    sensorClassifierId(sensor)
+                                            )
+                            )
+                    ).size(),
                     needed
             ));
         }
 
         return options;
+    }
+
+    /** Классификатор изделия серийника; null, если он не задан. */
+    private static Long sensorClassifierId(ProductSerial serial) {
+        return serial == null || serial.getProductClassifier() == null
+                ? null
+                : serial.getProductClassifier().getId();
     }
 
     /* ================================================================
@@ -1560,6 +1689,9 @@ public class ZnpImportService {
 
         Long sensorId = sensorRowId(tree, matches);
 
+        List<ZnpKittingGroupMatcher.KittingGroup> groups =
+                kittingGroups(tree);
+
         Map<Long, Integer> depths = new HashMap<>();
         List<TreeRow> rows = new ArrayList<>();
 
@@ -1591,7 +1723,7 @@ public class ZnpImportService {
                     match.problem(),
                     match.variants(),
                     occupiesKitting(node.getId(), match, sensorId),
-                    znpOperationLabels(node)
+                    znpOperationLabels(node, groups)
             ));
         }
 
@@ -2099,34 +2231,61 @@ public class ZnpImportService {
                 row.getId()
         );
 
-        List<Operation> free =
-                freeKittingOperations(targetSerial.getId());
+        /*
+         * Группы комплектования и отметка «Основной датчик»:
+         * заказ основной группы включает головной датчик, поэтому
+         * его серийник выдаётся именно этому заказу.
+         *
+         * ЗНП в датчике столько же, сколько групп, а комплектовочных
+         * операций в группах может быть больше: заказ закрывает группу
+         * целиком, и склад видит каждую её операцию отдельной работой.
+         */
+        List<ZnpKittingGroupMatcher.KittingGroup> groups =
+                kittingGroups(tree);
+
+        Integer mainSlot = distributionMainSlot(tree, groups);
+
+        List<Operation> free = kittingOperations(
+                groups, targetSerial.getId()
+        );
+
+        List<ZnpKittingGroupMatcher.KittingGroup> freeGroups =
+                freeKittingGroups(groups, targetSerial.getId());
+
+        List<ZnpKittingGroupMatcher.KittingGroup> available =
+                withoutMainGroup(freeGroups, mainSlot);
 
         int demand = kittingDemand(tree);
 
-        if (demand > free.size()) {
+        if (demand > available.size()) {
             throw new IllegalStateException(
                     "Количество не совпадает: по заказу «"
                             + row.getOrderNumber() + "» в дереве "
                             + tree.size() + " ЗНП, из них " + demand
-                            + " занимают комплектовочные операции (система "
-                            + "операцию датчика не занимает), а у датчика «"
-                            + targetSerial.getFullNumber() + "» свободно всего "
-                            + free.size()
+                            + " занимают группы комплектования (система и "
+                            + "головной датчик групп не занимают), а у датчика «"
+                            + targetSerial.getFullNumber() + "» свободно групп: "
+                            + available.size()
                             + ". Проверьте состав файла или выберите другой датчик."
             );
         }
 
-        Map<Long, Operation> assigned = resolveOperations(
-                tree, free, operationsByRow
-        );
+        Map<Long, ZnpKittingGroupMatcher.KittingGroup> assigned =
+                resolveGroups(tree, available, groups, operationsByRow);
 
         Map<Long, ProductionOrder> created = new LinkedHashMap<>();
 
         for (ZnpImportRow node : tree) {
             ProductionOrder parentNode = resolveParent(node, created);
 
-            Operation operation = assigned.get(node.getId());
+            ZnpKittingGroupMatcher.KittingGroup group =
+                    groupOfRow(node, assigned, groups, mainSlot);
+
+            List<Operation> operations = groupOperations(group, free);
+
+            Operation operation = operations.isEmpty()
+                    ? null
+                    : operations.get(0);
 
             ProductionOrder order = created.get(node.getId());
 
@@ -2140,7 +2299,8 @@ public class ZnpImportService {
 
             attachSerial(
                     order, node, systemSerial, sensorSerial,
-                    targetSerial, operation, author
+                    targetSerial, operations, author,
+                    isMainSensorRow(node, groups, mainSlot)
             );
         }
 
@@ -2197,11 +2357,11 @@ public class ZnpImportService {
             message += ", системе " + systemSerial.getFullNumber();
         }
 
-        long left = free.size() - demand;
+        long left = available.size() - demand;
 
         if (left > 0) {
             message += ". У датчика осталось " + left
-                    + " свободных комплектовочных операций";
+                    + " свободных групп комплектования";
         }
 
         return message;
@@ -2249,6 +2409,12 @@ public class ZnpImportService {
      * серийники помечаются выпущенными этим заказом. Комплектующие
      * входят внутрь серийника датчика — тем же механизмом, что и
      * ручное комплектование (SerialKittingService).
+     *
+     * Заказ закрывает группу комплектования, а операций в ней может
+     * быть несколько: склад видит работу по каждой, поэтому заказ
+     * связывается со ВСЕМИ операциями своей группы. Головной датчик
+     * дополнительно связывается с операциями своей группы — они и есть
+     * его комплектование, — а номер выпускается тем же заказом.
      */
     private void attachSerial(
             ProductionOrder order,
@@ -2256,8 +2422,9 @@ public class ZnpImportService {
             ProductSerial systemSerial,
             ProductSerial sensorSerial,
             ProductSerial targetSerial,
-            Operation operation,
-            AppUser author
+            List<Operation> operations,
+            AppUser author,
+            boolean mainSensor
     ) {
 
         ZnpImportProductMatcher.ProductMatch match = matchOf(node);
@@ -2271,23 +2438,162 @@ public class ZnpImportService {
 
         if (type == ProductType.SENSOR && sensorSerial != null) {
             issueSerial(sensorSerial, order);
+            attachOperations(order, targetSerial, operations, author);
             return;
         }
 
-        serialKittingService.attach(
-                order,
-                List.of(targetSerial.getId()),
-                operation,
-                author
+        /*
+         * Основной датчик: ЗНП этой группы включает головной датчик,
+         * поэтому его серийник выдаётся заказу этой группы, а не
+         * привязывается как комплектующий. Операции группы при этом
+         * остаются за ним: склад комплектует по ним сам датчик.
+         */
+        if (mainSensor && sensorSerial != null) {
+            issueSerial(sensorSerial, order);
+            attachOperations(order, targetSerial, operations, author);
+            return;
+        }
+
+        attachOperations(order, targetSerial, operations, author);
+    }
+
+    /** Связи заказа с операциями группы — по одной строке на операцию. */
+    private void attachOperations(
+            ProductionOrder order,
+            ProductSerial targetSerial,
+            List<Operation> operations,
+            AppUser author
+    ) {
+
+        if (targetSerial == null
+                || targetSerial.getId() == null
+                || operations == null
+                || operations.isEmpty()) {
+            return;
+        }
+
+        for (Operation operation : operations) {
+            if (operation == null || operation.getId() == null) {
+                continue;
+            }
+
+            serialKittingService.attach(
+                    order,
+                    List.of(targetSerial.getId()),
+                    operation,
+                    author
+            );
+        }
+    }
+
+    /**
+     * Слот основной группы маршрута изделия; null, если отметки нет.
+     */
+    private Integer mainSensorGroupSlot(List<ZnpImportRow> tree) {
+
+        ZnpImportProductMatcher.ProductMatch target = kittingTarget(tree);
+
+        if (target == null || !target.matched()) {
+            return null;
+        }
+
+        return kittingGroupMatcher.mainSensorGroupSlot(
+                target.classifierId()
         );
     }
 
-    /** Серийник помечается выпущенным заказом на производство. */
+    /**
+     * Слот основной группы: отметка технолога, а без неё — первая
+     * группа маршрута.
+     *
+     * Отметка необязательна, но математика «групп столько же, сколько
+     * ЗНП» держится именно на ней: головной датчик занимает ровно одну
+     * группу. Старые маршруты отметки не имеют, и без правила «первая
+     * группа» их датчик не закрыл бы ни одной группы — заказ не
+     * взялся бы в работу.
+     */
+    private static Integer effectiveMainSlot(
+            List<ZnpKittingGroupMatcher.KittingGroup> groups,
+            Integer markedSlot
+    ) {
+
+        if (markedSlot != null) {
+            return markedSlot;
+        }
+
+        return groups.isEmpty() ? null : groups.get(0).slot();
+    }
+
+    /**
+     * Слот основной группы при распределении заказов по группам.
+     *
+     * Основную группу из распределения исключают, потому что её номер
+     * ЗНП — сам головной датчик, а не заказ-комплектующий. Но
+     * исключать есть смысл только когда головной датчик в дереве
+     * действительно есть: без него первую группу занимает обычный
+     * заказ, и вырезанная она была бы зря — датчику не хватило бы
+     * мест на те же заказы, что и без отметки технолога.
+     */
+    private Integer distributionMainSlot(
+            List<ZnpImportRow> tree,
+            List<ZnpKittingGroupMatcher.KittingGroup> groups
+    ) {
+
+        if (groups.isEmpty()) {
+            return null;
+        }
+
+        for (ZnpImportRow node : tree) {
+
+            ZnpImportProductMatcher.ProductMatch match = matchOf(node);
+
+            if (match != null
+                    && match.matched()
+                    && match.productType() == ProductType.SENSOR) {
+                return effectiveMainSlot(
+                        groups, mainSensorGroupSlot(tree)
+                );
+            }
+        }
+
+        return null;
+    }
+
+    /** Строка дерева — головной датчик, занимающий основную группу. */
+    private boolean isMainSensorRow(
+            ZnpImportRow node,
+            List<ZnpKittingGroupMatcher.KittingGroup> groups,
+            Integer mainSlot
+    ) {
+
+        if (mainSlot == null) {
+            return false;
+        }
+
+        ZnpImportProductMatcher.ProductMatch match = matchOf(node);
+
+        if (match != null
+                && match.matched()
+                && match.productType() == ProductType.SENSOR) {
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * Серийник помечается выпущенным заказом на производство.
+     *
+     * Прежний хозяин не мешает, если он номер не держит (снят с работы
+     * или отменён): иначе номер остался бы приписан к удалённому заказу,
+     * а новый заказ его не показал бы — и следующая привязка взяла бы
+     * этот же номер повторно.
+     */
     private void issueSerial(
             ProductSerial serial,
             ProductionOrder order
     ) {
-        if (serial.getIssuedProductionOrder() != null) {
+        if (holdsNumber(serial.getIssuedProductionOrder())) {
             return;
         }
 
@@ -2311,7 +2617,8 @@ public class ZnpImportService {
             List<ZnpImportRow> tree,
             Map<Long, ProductionOrder> created
     ) {
-        if (serial == null || serial.getIssuedProductionOrder() != null) {
+        if (serial == null
+                || holdsNumber(serial.getIssuedProductionOrder())) {
             return;
         }
 
@@ -2348,150 +2655,119 @@ public class ZnpImportService {
     }
 
     /**
-     * Операции, назначенные позициям дерева.
+     * Группы комплектования, назначенные позициям дерева.
      *
-     * Без выбора диспетчера операции берутся из свободных по порядку
-     * маршрута — прежнее поведение. С выбором — каждая позиция получает
-     * названную операцию, а не первую найденную свободную.
+     * Единица распределения — группа, а не операция: номер ЗНП один на
+     * группу, и операций в ней может быть несколько. Две позиции не
+     * могут получить одну группу, иначе в один датчик дважды вошёл бы
+     * один номер ЗНП.
      *
-     * Две проверки держат смысл комплектования: операция обязана быть
-     * среди свободных этого датчика (чужая или уже занятая разрушила бы
-     * связь заказа с изделием) и обязана доставаться одному заказу
-     * дерева (в один датчик одна операция впускает один заказ).
+     * Без выбора диспетчера группа подбирается по совпадению названия
+     * изделия ЗНП с полем «Изделие для ЗНП» группы, иначе берётся
+     * первая свободная. С выбором — позиция получает группу названной
+     * операции; операция обязана принадлежать свободной группе этого
+     * датчика.
      *
-     * Позиция без выбора добирается первой неиспользованной свободной:
-     * диспетчер вправе разметить не всё дерево целиком.
+     * Позиция без выбора добирается первой неиспользованной свободной
+     * группой: диспетчер вправе разметить не всё дерево целиком.
      *
-     * Возвращается картой «строка буфера → операция»: система в ней
-     * отсутствует, потому что операцию датчика она не берёт, и вызывающий
+     * Возвращается картой «строка буфера → группа»: система в ней
+     * отсутствует, потому что группу датчика она не берёт, и вызывающий
      * обязан привязать её без операции, а не первой попавшейся.
      */
-    private Map<Long, Operation> resolveOperations(
+    private Map<Long, ZnpKittingGroupMatcher.KittingGroup> resolveGroups(
             List<ZnpImportRow> tree,
-            List<Operation> free,
+            List<ZnpKittingGroupMatcher.KittingGroup> available,
+            List<ZnpKittingGroupMatcher.KittingGroup> allGroups,
             Map<Long, Long> operationsByRow
     ) {
 
-        /*
-         * Система в карте отсутствует: операцию датчика она не берёт.
-         * Порядок обхода тот же, поэтому «автоматически» по-прежнему
-         * значит операции маршрута по порядку.
-         *
-         * Автоматическое распределение: сначала пробуем подобрать
-         * операцию по совпадению названия изделия из ЗНП
-         * (productLabel) с polem znpItemName операции. Если совпадения
-         * нет — берём первую свободную по порядку маршрута.
-         */
         List<ZnpImportRow> kitting = kittingRows(tree);
 
-        if (operationsByRow == null || operationsByRow.isEmpty()) {
-            Map<Long, Operation> automatic = new LinkedHashMap<>();
-            Set<Long> usedOperationIds = new HashSet<>();
+        Map<Long, ZnpKittingGroupMatcher.KittingGroup> assigned =
+                new LinkedHashMap<>();
 
-            for (ZnpImportRow row : kitting) {
-                Operation operation = findOperationByZnpItemName(
-                        row,
-                        free,
-                        usedOperationIds
-                );
+        Set<Integer> usedSlots = new HashSet<>();
 
-                if (operation == null) {
-                    /*
-                     * Совпадения нет — берём первую свободную.
-                     */
-                    for (Operation candidate : free) {
-                        if (!usedOperationIds.contains(candidate.getId())) {
-                            operation = candidate;
-                            break;
-                        }
-                    }
-                }
-
-                if (operation == null) {
-                    throw new IllegalStateException(
-                            "Свободных комплектовочных операций датчика не "
-                                    + "хватает на заказ «" + row.getOrderNumber()
-                                    + "»."
-                    );
-                }
-
-                usedOperationIds.add(operation.getId());
-                automatic.put(row.getId(), operation);
-            }
-
-            return automatic;
-        }
-
-        Map<Long, Operation> available = new LinkedHashMap<>();
-
-        for (Operation operation : free) {
-            available.put(operation.getId(), operation);
-        }
-
-        Map<Long, Operation> assigned = new LinkedHashMap<>();
-        Set<Long> used = new HashSet<>();
-        int cursor = 0;
+        boolean manual = operationsByRow != null
+                && !operationsByRow.isEmpty();
 
         for (ZnpImportRow node : kitting) {
 
-            Long chosen = operationsByRow.get(node.getId());
-            Operation operation;
+            ZnpKittingGroupMatcher.KittingGroup group = null;
 
-            if (chosen == null) {
+            if (manual) {
 
-                /*
-                 * Позиция без ручного выбора сначала пробует
-                 * подобраться по совпадению названия изделия ЗНП с
-                 * полем «Изделие для ЗНП» операции — тем же правилом,
-                 * что и полностью автоматическое распределение.
-                 * Первая свободная по курсору остаётся запасным
-                 * вариантом, когда совпадения нет.
-                 */
-                operation = findOperationByZnpItemName(
-                        node, free, used
-                );
+                Long chosen = operationsByRow.get(node.getId());
 
-                if (operation == null) {
-                    while (cursor < free.size()
-                            && used.contains(free.get(cursor).getId())) {
-                        cursor++;
-                    }
+                if (chosen != null) {
 
-                    if (cursor >= free.size()) {
+                    group = kittingGroupMatcher.groupOf(chosen, allGroups);
+
+                    if (group == null || !available.contains(group)) {
                         throw new IllegalStateException(
-                                "Свободных комплектовочных операций датчика не "
-                                        + "хватает на заказ «" + node.getOrderNumber()
-                                        + "»: выберите операции для всех позиций дерева."
+                                "Комплектовочная операция для заказа «"
+                                        + node.getOrderNumber()
+                                        + "» не входит в свободные группы этого "
+                                        + "датчика — выберите другую."
                         );
                     }
-
-                    operation = free.get(cursor++);
-                }
-            } else {
-                operation = available.get(chosen);
-
-                if (operation == null) {
-                    throw new IllegalStateException(
-                            "Комплектовочная операция для заказа «"
-                                    + node.getOrderNumber()
-                                    + "» не входит в свободные операции этого "
-                                    + "датчика — выберите другую."
-                    );
                 }
             }
 
-            if (!used.add(operation.getId())) {
+            if (group == null) {
+
+                group = kittingGroupMatcher.match(
+                        node.getProductLabel(), available
+                );
+
+                if (group != null && usedSlots.contains(group.slot())) {
+                    group = null;
+                }
+            }
+
+            if (group == null) {
+                for (ZnpKittingGroupMatcher.KittingGroup candidate
+                        : available) {
+                    if (!usedSlots.contains(candidate.slot())) {
+                        group = candidate;
+                        break;
+                    }
+                }
+            }
+
+            if (group == null) {
                 throw new IllegalStateException(
-                        "Операция «" + operationLabel(operation)
-                                + "» назначена нескольким заказам: одна операция "
-                                + "датчика принимает один заказ."
+                        "Свободных групп комплектования датчика не хватает "
+                                + "на заказ «" + node.getOrderNumber()
+                                + "»: выберите группы для всех позиций дерева."
                 );
             }
 
-            assigned.put(node.getId(), operation);
+            if (!usedSlots.add(group.slot())) {
+                throw new IllegalStateException(
+                        "Группа «" + groupTitle(group)
+                                + "» назначена нескольким заказам: одна группа "
+                                + "датчика принимает один номер ЗНП."
+                );
+            }
+
+            assigned.put(node.getId(), group);
         }
 
         return assigned;
+    }
+
+    /** Подпись группы: название изделия, имя группы или её слот. */
+    private static String groupTitle(
+            ZnpKittingGroupMatcher.KittingGroup group
+    ) {
+
+        String title = group.matchTitle();
+
+        return title == null || title.isBlank()
+                ? "№" + group.slot()
+                : title;
     }
 
     /** Позиции дерева, занимающие комплектовочную операцию датчика. */
@@ -2709,15 +2985,60 @@ public class ZnpImportService {
     }
 
     /**
-     * Свободные комплектовочные операции датчика.
+     * Свободные группы комплектования датчика.
      *
-     * Берутся из базового маршрута изделия датчика (тот же источник,
-     * что у выбора операции в форме ЗНП), и из них вычитаются
-     * операции, которыми датчик уже укомплектован действующими
-     * заказами. Порядок — за маршрутом, чтобы распределение было
-     * предсказуемым при повторной загрузке того же файла.
+     * Группа считается занятой, если хотя бы одна её операция уже
+     * связана с действующим заказом: заказ закрывает группу целиком,
+     * поэтому частично закрытая группа — это уже закрытая группа.
+     *
+     * Порядок — за маршрутом, чтобы распределение было предсказуемым
+     * при повторной загрузке того же файла.
      */
-    private List<Operation> freeKittingOperations(Long serialId) {
+    private List<ZnpKittingGroupMatcher.KittingGroup> freeKittingGroups(
+            List<ZnpKittingGroupMatcher.KittingGroup> groups,
+            Long serialId
+    ) {
+
+        if (groups.isEmpty() || serialId == null) {
+            return List.of();
+        }
+
+        Set<Long> covered =
+                serialLinkRepository.findCoveredOperationIdsBySerialId(
+                        serialId
+                );
+
+        List<ZnpKittingGroupMatcher.KittingGroup> free = new ArrayList<>();
+
+        for (ZnpKittingGroupMatcher.KittingGroup group : groups) {
+
+            boolean closed = group.operationIds()
+                    .stream()
+                    .anyMatch(covered::contains);
+
+            if (!closed) {
+                free.add(group);
+            }
+        }
+
+        return free;
+    }
+
+    /**
+     * Операции всех групп маршрута, свободные у датчика.
+     *
+     * Нужны как справочник объектов операций: распределение работает
+     * слотами, а заказ связывается с операциями группы по их
+     * идентификаторам.
+     */
+    private List<Operation> kittingOperations(
+            List<ZnpKittingGroupMatcher.KittingGroup> groups,
+            Long serialId
+    ) {
+
+        if (groups.isEmpty() || serialId == null) {
+            return List.of();
+        }
 
         List<Operation> route =
                 productionOrderService.findSerialKittingOperations(serialId);
@@ -2731,10 +3052,17 @@ public class ZnpImportService {
                         serialId
                 );
 
+        Set<Long> groupOperationIds = new LinkedHashSet<>();
+
+        for (ZnpKittingGroupMatcher.KittingGroup group : groups) {
+            groupOperationIds.addAll(group.operationIds());
+        }
+
         List<Operation> free = new ArrayList<>();
 
         for (Operation operation : route) {
             if (operation.getId() != null
+                    && groupOperationIds.contains(operation.getId())
                     && !covered.contains(operation.getId())) {
                 free.add(operation);
             }
@@ -2743,44 +3071,85 @@ public class ZnpImportService {
         return free;
     }
 
-    /**
-     * Поиск операции по совпадению названия изделия из ЗНП
-     * с polem znpItemName операции.
-     *
-     * Используется при автоматическом распределении операций
-     * без выбора диспетчера: если у операции заполнено znpItemName
-     * и оно совпадает с productLabel строки ЗНП — операция
-     * подбирается автоматически.
-     *
-     * @param row строка буфера ЗНП
-     * @param free свободные операции маршрута
-     * @param usedOperationIds уже использованные идентификаторы операций
-     * @return найденная операция или null, если совпадения нет
-     */
-    private Operation findOperationByZnpItemName(
-            ZnpImportRow row,
-            List<Operation> free,
-            Set<Long> usedOperationIds
+    /** Свободные группы без группы головного датчика. */
+    private static List<ZnpKittingGroupMatcher.KittingGroup> withoutMainGroup(
+            List<ZnpKittingGroupMatcher.KittingGroup> groups,
+            Integer mainSlot
     ) {
-        String productLabel = row.getProductLabel();
 
-        if (productLabel == null || productLabel.isBlank()) {
+        if (mainSlot == null) {
+            return groups;
+        }
+
+        List<ZnpKittingGroupMatcher.KittingGroup> result =
+                new ArrayList<>();
+
+        for (ZnpKittingGroupMatcher.KittingGroup group : groups) {
+            if (group.slot() != mainSlot) {
+                result.add(group);
+            }
+        }
+
+        return result;
+    }
+
+    /** Операции группы из свободного справочника маршрута. */
+    private static List<Operation> groupOperations(
+            ZnpKittingGroupMatcher.KittingGroup group,
+            List<Operation> free
+    ) {
+
+        if (group == null || group.operationIds().isEmpty()) {
+            return List.of();
+        }
+
+        List<Operation> operations = new ArrayList<>();
+
+        for (Operation operation : free) {
+            if (operation.getId() != null
+                    && group.operationIds().contains(operation.getId())) {
+                operations.add(operation);
+            }
+        }
+
+        return operations;
+    }
+
+    /**
+     * Группа строки дерева.
+     *
+     * Комплектующая строка получает назначенную группу; строка
+     * головного датчика — основную группу: её операциями комплектуют
+     * сам датчик.
+     */
+    private ZnpKittingGroupMatcher.KittingGroup groupOfRow(
+            ZnpImportRow node,
+            Map<Long, ZnpKittingGroupMatcher.KittingGroup> assigned,
+            List<ZnpKittingGroupMatcher.KittingGroup> groups,
+            Integer mainSlot
+    ) {
+
+        ZnpKittingGroupMatcher.KittingGroup group =
+                assigned.get(node.getId());
+
+        if (group != null) {
+            return group;
+        }
+
+        if (mainSlot == null) {
             return null;
         }
 
-        List<Operation> candidates = operationRepository
-                .findByZnpItemName(productLabel.trim());
+        ZnpImportProductMatcher.ProductMatch match = matchOf(node);
 
-        if (candidates == null || candidates.isEmpty()) {
+        if (match == null
+                || !match.matched()
+                || match.productType() != ProductType.SENSOR) {
             return null;
         }
 
-        /*
-         * Ищем операцию среди свободных и не использованных.
-         */
-        for (Operation candidate : candidates) {
-            if (free.contains(candidate)
-                    && !usedOperationIds.contains(candidate.getId())) {
+        for (ZnpKittingGroupMatcher.KittingGroup candidate : groups) {
+            if (candidate.slot() == mainSlot) {
                 return candidate;
             }
         }
@@ -2789,36 +3158,48 @@ public class ZnpImportService {
     }
 
     /**
-     * Подписи операций, у которых «Изделие для ЗНП» совпадает с
-     * изделием строки.
+     * Группы комплектования маршрута изделия, к которому привязано
+     * дерево.
      *
-     * Нужны разбору дерева: строка, не расшифрованная по
-     * классификатору, всё равно может найтись в операциях
-     * комплектования по полю znpItemName — и диспетчер обязан это
-     * видеть, а не считать заказ безнадёжным.
+     * Группы читаются у датчика, а если датчика в дереве нет — у
+     * головного изделия: именно его маршрут и его операции
+     * комплектования будут заняты привязкой.
      */
-    private List<String> znpOperationLabels(ZnpImportRow row) {
+    private List<ZnpKittingGroupMatcher.KittingGroup> kittingGroups(
+            List<ZnpImportRow> tree
+    ) {
 
-        String productLabel = row.getProductLabel();
+        ZnpImportProductMatcher.ProductMatch target = kittingTarget(tree);
 
-        if (productLabel == null || productLabel.isBlank()) {
+        if (target == null || !target.matched()) {
             return List.of();
         }
 
-        List<Operation> candidates = operationRepository
-                .findByZnpItemName(productLabel.trim());
+        return kittingGroupMatcher.groupsOf(target.classifierId());
+    }
 
-        if (candidates == null || candidates.isEmpty()) {
+    /**
+     * Подписи операций группы, соответствующей изделию строки.
+     *
+     * Нужны разбору дерева: диспетчер видит, какие операции
+     * комплектования маршрута закрывает заказ этой позиции. Группа
+     * может содержать несколько операций — заказ закрывает их все.
+     */
+    private List<String> znpOperationLabels(
+            ZnpImportRow row,
+            List<ZnpKittingGroupMatcher.KittingGroup> groups
+    ) {
+
+        ZnpKittingGroupMatcher.KittingGroup group =
+                kittingGroupMatcher.match(
+                        row.getProductLabel(), groups
+                );
+
+        if (group == null || group.operationLabels().isEmpty()) {
             return List.of();
         }
 
-        List<String> labels = new ArrayList<>();
-
-        for (Operation operation : candidates) {
-            labels.add(operationLabel(operation));
-        }
-
-        return labels;
+        return group.operationLabels();
     }
 
     /**
@@ -2971,16 +3352,25 @@ public class ZnpImportService {
             );
         }
 
-        if (serial.getIssuedProductionOrder() != null) {
+        /*
+         * Занятым номер считает только действующий заказ: снятый с
+         * работы или отменённый заказ номер не держит — тот же признак
+         * отбора свободных пар. Иначе пара попала бы в перечень, но
+         * отказала бы при выборе, а диспетчер не понял бы, чем номер
+         * занят.
+         */
+        ProductionOrder holder = serial.getIssuedProductionOrder();
+
+        if (holdsNumber(holder)) {
             throw new IllegalStateException(
                     "Номер «" + serial.getFullNumber()
                             + "» уже привязан к заказу на производство «"
-                            + serial.getIssuedProductionOrder().getNumber()
-                            + "»"
+                            + holder.getNumber() + "»"
             );
         }
 
-        if (serialLinkRepository.countBySerial_Id(serial.getId()) > 0) {
+        if (serialLinkRepository.countHoldingBySerial_Id(
+                serial.getId()) > 0) {
             throw new IllegalStateException(
                     "Номер «" + serial.getFullNumber()
                             + "» уже вошёл в заказ на производство"
@@ -2988,6 +3378,17 @@ public class ZnpImportService {
         }
 
         return serial;
+    }
+
+    /**
+     * Держит ли заказ номер: снятый с работы и отменённый заказы номер
+     * не держат — работа по ним не продолжается, а вернуть номер в
+     * резерв обязано именно удаление привязки.
+     */
+    private static boolean holdsNumber(ProductionOrder order) {
+        return order != null
+                && order.isActive()
+                && order.getStatus() != ProductionOrderStatus.CANCELLED;
     }
 
     /**

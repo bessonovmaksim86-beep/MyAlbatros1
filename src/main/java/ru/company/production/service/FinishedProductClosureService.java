@@ -5,6 +5,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.company.production.entity.CustomerOrder;
 import ru.company.production.entity.OrderScheduleRow;
+import ru.company.production.entity.OperationTypeCode;
 import ru.company.production.entity.ProductSerial;
 import ru.company.production.entity.ProductSerialStatus;
 import ru.company.production.entity.ProductionItemLink;
@@ -63,6 +64,21 @@ public class FinishedProductClosureService {
      * не типом операции, поэтому признак читается именно отсюда.
      */
     public static final String SGP_UNIT_CODE = "FINISHED_PRODUCT_WAREHOUS";
+
+    /**
+     * Типы операций, которые считаются комплектованием склада.
+     *
+     * Тот же перечень, что у разделов склада комплектования: заказ
+     * закрывается, когда проведены все строки этих типов, а операции
+     * получения комплектации в него не входят — их проводит цех.
+     */
+    private static final List<String> KITTING_TYPE_CODES = java.util.stream.Stream
+            .concat(
+                    OperationTypeCode.kittingCodes().stream(),
+                    java.util.stream.Stream.of(OperationTypeCode.KIT_RECEIPT)
+            )
+            .map(Enum::name)
+            .toList();
 
     private final OrderScheduleRowRepository scheduleRowRepository;
     private final ProductionOrderRepository productionOrderRepository;
@@ -149,6 +165,51 @@ public class FinishedProductClosureService {
         for (Long member : targets) {
             closeComponentOrders(member, reached);
         }
+    }
+
+    /**
+     * Проведение комплектования склада: закрывает заказ-комплектующий,
+     * у которого проведены ВСЕ входящие комплектования.
+     *
+     * Правило новое: ЗНП, разбитый на несколько комплектований
+     * («комплектование ячеек» и «комплектование материалов»),
+     * считается выполненным только когда закрыт каждый его раздел.
+     * Операции при этом считаются выполненными независимо: начальник
+     * цеха может получить готовые части по отдельности, а заказ
+     * закрывается по последнему из них.
+     *
+     * Основание закрытия здесь — факт проведения строк графика, а не
+     * СГП: склад комплектования завершает работу раньше, и держать
+     * заказ «в работе» после последнего комплектования незачем.
+     */
+    @Transactional
+    public void onKittingRowCompleted(Long rowId) {
+
+        if (rowId == null) {
+            return;
+        }
+
+        OrderScheduleRow row =
+                scheduleRowRepository.findById(rowId).orElse(null);
+
+        if (row == null || row.getProductionOrder() == null) {
+            return;
+        }
+
+        ProductionOrder order = row.getProductionOrder();
+
+        if (order.getId() == null || isClosed(order.getStatus())) {
+            return;
+        }
+
+        if (scheduleRowRepository.countOpenKittingRows(
+                order.getId(), KITTING_TYPE_CODES) > 0) {
+            return;
+        }
+
+        order.setStatus(ProductionOrderStatus.DONE);
+
+        productionOrderRepository.save(order);
     }
 
     /**

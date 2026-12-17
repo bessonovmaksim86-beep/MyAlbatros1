@@ -92,8 +92,37 @@ public class TechProcess {
     @OrderBy("position ASC")
     private List<TechProcessOperation> operations = new ArrayList<>();
 
+    /*
+     * Группы комплектования маршрута (слоты 1..10). Названия групп
+     * и изделий используются при парсинге выгрузки 1С.
+     */
+    @OneToMany(
+            mappedBy = "techProcess",
+            cascade = CascadeType.ALL,
+            orphanRemoval = true
+    )
+    @OrderBy("slot ASC")
+    private List<TechProcessKittingGroup> kittingGroups =
+            new ArrayList<>();
+
+    /*
+     * Слот группы, чей ЗНП включает головной датчик
+     * (радиокнопка «Основной датчик»). Одна на весь маршрут.
+     */
+    @Column(name = "main_sensor_group_slot")
+    private Integer mainSensorGroupSlot;
+
     @Version
     private Long version;
+
+    public void addKittingGroup(TechProcessKittingGroup group) {
+        group.setTechProcess(this);
+        kittingGroups.add(group);
+    }
+
+    public void clearKittingGroups() {
+        kittingGroups.clear();
+    }
 
     public void addOperation(TechProcessOperation operation) {
         operation.setTechProcess(this);

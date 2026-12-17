@@ -670,6 +670,96 @@
 
                 <div class="card-body">
 
+                    <!--
+                        Группы комплектования маршрута датчика.
+                        Название группы и название изделия задаёт
+                        технолог: по ним система сверяет изделие из
+                        выгрузки и распределяет позиции дерева по
+                        операциям. Отметка «Основной датчик» — группа,
+                        которая забирает серийник головного датчика.
+                    -->
+                    <div class="kitting-groups"
+                         th:if="${kittingGroups != null
+                                  and !#lists.isEmpty(kittingGroups)}">
+
+                        <h3 class="kitting-groups-title">
+                            Группы комплектования маршрута датчика
+                        </h3>
+
+                        <div class="table-wrap">
+
+                            <table class="data-table">
+
+                                <thead>
+                                <tr>
+                                    <th>Слот</th>
+                                    <th>Название группы</th>
+                                    <th>Изделие для ЗНП</th>
+                                    <th>Операция</th>
+                                </tr>
+                                </thead>
+
+                                <tbody>
+
+                                <tr th:each="group : ${kittingGroups}">
+
+                                    <td th:text="${'№ ' + group.slot()}">
+                                        № 1
+                                    </td>
+
+                                    <td th:text="${group.name() != null
+                                                  and !group.name().isBlank()
+                                                  ? group.name()
+                                                  : '—'}">
+                                        Ячейки
+                                    </td>
+
+                                    <td th:text="${group.itemName() != null
+                                                  and !group.itemName().isBlank()
+                                                  ? group.itemName()
+                                                  : '—'}">
+                                        Ячейка
+                                    </td>
+
+                                    <td>
+
+                                        <span th:text="${group.operationLabel() != null
+                                                        ? group.operationLabel()
+                                                        : '—'}">
+                                            Комплектование ячеек
+                                        </span>
+
+                                        <!--
+                                            Заказ закрывает группу целиком,
+                                            поэтому операций в ней может быть
+                                            несколько: диспетчер обязан видеть
+                                            все, а не только первую.
+                                        -->
+                                        <span th:if="${group.operationLabels() != null
+                                                      and group.operationLabels().size() > 1}">
+                                            <span th:each="label, stat : ${group.operationLabels()}"
+                                                  th:if="${stat.index > 0}">
+                                                , <span th:text="${label}">Получение ячеек</span>
+                                            </span>
+                                        </span>
+
+                                        <span class="status"
+                                              th:if="${group.mainSensor()}">
+                                            Основной датчик
+                                        </span>
+
+                                    </td>
+
+                                </tr>
+
+                                </tbody>
+
+                            </table>
+
+                        </div>
+
+                    </div>
+
                     <div class="alert"
                          th:if="${#lists.isEmpty(operations)}">
                         У выбранного датчика не осталось свободных

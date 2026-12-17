@@ -234,6 +234,7 @@ public interface SerialProductionOrderRepository
             select
                 link.serial.id as serialId,
                 operation.id as operationId,
+                ord.id as orderId,
                 ord.number as znpNumber
             from SerialProductionOrder link
             join link.operation operation
@@ -269,6 +270,7 @@ public interface SerialProductionOrderRepository
             select
                 link.serial.id as serialId,
                 operation.id as operationId,
+                ord.id as orderId,
                 ord.number as znpNumber
             from SerialProductionOrder link
             join link.operation operation
@@ -353,7 +355,14 @@ public interface SerialProductionOrderRepository
             @Param("operationId") Long operationId
     );
 
-    Optional<SerialProductionOrder> findBySerial_IdAndProductionOrder_Id(
+    /**
+     * Все связи изделия с заказом — по одной на операцию.
+     *
+     * Заказ закрывает группу комплектования, а в группе может стоять
+     * несколько операций (V129), поэтому пара «изделие + заказ» даёт
+     * набор строк, а не одну: у каждой строки своя операция.
+     */
+    List<SerialProductionOrder> findAllBySerial_IdAndProductionOrder_Id(
             Long serialId,
             Long productionOrderId
     );
@@ -485,6 +494,26 @@ public interface SerialProductionOrderRepository
      * Сколько заказов вошло в изделие — счётчик состава карточки.
      */
     long countBySerial_Id(Long serialId);
+
+    /**
+     * Сколько ДЕЙСТВУЮЩИХ заказов вошло в изделие.
+     *
+     * От {@link #countBySerial_Id} отличается тем же правилом, что и
+     * отбор свободных номеров: снятый с работы или отменённый заказ
+     * номер не держит. Иначе отвязка от одного заказа не возвращала бы
+     * номер в резерв: связь со старым заказом осталась бы в счёте, хотя
+     * работы по ней уже не будет.
+     */
+    @Query("""
+            select count(link.id)
+            from SerialProductionOrder link
+            join link.productionOrder ord
+            where link.serial.id = :serialId
+              and ord.active = true
+              and ord.status <>
+                  ru.company.production.entity.ProductionOrderStatus.CANCELLED
+            """)
+    long countHoldingBySerial_Id(@Param("serialId") Long serialId);
 
     /**
      * Сколько изделий укомплектовано заказом — размер группы.

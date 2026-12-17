@@ -97,6 +97,105 @@
         ].filter(Boolean);
     }
 
+    /*
+     * Виды операций, для которых нужна группа комплектования:
+     * только сами комплектования. Прочим видам, включая парное
+     * «Получение комплектации», группы не нужны — слот у них
+     * не спрашивают и не сохраняют.
+     */
+    const KITTING_TYPE_CODES = new Set([
+        'KITTING',
+        'KITTING_CELL',
+        'KITTING_SUBASSEMBLY',
+        'KITTING_ZNP',
+        'KITTING_DEFECT_CELLS',
+        'KITTING_DEFECT_UNITS'
+    ]);
+
+    function kittingSlotSelect(row) {
+        return row.querySelector('[data-tp-kitting-slot]');
+    }
+
+    function kittingSlotBox(row) {
+        return row.querySelector('[data-tp-kitting-slot-box]');
+    }
+
+    /*
+     * Группа нужна только комплектовочной операции: остальным
+     * видам поле не показывают и из формы не отправляют.
+     */
+    function rowNeedsKittingSlot(row) {
+        const select = operationSelect(row);
+        const option = select.options[select.selectedIndex];
+
+        return Boolean(select.value)
+            && KITTING_TYPE_CODES.has(option?.dataset.typeCode || '');
+    }
+
+    function syncKittingSlot(row) {
+        const box = kittingSlotBox(row);
+        const select = kittingSlotSelect(row);
+        const shown = rowNeedsKittingSlot(row);
+
+        box?.toggleAttribute('hidden', !shown);
+
+        if (select) {
+            select.disabled = !shown;
+
+            if (!shown) {
+                select.value = '';
+            }
+        }
+    }
+
+    /*
+     * Слоты, занятые операциями маршрута.
+     */
+    function usedKittingSlots() {
+        const used = new Set();
+
+        rows().forEach(row => {
+            const select = kittingSlotSelect(row);
+
+            if (select && select.value && rowNeedsKittingSlot(row)) {
+                used.add(select.value);
+            }
+        });
+
+        return used;
+    }
+
+    /*
+     * Блок групп: строка видна, пока её слот занят операцией,
+     * а сам блок — пока нет ни одной занятой группы. Иначе
+     * технолог видел бы десять пустых полей у маршрута без
+     * комплектований.
+     */
+    function syncKittingGroups() {
+        const box = document.querySelector('[data-tp-groups-box]');
+
+        if (!box) {
+            return;
+        }
+
+        const used = usedKittingSlots();
+        let visible = 0;
+
+        box.querySelectorAll('[data-tp-group-row]').forEach(row => {
+            const shown = used.has(row.dataset.tpGroupSlot);
+
+            row.hidden = !shown;
+
+            if (shown) {
+                visible++;
+            }
+        });
+
+        document
+            .querySelector('[data-tp-groups-card]')
+            ?.toggleAttribute('hidden', visible === 0);
+    }
+
     function syncRow(row) {
         const select = operationSelect(row);
         const enabled = Boolean(select.value);
@@ -138,6 +237,12 @@
             'hidden',
             !enabled
         );
+
+        /*
+         * Группа комплектования: видна только комплектовочной
+         * операции и её парному получению.
+         */
+        syncKittingSlot(row);
 
         /*
          * Кнопки строки (свернуть / удалить) нужны только
@@ -252,7 +357,9 @@
         rows().forEach(row => {
             const select = operationSelect(row);
 
-            [...[operationSelect(row)], ...normFields(row)]
+            const slotSelect = kittingSlotSelect(row);
+
+            [...[operationSelect(row)], ...normFields(row), slotSelect]
                 .flat()
                 .forEach(field => {
                     if (!select.value) {
@@ -264,6 +371,14 @@
 
                     field.name = `operations[${index}].${property}`;
                 });
+
+            /*
+             * Слот уходит в форму только у операций, которым он
+             * нужен: у прочих видов значение скрыто и очищено.
+             */
+            if (slotSelect && !rowNeedsKittingSlot(row)) {
+                slotSelect.removeAttribute('name');
+            }
 
             /*
              * Поле описания операции в маршруте.
@@ -425,6 +540,15 @@
         row.dataset.bound = '1';
 
         operationSelect(row).addEventListener('change', normalize);
+
+        /*
+         * Смена группы меняет и набор занятых слотов, поэтому
+         * блок групп пересобирается по тому же событию.
+         */
+        kittingSlotSelect(row)?.addEventListener(
+            'change',
+            syncKittingGroups
+        );
 
         row.querySelector('[data-tp-remove]').addEventListener(
             'click',
@@ -843,6 +967,7 @@
 
         rebuildDependencies();
         renumber();
+        syncKittingGroups();
         syncCollapseAll();
         syncSummaries();
     }

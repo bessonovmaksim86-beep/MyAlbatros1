@@ -99,6 +99,13 @@ public class TechProcessOperation {
     private String note;
 
     /*
+     * Слот группы комплектования (1..10). Заполнен только у
+     * операций комплектования и ссылается на группу маршрута.
+     */
+    @Column(name = "kitting_group_slot")
+    private Integer kittingGroupSlot;
+
+    /*
      * Операции, которые должны быть выполнены раньше данной.
      */
     @ManyToMany(fetch = FetchType.LAZY)

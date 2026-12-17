@@ -220,4 +220,21 @@ public interface ProductionItemLinkRepository
     List<Long> findChildIdsBoundToSystem(
             @Param("childIds") java.util.Collection<Long> childIds
     );
+
+    /**
+     * Снимает привязку сборки к удаляемым заказам.
+     *
+     * Ключ {@code production_order_id} стоит с RESTRICT (V104), поэтому
+     * жёсткое удаление заказа покупателя вместе с входящими ЗНП обязано
+     * освободить его раньше: сами связи между номерами переживают заказ.
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("""
+            update ProductionItemLink link
+            set link.productionOrder = null
+            where link.productionOrder.id in :orderIds
+            """)
+    int detachProductionOrders(
+            @Param("orderIds") Collection<Long> orderIds
+    );
 }

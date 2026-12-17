@@ -22,6 +22,16 @@ public class ClassifierInclusion {
   * Необязательное поле — пустое значение означает «не ограничено».
   */
  @Column(name="max_quantity",precision=15,scale=3) private BigDecimal maxQuantity;
+ /*
+  * Количество из наименования изделия (V130): у многоточечных датчиков
+  * число ячеек задаёт текст заказа — перечисление после фразы
+  * («расстояние до точек измерения: 0,8; 1,8; …»). Признак ставит
+  * технолог на позиции состава; пустая фраза или разделитель означает,
+  * что считать не из чего и предел не задан.
+  */
+ @Column(name="quantity_from_name",nullable=false) private boolean quantityFromName;
+ @Column(name="name_phrase",length=255) private String namePhrase;
+ @Column(name="name_separator",length=16) private String nameSeparator;
  @Enumerated(EnumType.STRING) @Column(nullable=false,length=10) private MeasurementUnit unit;
     @Enumerated(EnumType.STRING)
     @Column(name = "inclusion_mode", nullable = false, length = 20)

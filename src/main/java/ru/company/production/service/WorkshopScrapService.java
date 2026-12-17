@@ -389,9 +389,17 @@ public class WorkshopScrapService {
          */
         recordScrappedInstance(order, serial, defect, actor);
 
-        spoRepository.findBySerial_IdAndProductionOrder_Id(
-                        serial.getId(), order.getId())
-                .ifPresent(spoRepository::delete);
+        /*
+         * Связей может быть несколько: заказ закрывает группу
+         * комплектования, а операций в группе бывает больше одной
+         * (V129). Забракованная ячейка снимается со всех операций
+         * заказа сразу — иначе заказ держал бы её одной из них.
+         */
+        for (SerialProductionOrder spo
+                : spoRepository.findAllBySerial_IdAndProductionOrder_Id(
+                        serial.getId(), order.getId())) {
+            spoRepository.delete(spo);
+        }
     }
 
     /**

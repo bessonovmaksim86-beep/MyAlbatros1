@@ -21,7 +21,7 @@ import ru.company.production.entity.ZnpImportKind;
 import ru.company.production.entity.ZnpImportRow;
 import ru.company.production.entity.ZnpImportStatus;
 import ru.company.production.repository.CustomerOrderRepository;
-import ru.company.production.repository.OperationRepository;
+
 import ru.company.production.repository.ProductionOrderRepository;
 import ru.company.production.repository.ProductSerialRepository;
 import ru.company.production.repository.SerialProductionOrderRepository;
@@ -105,9 +105,18 @@ class ZnpImportServiceAttachTest {
     private ZnpImportProductMatcher productMatcher;
 
     @Mock
-    private OperationRepository operationRepository;
+    private ZnpKittingGroupMatcher kittingGroupMatcher;
 
     private ZnpImportService service;
+
+    /**
+     * Группы комплектования маршрута датчика, которые видит тест.
+     *
+     * Хелперы дополняют список, а не подменяют его: тесту нужно и
+     * число свободных мест, и группа с названием изделия для сверки.
+     */
+    private final List<ZnpKittingGroupMatcher.KittingGroup> stubbedGroups =
+            new java.util.ArrayList<>();
 
     /**
      * Серийник датчика заказа покупателя: номера и наименования у
@@ -148,7 +157,7 @@ class ZnpImportServiceAttachTest {
                 productSerialRepository,
                 customerOrderRepository,
                 productMatcher,
-                operationRepository
+                kittingGroupMatcher
         );
 
         customerOrder = new CustomerOrder();
@@ -180,6 +189,68 @@ class ZnpImportServiceAttachTest {
         lenient().when(operation1.getId()).thenReturn(500L);
         lenient().when(operation2.getId()).thenReturn(501L);
         lenient().when(operation3.getId()).thenReturn(502L);
+
+        /*
+         * Изделие строк буфера найдено в номенклатуре: группы
+         * комплектования берутся по классификатору найденного
+         * изделия, и без подбора маршрута датчика не определить.
+         */
+        lenient().when(productMatcher.match(any(), any(), any()))
+                .thenReturn(cellMatch());
+
+        /*
+         * Группы комплектования собирают хелперы теста: свободные
+         * операции задают маршрут, а сверка названий подбирает группу
+         * по изделию строки. Одна настройка на оба — иначе второй
+         * хелпер затирал бы группы первого.
+         */
+        lenient().when(kittingGroupMatcher.groupsOf(any()))
+                .thenAnswer(invocation -> stubbedGroups);
+        lenient().when(kittingGroupMatcher.groupOf(any(), anyList()))
+                .thenAnswer(invocation -> {
+                    Long chosen = invocation.getArgument(0);
+
+                    for (Object candidate
+                            : (List<?>) invocation.getArgument(1)) {
+                        ZnpKittingGroupMatcher.KittingGroup group =
+                                (ZnpKittingGroupMatcher.KittingGroup)
+                                        candidate;
+
+                        if (group.operationIds().contains(chosen)) {
+                            return group;
+                        }
+                    }
+
+                    return null;
+                });
+        lenient().when(kittingGroupMatcher.match(any(), anyList()))
+                .thenAnswer(invocation -> {
+                    String label = invocation.getArgument(0);
+
+                    for (Object candidate
+                            : (List<?>) invocation.getArgument(1)) {
+                        ZnpKittingGroupMatcher.KittingGroup group =
+                                (ZnpKittingGroupMatcher.KittingGroup)
+                                        candidate;
+
+                        if (group.itemName() != null
+                                && group.itemName().equals(label)) {
+                            return group;
+                        }
+                    }
+
+                    return null;
+                });
+    }
+
+    /** Изделие строки буфера, найденное в номенклатуре. */
+    private ZnpImportProductMatcher.ProductMatch cellMatch() {
+
+        return new ZnpImportProductMatcher.ProductMatch(
+                777L, 5116, "5116 — ЯТВ11Р",
+                ProductType.CELL, 55L, "ЯТВ11Р",
+                List.of(), null
+        );
     }
 
     /** Позиция заказа покупателя, которой принадлежит серийник. */
@@ -216,16 +287,49 @@ class ZnpImportServiceAttachTest {
 
 
     /**
-     * Датчик с нужным числом свободных комплектовочных операций.
+     * Датчик с нужным числом свободных групп комплектования.
      *
-     * Маршрут отдаётся весь, покрытым считается ничего — значит
-     * свободных ровно столько, сколько в списке.
+     * Каждая операция даёт свою группу: номер ЗНП ведётся по группе,
+     * поэтому свободных мест ровно столько, сколько операций.
      */
     private void serialHasFreeOperations(Operation... operations) {
-        when(productionOrderService.findSerialKittingOperations(serial.getId()))
+        lenient()
+                .when(productionOrderService
+                        .findSerialKittingOperations(serial.getId()))
                 .thenReturn(List.of(operations));
         when(serialLinkRepository.findCoveredOperationIdsBySerialId(serial.getId()))
                 .thenReturn(java.util.Set.of());
+
+        int slot = 1;
+
+        for (Operation operation : operations) {
+            stubbedGroups.add(new ZnpKittingGroupMatcher.KittingGroup(
+                    slot++,
+                    "Группа " + slot,
+                    null,
+                    operation.getId(),
+                    "Операция " + slot,
+                    List.of(operation.getId()),
+                    List.of("Операция " + slot)
+            ));
+        }
+    }
+
+    /**
+     * Группа комплектования маршрута изделия: изделие подбирается
+     * как ячейка (не система и не датчик), а название изделия группы
+     * совпадает с изделием строки и указывает на операцию.
+     */
+    private void stubKittingGroup(String itemName, long operationId) {
+        ZnpKittingGroupMatcher.KittingGroup group =
+                new ZnpKittingGroupMatcher.KittingGroup(
+                        1, "Группа 1", itemName, operationId,
+                        "Операция 2",
+                        List.of(operationId),
+                        List.of("Операция 2")
+                );
+
+        stubbedGroups.add(group);
     }
 
     /**
@@ -309,6 +413,176 @@ class ZnpImportServiceAttachTest {
                     "дерево привязывается к заказу покупателя");
             assertEquals(LocalDate.of(2026, 12, 20), order.getDueDate(),
                     "срок берётся у заказа покупателя");
+        }
+
+        /**
+         * Кейс ТП-014: система → датчик → три комплектующих, у
+         * датчика четыре группы, и в двух из них по две
+         * комплектовочные операции.
+         *
+         * Номеров ЗНП в датчике столько же, сколько групп (четыре
+         * вместе с головным датчиком), а работа на склад уходит по
+         * каждой операции: шесть. Число связей «серийник + операция
+         * → заказ» и есть то, по чему склад строит разделы.
+         */
+        @Test
+        @DisplayName("четыре группы датчика дают шесть работ на склад")
+        void everyGroupOperationReachesWarehouse() {
+
+            ZnpImportRow system = row(1L, "0000009213", BigDecimal.ONE);
+            ZnpImportRow sensor = row(2L, "0000009214", BigDecimal.ONE);
+            ZnpImportRow first = row(3L, "0000009215", BigDecimal.ONE);
+            ZnpImportRow second = row(4L, "0000009216", BigDecimal.ONE);
+            ZnpImportRow third = row(5L, "0000009217", BigDecimal.ONE);
+
+            system.setProductLabel("Измеритель температуры многоканальный ДТМ3");
+            sensor.setProductLabel(
+                    "Измеритель температуры многоточечный ДТМ3-10"
+            );
+            first.setProductLabel("Элемент чувствительный в сборе");
+            second.setProductLabel("Термоэлемент");
+            third.setProductLabel("Пайка проводов к плате");
+
+            sensor.setParentRow(system);
+            first.setParentRow(sensor);
+            second.setParentRow(first);
+            third.setParentRow(second);
+
+            when(importRowRepository.findById(1L))
+                    .thenReturn(Optional.of(system));
+            when(importRowRepository.findByStatusOrdered(ZnpImportStatus.PENDING))
+                    .thenReturn(List.of(system, sensor, first, second, third));
+
+            stubSensorRoute();
+
+            attach(1L);
+
+            List<Long> serialIds = List.of(serial.getId());
+            ArgumentCaptor<Operation> used =
+                    ArgumentCaptor.forClass(Operation.class);
+
+            verify(serialKittingService, times(6)).attach(
+                    any(ProductionOrder.class),
+                    eq(serialIds),
+                    used.capture(),
+                    any()
+            );
+
+            List<Long> attached = used.getAllValues()
+                    .stream()
+                    .map(Operation::getId)
+                    .toList();
+
+            assertEquals(
+                    List.of(500L, 501L, 502L, 503L, 504L, 505L),
+                    attached,
+                    "каждая операция своей группы обязана стать работой склада"
+            );
+
+            verify(productionOrderRepository, times(5))
+                    .save(any(ProductionOrder.class));
+        }
+
+        /**
+         * Маршрут датчика ТП-014: четыре группы, шесть
+         * комплектовочных операций, отметка «Основной датчик» на
+         * первой группе.
+         */
+        private void stubSensorRoute() {
+
+            Operation head = operation(operationId(500L));
+            Operation cells = operation(operationId(501L));
+            Operation element = operation(operationId(502L));
+            Operation thermocouple = operation(operationId(503L));
+            Operation cells99 = operation(operationId(504L));
+            Operation solder = operation(operationId(505L));
+
+            lenient()
+                    .when(productionOrderService
+                            .findSerialKittingOperations(serial.getId()))
+                    .thenReturn(List.of(
+                            head, cells, element, thermocouple,
+                            cells99, solder
+                    ));
+
+            lenient().when(serialLinkRepository
+                    .findCoveredOperationIdsBySerialId(serial.getId()))
+                    .thenReturn(java.util.Set.of());
+
+            stubbedGroups.add(new ZnpKittingGroupMatcher.KittingGroup(
+                    1, null, "Измеритель температуры многоточечный ДТМ3-10",
+                    head.getId(), "Комплектование ДТМ3-10",
+                    List.of(head.getId(), cells.getId()),
+                    List.of("Комплектование ДТМ3-10", "Комплектование ЯПР61")
+            ));
+            stubbedGroups.add(new ZnpKittingGroupMatcher.KittingGroup(
+                    2, null, "Элемент чувствительный в сборе",
+                    element.getId(), "Комплектование элемента",
+                    List.of(element.getId()),
+                    List.of("Комплектование элемента")
+            ));
+            stubbedGroups.add(new ZnpKittingGroupMatcher.KittingGroup(
+                    3, null, "Термоэлемент",
+                    thermocouple.getId(), "Комплектование термопары",
+                    List.of(thermocouple.getId(), cells99.getId()),
+                    List.of("Комплектование термопары",
+                            "Комплектование ЯПР99")
+            ));
+            stubbedGroups.add(new ZnpKittingGroupMatcher.KittingGroup(
+                    4, null, "Пайка проводов к плате",
+                    solder.getId(), "Комплектование пайки",
+                    List.of(solder.getId()),
+                    List.of("Комплектование пайки")
+            ));
+
+            lenient().when(kittingGroupMatcher.mainSensorGroupSlot(any()))
+                    .thenReturn(1);
+
+            /*
+             * Подбор изделий: система, датчик и комплектующие —
+             * разные виды, и от вида зависит, какой серийник выдаётся
+             * заказу и какие операции он занимает.
+             */
+            lenient().when(productMatcher.match(any(), any(), any()))
+                    .thenAnswer(invocation -> {
+                        String label = invocation.getArgument(0);
+
+                        if (label.contains("многоканальный")) {
+                            return match(ProductType.SYSTEM);
+                        }
+
+                        if (label.contains("многоточечный")) {
+                            return match(ProductType.SENSOR);
+                        }
+
+                        return match(ProductType.CELL);
+                    });
+        }
+
+        /** Найденное изделие заданного вида. */
+        private ZnpImportProductMatcher.ProductMatch match(
+                ProductType type
+        ) {
+
+            return new ZnpImportProductMatcher.ProductMatch(
+                    777L, 5116, "5116 — ЯТВ11Р",
+                    type, 55L, "ЯТВ11Р",
+                    List.of(), null
+            );
+        }
+
+        /** Операция с заданным идентификатором. */
+        private Operation operation(Long id) {
+
+            Operation operation = org.mockito.Mockito.mock(Operation.class);
+            lenient().when(operation.getId()).thenReturn(id);
+
+            return operation;
+        }
+
+        /** Идентификатор операции как Long. */
+        private static Long operationId(long id) {
+            return id;
         }
 
         @Test
@@ -742,8 +1016,8 @@ attach(1L, chosen);
         }
 
         @Test
-        @DisplayName("предложение операции идёт по «Изделие для ЗНП»")
-        void suggestsOperationByZnpItemName() {
+        @DisplayName("предложение операции идёт по группе комплектования")
+        void suggestsOperationByKittingGroup() {
             ZnpImportRow head = row(1L, "0000007989", BigDecimal.ONE);
             head.setProductLabel("Элемент чувствительный");
 
@@ -752,19 +1026,18 @@ attach(1L, chosen);
             when(importRowRepository.findByStatusOrdered(ZnpImportStatus.PENDING))
                     .thenReturn(List.of(head));
             serialHasFreeOperations(operation1, operation2);
-            when(operationRepository.findByZnpItemName("Элемент чувствительный"))
-                    .thenReturn(List.of(operation2));
+            stubKittingGroup("Элемент чувствительный", 501L);
 
             Map<Long, Long> suggestions =
                     service.suggestedOperations(1L, serial.getId());
 
             assertEquals(501L, suggestions.get(1L),
-                    "совпадение по znpItemName важнее первой свободной");
+                    "совпадение по названию изделия группы важнее первой свободной");
         }
 
         @Test
         @DisplayName("невыбранная позиция при ручном выборе ищет совпадение")
-        void unchosenPositionMatchesZnpItemName() {
+        void unchosenPositionMatchesKittingGroup() {
             stubOrderSave();
             ZnpImportRow head = row(1L, "0000007989", BigDecimal.ONE);
             ZnpImportRow child = row(2L, "0000007990", BigDecimal.ONE);
@@ -776,8 +1049,7 @@ attach(1L, chosen);
             when(importRowRepository.findByStatusOrdered(ZnpImportStatus.PENDING))
                     .thenReturn(List.of(head, child));
             serialHasFreeOperations(operation1, operation2);
-            when(operationRepository.findByZnpItemName("Элемент чувствительный"))
-                    .thenReturn(List.of(operation2));
+            stubKittingGroup("Элемент чувствительный", 501L);
 
             Map<Long, Long> chosen = new LinkedHashMap<>();
             chosen.put(1L, 500L);
@@ -998,6 +1270,77 @@ attach(1L, chosen);
             assertTrue(exception.getMessage().contains("уже привязан"),
                     exception.getMessage());
             verify(productionOrderRepository, never())
+                    .save(any(ProductionOrder.class));
+        }
+
+        /**
+         * Удалённый заказ номер не держит.
+         *
+         * Сценарий заказа 478: диспетчер снимает привязку, заказ уходит
+         * в историю, и номер обязан вернуться в свободный резерв —
+         * иначе счётчик свободных пар не восстановится, а следующая
+         * привязка откажет «уже привязан».
+         */
+        @Test
+        @DisplayName("номер удалённого заказа снова свободен")
+        void acceptsSerialOfDeletedOrder() {
+            ZnpImportRow head = row(1L, "0000007989", BigDecimal.ONE);
+
+            orderAcceptsSerials();
+            stubOrderSave();
+
+            when(importRowRepository.findById(1L))
+                    .thenReturn(Optional.of(head));
+            when(importRowRepository.findByStatusOrdered(ZnpImportStatus.PENDING))
+                    .thenReturn(List.of(head));
+            serialHasFreeOperations(operation1);
+
+            ProductionOrder deleted = new ProductionOrder();
+
+            deleted.setId(120L);
+            deleted.setNumber("ЗП-2026-023");
+            deleted.setActive(false);
+
+            lenient().when(serial.getIssuedProductionOrder())
+                    .thenReturn(deleted);
+
+            attach(1L);
+
+            assertEquals(ZnpImportStatus.DONE, head.getStatus());
+            verify(productionOrderRepository, times(1))
+                    .save(any(ProductionOrder.class));
+        }
+
+        /** Отменённый, но ещё действующий заказ номер тоже не держит. */
+        @Test
+        @DisplayName("номер отменённого заказа снова свободен")
+        void acceptsSerialOfCancelledOrder() {
+            ZnpImportRow head = row(1L, "0000007989", BigDecimal.ONE);
+
+            orderAcceptsSerials();
+            stubOrderSave();
+
+            when(importRowRepository.findById(1L))
+                    .thenReturn(Optional.of(head));
+            when(importRowRepository.findByStatusOrdered(ZnpImportStatus.PENDING))
+                    .thenReturn(List.of(head));
+            serialHasFreeOperations(operation1);
+
+            ProductionOrder cancelled = new ProductionOrder();
+
+            cancelled.setId(120L);
+            cancelled.setNumber("ЗП-2026-023");
+            cancelled.setStatus(
+                    ru.company.production.entity.ProductionOrderStatus.CANCELLED
+            );
+
+            lenient().when(serial.getIssuedProductionOrder())
+                    .thenReturn(cancelled);
+
+            attach(1L);
+
+            assertEquals(ZnpImportStatus.DONE, head.getStatus());
+            verify(productionOrderRepository, times(1))
                     .save(any(ProductionOrder.class));
         }
     }

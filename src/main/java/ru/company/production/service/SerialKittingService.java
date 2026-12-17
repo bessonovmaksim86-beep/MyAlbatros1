@@ -262,17 +262,45 @@ public class SerialKittingService {
             return;
         }
 
-        Set<Long> attached = new LinkedHashSet<>();
+        /*
+         * Уже внесённые операции по каждому серийнику: заказ закрывает
+         * группу комплектования, и на одну пару «изделие + заказ» в
+         * ней может стоять несколько операций (V129). Повтор той же
+         * операции пропускается, другая — добавляется новой строкой.
+         */
+        Map<Long, Set<Long>> attached = new LinkedHashMap<>();
 
         for (SerialProductionOrder link : current) {
-            if (link.getSerial() != null) {
-                attached.add(link.getSerial().getId());
+            if (link.getSerial() == null) {
+                continue;
+            }
+
+            Long serialId = link.getSerial().getId();
+            Long operationId = link.getOperation() == null
+                    ? null
+                    : link.getOperation().getId();
+
+            Set<Long> operations = attached.computeIfAbsent(
+                    serialId, key -> new LinkedHashSet<>()
+            );
+
+            if (operationId != null) {
+                operations.add(operationId);
             }
         }
 
+        Long wantedOperationId = operation == null
+                ? null
+                : operation.getId();
+
         for (Long serialId : wanted) {
 
-            if (attached.contains(serialId)) {
+            Set<Long> operations = attached.get(serialId);
+
+            if (operations != null
+                    && (wantedOperationId == null
+                            ? !operations.isEmpty()
+                            : operations.contains(wantedOperationId))) {
                 continue;
             }
 

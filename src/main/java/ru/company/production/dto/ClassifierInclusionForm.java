@@ -23,5 +23,17 @@ public class ClassifierInclusionForm {
      */
     private BigDecimal maxQuantity;
 
+    /*
+     * Количество брать из наименования изделия (V130): число ячеек
+     * задаёт текст заказа, а не справочник. Фраза и разделитель
+     * описывают, где в наименовании лежит перечисление
+     * («расстояние до точек измерения» и «;»).
+     */
+    private boolean quantityFromName;
+
+    private String namePhrase;
+
+    private String nameSeparator;
+
     private MeasurementUnit unit;
 }

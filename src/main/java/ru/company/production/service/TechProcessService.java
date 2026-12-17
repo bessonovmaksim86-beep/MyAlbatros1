@@ -13,10 +13,12 @@ import ru.company.production.entity.ControlParam;
 import ru.company.production.entity.ControlParamType;
 import ru.company.production.entity.ControlParamValue;
 import ru.company.production.entity.Operation;
+import ru.company.production.entity.OperationTypeCode;
 import ru.company.production.entity.ProductClassifier;
 import ru.company.production.entity.ProductType;
 import ru.company.production.entity.TechProcess;
 import ru.company.production.entity.TechProcessClassifier;
+import ru.company.production.entity.TechProcessKittingGroup;
 import ru.company.production.entity.TechProcessOperation;
 import ru.company.production.entity.TechProcessOperationControlParam;
 import ru.company.production.entity.WorkPlace;
@@ -57,6 +59,13 @@ public class TechProcessService {
      * для перевода длительности маршрута в рабочие дни.
      */
     private static final int WORKDAY_HOURS = 8;
+
+    /*
+     * Число слотов групп комплектования: 1..10. Ограничение
+     * держат и в форме, и в проверках сервиса — слот вне диапазона
+     * означал бы группу, которую не выбрать в выпадающем списке.
+     */
+    private static final int KITTING_GROUP_SLOTS = 10;
 
     private final TechProcessRepository techProcessRepository;
     private final TechProcessClassifierRepository linkRepository;
@@ -389,6 +398,7 @@ public class TechProcessService {
             row.setMachineHours(node.getMachineHours());
             row.setDailyLimit(node.getDailyLimit());
             row.setNote(node.getNote());
+            row.setKittingGroupSlot(node.getKittingGroupSlot());
 
             /*
              * Операция может быть привязана к нескольким рабочим
@@ -458,7 +468,49 @@ public class TechProcessService {
             form.getOperations().add(row);
         }
 
+        fillKittingGroups(form, process);
+
         return form;
+    }
+
+    /**
+     * Группы комплектования в форму: по строке на каждый слот
+     * 1..10, названия подставляются из сохранённых.
+     *
+     * Пустые слоты не выбрасывают: номер слота — это то, что
+     * технолог выбирает в выпадающем списке операции, и список
+     * обязан быть одинаковым и у операции, и у полей внизу формы.
+     */
+    private void fillKittingGroups(
+            TechProcessForm form,
+            TechProcess process
+    ) {
+        Map<Integer, TechProcessKittingGroup> saved = new HashMap<>();
+
+        for (TechProcessKittingGroup group : process.getKittingGroups()) {
+            saved.put(group.getSlot(), group);
+        }
+
+        List<TechProcessForm.KittingGroupForm> rows = new ArrayList<>();
+
+        for (int slot = 1; slot <= KITTING_GROUP_SLOTS; slot++) {
+            TechProcessForm.KittingGroupForm row =
+                    new TechProcessForm.KittingGroupForm();
+
+            row.setSlot(slot);
+
+            TechProcessKittingGroup group = saved.get(slot);
+
+            if (group != null) {
+                row.setName(group.getName());
+                row.setItemName(group.getItemName());
+            }
+
+            rows.add(row);
+        }
+
+        form.setKittingGroups(rows);
+        form.setMainSensorGroupSlot(process.getMainSensorGroupSlot());
     }
 
     @Transactional
@@ -495,6 +547,7 @@ public class TechProcessService {
         }
 
         process.clearOperations();
+        process.clearKittingGroups();
         techProcessRepository.flush();
 
         apply(form, process);
@@ -1450,6 +1503,7 @@ public class TechProcessService {
             node.setMachineHours(row.getMachineHours());
             node.setDailyLimit(row.getDailyLimit());
             node.setNote(trim(row.getNote()));
+            node.setKittingGroupSlot(normalizeKittingSlot(row, node));
 
             applyWorkPlaces(
                     node,
@@ -1513,12 +1567,151 @@ public class TechProcessService {
          *    состав системы, обязательна операция «Получение прибора
          *    для системы».
          */
+        applyKittingGroups(form, process, nodes);
+
         validateKittingReceiptPairs(nodes);
         validateReceivingAtEnd(nodes);
         validateDeviceReceiptForSystem(nodes, classifier);
     }
 
-    /*
+    /**
+     * Слот группы комплектования строки формы.
+     *
+     * Слот ставят только комплектовочной операции. Прочим видам
+     * операций (включая «Получение комплектации») группы не нужны,
+     * и в маршрут слот не записывается.
+     */
+    private Integer normalizeKittingSlot(
+            TechProcessForm.TechProcessOperationForm row,
+            TechProcessOperation node
+    ) {
+        Operation operation = node.getOperation();
+
+        String typeCode = operation.getOperationType().getCode();
+
+        if (!isKittingType(typeCode)) {
+            return null;
+        }
+
+        Integer slot = row.getKittingGroupSlot();
+
+        if (slot == null) {
+            throw new IllegalArgumentException(
+                    "Выберите группу комплектования для операции «"
+                            + operation.getOperationName().getName()
+                            + "»."
+            );
+        }
+
+        if (slot < 1 || slot > KITTING_GROUP_SLOTS) {
+            throw new IllegalArgumentException(
+                    "Номер группы комплектования — от 1 до "
+                            + KITTING_GROUP_SLOTS
+                            + " (операция «"
+                            + operation.getOperationName().getName()
+                            + "\")."
+            );
+        }
+
+        return slot;
+    }
+
+    /**
+     * Сохраняет группы комплектования маршрута.
+     *
+     * Группы нужны только комплектовочным операциям: группа
+     * существует для слота, занятого такой операцией. Слоты без
+     * комплектовочной операции не сохраняются.
+     */
+    private void applyKittingGroups(
+            TechProcessForm form,
+            TechProcess process,
+            List<TechProcessOperation> nodes
+    ) {
+        Map<Integer, TechProcessForm.KittingGroupForm> submitted =
+                new HashMap<>();
+
+        if (form.getKittingGroups() != null) {
+            for (TechProcessForm.KittingGroupForm row
+                    : form.getKittingGroups()) {
+
+                if (row.getSlot() == null) {
+                    continue;
+                }
+
+                submitted.put(row.getSlot(), row);
+            }
+        }
+
+        Set<Integer> used = new HashSet<>();
+
+        for (TechProcessOperation node : nodes) {
+            if (node.getKittingGroupSlot() != null) {
+                used.add(node.getKittingGroupSlot());
+            }
+        }
+
+        Map<Integer, TechProcessKittingGroup> saved = new HashMap<>();
+
+        for (TechProcessKittingGroup group : process.getKittingGroups()) {
+            saved.put(group.getSlot(), group);
+        }
+
+        List<TechProcessKittingGroup> result = new ArrayList<>();
+
+        for (int slot = 1; slot <= KITTING_GROUP_SLOTS; slot++) {
+            if (!used.contains(slot)) {
+                continue;
+            }
+
+            TechProcessForm.KittingGroupForm row = submitted.get(slot);
+
+            String name = row == null ? null : trim(row.getName());
+            String itemName = row == null ? null : trim(row.getItemName());
+
+            TechProcessKittingGroup group = saved.get(slot);
+
+            if (group == null) {
+                group = new TechProcessKittingGroup();
+                group.setSlot(slot);
+            }
+
+            group.setName(notBlank(name) ? name : null);
+            group.setItemName(notBlank(itemName) ? itemName : null);
+
+            result.add(group);
+        }
+
+        process.clearKittingGroups();
+
+        for (TechProcessKittingGroup group : result) {
+            process.addKittingGroup(group);
+        }
+
+        Integer main = form.getMainSensorGroupSlot();
+
+        /*
+         * Без комплектовочных операций и групп нет: отметка
+         * «основной датчик», оставшаяся от прошлой формы, не
+         * ошибки ради сбрасывается.
+         */
+        if (used.isEmpty()) {
+            main = null;
+        } else if (main != null
+                && (main < 1 || main > KITTING_GROUP_SLOTS
+                    || !used.contains(main))) {
+            throw new IllegalArgumentException(
+                    "Основной датчик: выберите группу из занятых "
+                            + "операциями (1.."
+                            + KITTING_GROUP_SLOTS
+                            + ")."
+            );
+        }
+
+        process.setMainSensorGroupSlot(main);
+    }
+
+    /**
      * Проверка: каждая комплектовочная операция имеет парную операцию
      * «Получение комплектации».
      */
@@ -1616,16 +1809,26 @@ public class TechProcessService {
      * Проверка: операция является комплектовочной.
      */
     private boolean isKittingOperation(TechProcessOperation node) {
-        String typeCode = node.getOperation()
+        return isKittingType(node.getOperation()
                 .getOperationType()
-                .getCode();
+                .getCode());
+    }
 
-        return "KITTING".equals(typeCode)
-                || "KITTING_CELL".equals(typeCode)
-                || "KITTING_SUBASSEMBLY".equals(typeCode)
-                || "KITTING_ZNP".equals(typeCode)
-                || "KITTING_DEFECT_CELLS".equals(typeCode)
-                || "KITTING_DEFECT_UNITS".equals(typeCode);
+    /**
+     * Вид операции — комплектовочный.
+     *
+     * Перечень берётся из OperationTypeCode.kittingCodes(), чтобы
+     * проверка маршрута и склад комплектования не разъезжались.
+     */
+    private boolean isKittingType(String typeCode) {
+        return typeCode != null
+                && OperationTypeCode.kittingCodes().stream()
+                .anyMatch(code -> code.name().equals(typeCode));
+    }
+
+    /** Строка заполнена, а не пуста или из одних пробелов. */
+    private static boolean notBlank(String value) {
+        return value != null && !value.isBlank();
     }
 
     /*

@@ -78,9 +78,10 @@ public class WarehouseKittingService {
         /** Склад комплектования собирает заказы-комплектующие (ЗНП). */
         ZNP(
                 "ASSEMBLY_WAREHOUSE",
-                "Комплектование ЗНП",
-                "Заказы-комплектующие склада комплектования: изделия, "
-                        + "которые нужно собрать из комплектации выпуска",
+                "Комплектование ячеек по ЗНП",
+                "Ячейки по заказам-комплектующим склада комплектования: "
+                        + "изделия, которые нужно собрать из комплектации "
+                        + "выпуска",
                 "kitting-znp",
                 "warehouse/kitting/znp",
                 "znp"
@@ -98,7 +99,7 @@ public class WarehouseKittingService {
         ),
 
         /**
-         * Комплектование без заказ-комплектующего: работа склада, под
+         * Комплектование деталей и материалов: работа склада, под
          * которую диспетчер заказа не поднимал.
          *
          * Раздел обязан существовать, потому что прежняя граница
@@ -115,13 +116,41 @@ public class WarehouseKittingService {
          */
         PLAIN(
                 "ASSEMBLY_WAREHOUSE",
-                "Комплектование без заказа",
-                "Операции комплектования склада, под которые "
-                        + "заказ-комплектующий ещё не поднят: проводятся "
-                        + "одним фактом, без внесения состава",
+                "Комплектование деталей и материалов",
+                "Комплектование деталей и материалов склада: работа, под "
+                        + "которую заказ-комплектующий ещё не поднят, — "
+                        + "проводится одним фактом, без внесения состава",
                 "kitting-plain",
                 "warehouse/kitting/plain",
                 "plain"
+        ),
+
+        /**
+         * Склад готовой продукции комплектует прибор под систему.
+         *
+         * Раздел существует только для маршрутов, в которых технолог
+         * поставил операцию получения прибора для системы
+         * ({@link OperationTypeCode#DEVICE_RECEIPT}): такая операция
+         * закреплена за складом готовой продукции, и её строка графика
+         * — отдельная работа склада. Нет операции в маршруте — нет и
+         * строки графика, поэтому задание на склад не попадает и
+         * раздел остаётся пустым: склад не выдумывает работу, которой
+         * техпроцесс не предусматривает.
+         *
+         * Разрез плоский, как у «Комплектования деталей и
+         * материалов»: прибор
+         * выдаётся по строке плана, а не набирается из состава по
+         * номерам, поэтому полей состава у раздела нет.
+         */
+        DEVICE(
+                "FINISHED_PRODUCT_WAREHOUS",
+                "Комплектование приборов",
+                "Получение прибора со склада готовой продукции в состав "
+                        + "системы: работа появляется, только если "
+                        + "в техпроцессе есть операция получения прибора",
+                "kitting-device",
+                "warehouse/kitting/device",
+                "device"
         );
 
         private final String unitCode;
@@ -143,6 +172,24 @@ public class WarehouseKittingService {
         public String param() {
             return param;
         }
+
+        /**
+         * Типы операций, из которых складывается работа этого раздела.
+         *
+         * Общий набор комплектования к складу готовой продукции не
+         * относится: прибор не набирают из комплектации выпуска, его
+         * выдаёт отдельная операция маршрута. Поэтому склад ГП берёт
+         * только получение прибора для системы, а остальные разделы —
+         * привычный набор комплектования.
+         *
+         * Признак живёт в разделе, а не в сервисе: два разреза одного
+         * склада и его счётчик обязаны отбирать одну и ту же работу.
+         */
+        public List<String> operationTypeCodes() {
+            return this == DEVICE
+                    ? List.of(OperationTypeCode.DEVICE_RECEIPT.name())
+                    : KITTING_TYPE_CODES;
+        }
     }
 
     /**
@@ -154,10 +201,13 @@ public class WarehouseKittingService {
      * обязан показать и те, и другие: выбор одного из них оставил бы
      * половину работы склада невидимой.
      */
-    private static final List<String> KITTING_TYPE_CODES = List.of(
-            OperationTypeCode.KIT_RECEIPT.name(),
-            OperationTypeCode.KITTING.name()
-    );
+    private static final List<String> KITTING_TYPE_CODES = java.util.stream.Stream
+            .concat(
+                    OperationTypeCode.kittingCodes().stream(),
+                    java.util.stream.Stream.of(OperationTypeCode.KIT_RECEIPT)
+            )
+            .map(Enum::name)
+            .toList();
 
     private final OrganizationUnitRepository organizationUnitRepository;
     private final WorkshopDistributionService distributionService;
@@ -214,19 +264,19 @@ public class WarehouseKittingService {
         return unitIds.isEmpty()
                 ? List.of()
                 : distributionService.findKittingOperations(
-                        unitIds, KITTING_TYPE_CODES
+                        unitIds, section.operationTypeCodes()
                 );
     }
 
     /**
-     * Операции комплектования без заказ-комплектующего.
+     * Операции комплектования деталей и материалов.
      *
      * Строки плана планировщик создаёт при планировании заказа
      * покупателя, а заказ-комплектующий диспетчер заводит позже и не
      * для каждой позиции. Пока заказа нет, кладовщик операцию не
-     * видел: в разделе «Комплектование ЗНП» она не появляется, потому
-     * что там отбор идёт по наличию привязки «серийник + операция →
-     * ЗНП».
+     * видел: в разделе «Комплектование ячеек по ЗНП» она не
+     * появляется, потому что там отбор идёт по наличию привязки
+     * «серийник + операция → ЗНП».
      *
      * Этот раздел показывает именно такие строки — без ЗНП. Состав
      * здесь неведом: вносить номер не в какой заказ, поэтому работа
@@ -238,31 +288,33 @@ public class WarehouseKittingService {
      */
     @Transactional(readOnly = true)
     public List<AssignedOperationView> findPlainOperations(Section section) {
-        return distributionService.groupKittingRows(plainRows(section));
+        return distributionService.groupKittingRows(
+                splitByZnp(section).withoutZnp()
+        );
     }
 
-    /*
-     * Строки комплектования раздела, под которые заказ-комплектующий
-     * ещё не поднят.
+    /**
+     * Строки комплектования склада, разрезанные по признаку «поднят
+     * заказ-комплектующий».
      *
-     * Один отбор на список и на счётчик меню: две границы одной
-     * половины разошлись бы, и кладовщик шёл бы по цифре, которая не
-     * сходится с тем, что он увидит на экране.
+     * Один отбор на оба разреза и на оба счётчика меню: границы
+     * разошлись бы, и кладовщик шёл бы по цифре, которая не сходится
+     * с тем, что он увидит на экране.
      */
-    private List<OrderScheduleRow> plainRows(Section section) {
+    private KittingRows splitByZnp(Section section) {
 
         List<Long> unitIds = unitIds(section);
 
         if (unitIds.isEmpty()) {
-            return List.of();
+            return new KittingRows(List.of(), List.of());
         }
 
         List<OrderScheduleRow> rows = distributionService.findKittingRows(
-                unitIds, KITTING_TYPE_CODES
+                unitIds, section.operationTypeCodes()
         );
 
         if (rows.isEmpty()) {
-            return List.of();
+            return new KittingRows(List.of(), List.of());
         }
 
         /*
@@ -296,10 +348,12 @@ public class WarehouseKittingService {
 
         /*
          * Строки без привязки: у строки без серийника или без заказа
-         * привязки быть не может, поэтому она остаётся в разделе —
-         * это и есть работа, поднятая планированием, но не заказом.
+         * привязки быть не может, поэтому она остаётся в разделе
+         * «деталей и материалов» — это и есть работа, поднятая
+         * планированием, но не заказом.
          */
-        List<OrderScheduleRow> plain = new ArrayList<>();
+        List<OrderScheduleRow> withZnp = new ArrayList<>();
+        List<OrderScheduleRow> withoutZnp = new ArrayList<>();
 
         for (OrderScheduleRow row : rows) {
 
@@ -310,23 +364,33 @@ public class WarehouseKittingService {
             ProductionOrderSerialProjection serial =
                     serials.get(row.getId());
 
-            if (serial == null || serial.getSerialId() == null) {
-                plain.add(row);
+            if (serial == null || serial.getSerialId() == null
+                    || !znpKeys.contains(
+                            pairKey(serial.getSerialId(),
+                                    row.getOperation().getId()))) {
+                withoutZnp.add(row);
                 continue;
             }
 
-            if (!znpKeys.contains(
-                    pairKey(serial.getSerialId(),
-                            row.getOperation().getId()))) {
-                plain.add(row);
-            }
+            withZnp.add(row);
         }
 
-        return plain;
+        return new KittingRows(withZnp, withoutZnp);
     }
 
     /**
-     * Комплектование ЗНП разрезом «изделие → его операции».
+     * Строки склада, под которые заказ-комплектующий поднят и не
+     * поднят. Обе половины держатся вместе: разделы и их счётчики
+     * обязаны делить один и тот же объём работы.
+     */
+    private record KittingRows(
+            List<OrderScheduleRow> withZnp,
+            List<OrderScheduleRow> withoutZnp
+    ) {
+    }
+
+    /**
+     * Комплектование ячеек по ЗНП разрезом «изделие → его операции».
      *
      * Плоский список операций заставлял кладовщика собирать картину
      * изделия из строк разных групп: серийный номер повторялся в
@@ -354,7 +418,7 @@ public class WarehouseKittingService {
         }
 
         List<OrderScheduleRow> rows = distributionService.findKittingRows(
-                unitIds, KITTING_TYPE_CODES
+                unitIds, section.operationTypeCodes()
         );
 
         if (rows.isEmpty()) {
@@ -395,7 +459,7 @@ public class WarehouseKittingService {
          * Активные заказы-комплектующие: ключ пары «серийник +
          * операция», тот же, что в карточке выпуска.
          */
-        Map<String, String> znpByPair = new HashMap<>();
+        Map<String, KittingZnpLinkView> znpByPair = new HashMap<>();
         Set<String> znpNumbers = new LinkedHashSet<>();
 
         for (KittingZnpLinkView link
@@ -404,9 +468,26 @@ public class WarehouseKittingService {
 
             znpByPair.put(
                     pairKey(link.getSerialId(), link.getOperationId()),
-                    link.getZnpNumber()
+                    link
             );
             znpNumbers.add(link.getZnpNumber());
+        }
+
+        /*
+         * Классификатор изделия-носителя: по нему ищется состав
+         * (classifier_inclusion), задающий предел ячеек. Один запрос
+         * на весь список — иначе каждая строка ходила бы в реестр
+         * изделий отдельно.
+         */
+        Map<Long, Long> carrierClassifiers = new HashMap<>();
+
+        for (ProductSerial carrier : serialRepository.findAllById(serialIds)) {
+            if (carrier.getProductClassifier() != null) {
+                carrierClassifiers.put(
+                        carrier.getId(),
+                        carrier.getProductClassifier().getId()
+                );
+            }
         }
 
         /*
@@ -457,14 +538,16 @@ public class WarehouseKittingService {
                 continue;
             }
 
-            String znpNumber = znpByPair.get(
+            KittingZnpLinkView link = znpByPair.get(
                     pairKey(serial.getSerialId(),
                             row.getOperation().getId())
             );
 
-            if (znpNumber == null) {
+            if (link == null) {
                 continue;
             }
+
+            String znpNumber = link.getZnpNumber();
 
             boolean completed = row.getCompletedAt() != null;
             String blocker = blockers.get(row.getId());
@@ -483,6 +566,25 @@ public class WarehouseKittingService {
             List<ProductClassifier> cellKinds = kindsByToken.computeIfAbsent(
                     designation,
                     this::findCellKinds
+            );
+
+            String displayName = serial.getDisplayName() != null
+                    ? serial.getDisplayName()
+                    : serialService.itemNameOf(row, itemNames);
+
+            /*
+             * Сколько ячеек требует наименование изделия (V130).
+             *
+             * Число задаёт не справочник, а текст заказа: у ДТМ3-10
+             * перечислены расстояния до точек измерения, и ячеек
+             * столько, сколько элементов в перечислении. Ноль —
+             * настройки нет или наименование её не содержит: тогда
+             * работает привычная граница состава.
+             */
+            Long requiredCells = nameRequired(
+                    carrierClassifiers.get(serial.getSerialId()),
+                    cellKinds,
+                    displayName
             );
 
             bySerial
@@ -506,16 +608,13 @@ public class WarehouseKittingService {
                             cellKinds.stream()
                                     .map(ProductClassifier::getDisplayName)
                                     .toList(),
-                            designation
+                            designation,
+                            requiredCells
                     ));
 
             numbers.putIfAbsent(
                     serial.getSerialId(), serial.getFullNumber()
             );
-
-            String displayName = serial.getDisplayName() != null
-                    ? serial.getDisplayName()
-                    : serialService.itemNameOf(row, itemNames);
 
             names.putIfAbsent(serial.getSerialId(), displayName);
         }
@@ -723,6 +822,35 @@ public class WarehouseKittingService {
                         + operationNameOf(row.getOperation())
                         + "»: склад принимает " + namesOf(kinds)
                         + " — проверьте состав заказа";
+            }
+        }
+
+        /*
+         * Количество из наименования изделия (V130).
+         *
+         * У многоточечного датчика число ячеек задаёт текст заказа:
+         * «…расстояние до точек измерения: 0,8; 1,8; …». Операция не
+         * проводится, пока в заказ не вошло ровно столько номеров:
+         * иначе работа закроется с недобором, а что именно не положили
+         * — после закрытия не восстановить.
+         */
+        Long required = nameLimitOf(row, order, kinds);
+
+        if (required != null) {
+
+            long counted = attached.stream()
+                    .map(SerialProductionOrder::getSerial)
+                    .filter(cell -> cell != null
+                            && cell.getProductClassifier() != null
+                            && allowedIds.contains(
+                                    cell.getProductClassifier().getId()))
+                    .count();
+
+            if (counted < required) {
+                return "Операция «" + operationNameOf(row.getOperation())
+                        + "» ждёт " + required + " яч. по наименованию изделия: "
+                        + "в заказ «" + order.getNumber() + "» вошло "
+                        + counted + " — внесите остальные номера";
             }
         }
 
@@ -957,6 +1085,25 @@ public class WarehouseKittingService {
 
         Long limit = cellLimitOf(order, cell);
 
+        /*
+         * Количество из наименования изделия (V130) — тоже предел, и
+         * более тесный: у многоточечного датчика число ячеек задаёт
+         * текст заказа («…расстояние до точек измерения: 0,8; …»), и
+         * внести больше, чем там перечислено, нельзя. Меньшее из двух
+         * значений и становится границей.
+         */
+        Long nameLimit = nameLimitOf(
+                row,
+                order,
+                kinds.isEmpty() && cell.getProductClassifier() != null
+                        ? List.of(cell.getProductClassifier())
+                        : kinds
+        );
+
+        if (nameLimit != null && (limit == null || nameLimit < limit)) {
+            limit = nameLimit;
+        }
+
         if (limit != null && already >= limit) {
             return KittingResult.rejected(
                     "В заказ «" + order.getNumber() + "» допущено " + limit
@@ -1174,6 +1321,121 @@ public class WarehouseKittingService {
     }
 
     /**
+     * Сколько ячеек требует наименование изделия-носителя.
+     *
+     * У многоточечных датчиков число ячеек задаёт текст заказа:
+     * «Измеритель температуры многоточечный ДТМ3-10-1-16,00-…
+     * (расстояние до точек измерения: 0,8; 1,8; …; 15,8)» — ячеек
+     * столько, сколько элементов в перечислении. Технолог помечает
+     * такую позицию состава галочкой и указывает фразу и разделитель
+     * (V130), а сервис считает элементы.
+     *
+     * Из нескольких записей справочника берётся наибольшее число:
+     * требование «внести столько ячеек» сильнее, и занизить его
+     * значило бы закрыть операцию с недобором. Ноль означает, что
+     * настройки нет или фразы в наименовании не оказалось, — тогда
+     * работает привычная граница состава.
+     *
+     * @param carrierClassifierId классификатор изделия-носителя
+     * @param cellKinds           виды ячеек, допускаемые операцией
+     * @param displayName         наименование изделия позиции заказа
+     */
+    private Long nameRequired(Long carrierClassifierId,
+                              List<ProductClassifier> cellKinds,
+                              String displayName) {
+
+        if (carrierClassifierId == null
+                || cellKinds == null || cellKinds.isEmpty()
+                || displayName == null || displayName.isBlank()) {
+            return null;
+        }
+
+        Long required = null;
+
+        for (ProductClassifier cellKind : cellKinds) {
+
+            for (ClassifierInclusion inclusion
+                    : inclusionRepository.findByOwnerAndTarget(
+                            carrierClassifierId, cellKind.getId())) {
+
+                if (!inclusion.isQuantityFromName()) {
+                    continue;
+                }
+
+                long counted = NameQuantityParser.count(
+                        displayName,
+                        inclusion.getNamePhrase(),
+                        inclusion.getNameSeparator()
+                );
+
+                if (counted > 0 && (required == null || counted > required)) {
+                    required = counted;
+                }
+            }
+        }
+
+        return required;
+    }
+
+    /**
+     * Сколько ячеек этого вида требует наименование изделия-носителя.
+     *
+     * Отличие от {@link #nameRequired}: здесь вид ячейки уже известен
+     * (кладовщик вносит конкретный номер), поэтому перебираются только
+     * допущенные операцией виды. Наименование берётся из позиции
+     * заказа покупателя — той же, чей текст печатает 1С.
+     *
+     * @return null, если настройки нет или наименование её не содержит
+     */
+    private Long nameLimitOf(OrderScheduleRow row,
+                             ProductionOrder order,
+                             List<ProductClassifier> cellKinds) {
+
+        if (cellKinds == null || cellKinds.isEmpty()) {
+            return null;
+        }
+
+        String displayName = serialService.itemNameOf(
+                row, serialService.resolveItemNames(List.of(row))
+        );
+
+        if (displayName == null || displayName.isBlank()) {
+            return null;
+        }
+
+        Long required = null;
+
+        for (Long carrierId
+                : itemRepository.findCarrierClassifierIdsOfZnp(order.getId())) {
+
+            for (ProductClassifier cellKind : cellKinds) {
+
+                for (ClassifierInclusion inclusion
+                        : inclusionRepository.findByOwnerAndTarget(
+                                carrierId, cellKind.getId())) {
+
+                    if (!inclusion.isQuantityFromName()) {
+                        continue;
+                    }
+
+                    long counted = NameQuantityParser.count(
+                            displayName,
+                            inclusion.getNamePhrase(),
+                            inclusion.getNameSeparator()
+                    );
+
+                    if (counted > 0
+                            && (required == null || counted > required)) {
+                        required = counted;
+                    }
+                }
+            }
+        }
+
+        return required;
+    }
+
+    /**
      * Размер комплектования по плану — сколько экземпляров операции
      * заказано.
      *
@@ -1213,89 +1475,53 @@ public class WarehouseKittingService {
     }
 
     /**
-     * Незакрытые операции комплектования раздела — для счётчика меню.
-     */
-    @Transactional(readOnly = true)
-    public long countOperations(Section section) {
-        List<Long> unitIds = unitIds(section);
-
-        return unitIds.isEmpty()
-                ? 0L
-                : distributionService.countKittingOperations(
-                        unitIds, KITTING_TYPE_CODES
-                );
-    }
-
-    /**
-     * Незакрытые операции комплектования без заказ-комплектующего —
-     * для счётчика меню.
+     * Счётчики разделов комплектования — для бокового меню.
      *
-     * Считается запросом, а не размером списка: меню рисуется на
-     * каждой странице модуля, а подбор серийников и экземпляров
-     * ради одной цифры стоил бы десятков запросов. Граница — та же,
-     * что у {@link #findPlainOperations}: строки, под которые
-     * диспетчер ещё не поднял заказ-комплектующий.
+     * Считаются тем же отбором, что и списки разделов, и одним
+     * проходом на склад. Прежняя граница — «все строки плана склада» —
+     * завышала цифру заказа, по которому заказ-комплектующий ещё не
+     * поднят: планировщик создаёт такие строки при планировании
+     * заказа покупателя, и счётчик показывал кладовщику работу,
+     * которой у его склада пока нет.
      */
     @Transactional(readOnly = true)
-    public long countPlainOperations(Section section) {
-        List<OrderScheduleRow> plain = plainRows(section);
-
-        if (plain.isEmpty()) {
-            return 0L;
-        }
+    public KittingCounts countSections() {
 
         /*
-         * Собираю серийники строк и читаю ЗНП-связи — та же
-         * логика, что в списке, но без группировки: нужно только
-         * число строк, которые пройдут отсев.
+         * «Комплектование ячеек по ЗНП» и «Комплектование деталей и
+         * материалов» делят строки одного склада пополам, поэтому
+         * отбор у них один; склад полуфабрикатов и склад готовой
+         * продукции считаются отдельно.
          */
-        Map<Long, ProductionOrderSerialProjection> serials =
-                serialService.resolve(plain);
+        KittingRows assembly = splitByZnp(Section.ZNP);
+        KittingRows semi = splitByZnp(Section.SEMI_FINISHED);
+        KittingRows device = splitByZnp(Section.DEVICE);
 
-        Set<Long> serialIds = new LinkedHashSet<>();
+        /*
+         * Склад готовой продукции считает все свои строки, а не
+         * только те, под которые заказ-комплектующий не поднят:
+         * список раздела берёт операции целиком (findOperations), и
+         * счётчик обязан показывать ту же цифру. Поднятый заказ на
+         * получение прибора работу не отменяет, а уточняет.
+         */
+        long deviceCount = device.withZnp().size()
+                + device.withoutZnp().size();
 
-        for (ProductionOrderSerialProjection serial : serials.values()) {
-            if (serial != null && serial.getSerialId() != null) {
-                serialIds.add(serial.getSerialId());
-            }
-        }
+        return new KittingCounts(
+                assembly.withZnp().size(),
+                semi.withZnp().size(),
+                assembly.withoutZnp().size(),
+                deviceCount
+        );
+    }
 
-        Set<String> znpKeys = new LinkedHashSet<>();
-
-        if (!serialIds.isEmpty()) {
-            for (KittingZnpLinkView link
-                    : serialProductionOrderRepository
-                            .findZnpLinksBySerialIds(serialIds)) {
-
-                znpKeys.add(pairKey(
-                        link.getSerialId(), link.getOperationId()
-                ));
-            }
-        }
-
-        long count = 0L;
-
-        for (OrderScheduleRow row : plain) {
-            if (row.getOperation() == null) {
-                continue;
-            }
-
-            ProductionOrderSerialProjection serial =
-                    serials.get(row.getId());
-
-            if (serial == null || serial.getSerialId() == null) {
-                count++;
-                continue;
-            }
-
-            if (!znpKeys.contains(
-                    pairKey(serial.getSerialId(),
-                            row.getOperation().getId()))) {
-                count++;
-            }
-        }
-
-        return count;
+    /** Число работ каждого раздела комплектования. */
+    public record KittingCounts(
+            long znp,
+            long semiFinished,
+            long plain,
+            long device
+    ) {
     }
 
     /** Раздел по параметру адреса; неизвестное значение — ЗНП. */

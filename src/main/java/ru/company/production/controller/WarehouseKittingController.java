@@ -147,6 +147,32 @@ public class WarehouseKittingController {
     }
 
     /**
+     * Комплектование приборов — работы склада готовой продукции.
+     *
+     * Раздел показывает операцию получения прибора для системы, если
+     * технолог поставил её в маршрут: строка графика появляется вместе
+     * с планированием, и без операции на складе просто нечего
+     * комплектовать. Список плоский: прибор выдают по строке плана, а
+     * не набирают из состава по номерам.
+     */
+    @GetMapping({"/kitting-device", "/kitting-device/"})
+    public String device(Model model) {
+        WarehouseKittingService.Section section =
+                WarehouseKittingService.Section.DEVICE;
+
+        List<AssignedOperationView> operations =
+                kittingService.findOperations(section);
+
+        addSectionAttributes(section, model);
+
+        model.addAttribute("operations", operations);
+
+        model.addAttribute("instanceCount", countInstances(operations));
+
+        return section.getView();
+    }
+
+    /**
      * Проведение экземпляра операции комплектования.
      *
      * Проводится экземпляр, а не группа: позиция на десять изделий
@@ -220,6 +246,14 @@ public class WarehouseKittingController {
              * подразделения проверяется внутри сервиса.
              */
             closureService.onRowCompleted(rowId);
+
+            /*
+             * Закрытие ЗНП по комплектованиям: заказ закрывается,
+             * когда проведены все входящие в него комплектования, а
+             * не первое из них. Вызов безопасен для любой проведённой
+             * строки — внутри проверяются заказ и остаток работ.
+             */
+            closureService.onKittingRowCompleted(rowId);
 
             redirectAttributes.addFlashAttribute(
                     "successMessage",

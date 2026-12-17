@@ -65,6 +65,7 @@ public class ProductionOrderListEnrichmentService {
             List<ProductionOrderListItemView> releases,
             Map<Long, String> productDisplaysByOrder,
             Map<Long, String> rolesByOrder,
+            Map<Long, String> znpNumbersByOrder,
             Map<Long, LocalDate> planEndDatesByOrder
     ) {
 
@@ -78,7 +79,7 @@ public class ProductionOrderListEnrichmentService {
                 List<ProductionOrderListItemView> releases) {
 
             this(rows, serialsByOrder, releases,
-                    Map.of(), Map.of(), Map.of());
+                    Map.of(), Map.of(), Map.of(), Map.of());
         }
     }
 
@@ -150,11 +151,13 @@ public class ProductionOrderListEnrichmentService {
 
         Map<Long, String> productDisplaysByOrder = new LinkedHashMap<>();
         Map<Long, String> rolesByOrder = new LinkedHashMap<>();
+        Map<Long, String> znpNumbersByOrder = new LinkedHashMap<>();
 
         importViews(
                 filtered,
                 productDisplaysByOrder,
-                rolesByOrder
+                rolesByOrder,
+                znpNumbersByOrder
         );
 
         return new Enriched(
@@ -163,6 +166,7 @@ public class ProductionOrderListEnrichmentService {
                 releases,
                 productDisplaysByOrder,
                 rolesByOrder,
+                znpNumbersByOrder,
                 planEndDates(filtered)
         );
     }
@@ -184,7 +188,8 @@ public class ProductionOrderListEnrichmentService {
     private void importViews(
             List<ProductionOrderListItemView> rows,
             Map<Long, String> productDisplaysByOrder,
-            Map<Long, String> rolesByOrder) {
+            Map<Long, String> rolesByOrder,
+            Map<Long, String> znpNumbersByOrder) {
 
         Set<Long> orderIds = new LinkedHashSet<>();
 
@@ -212,6 +217,18 @@ public class ProductionOrderListEnrichmentService {
                     order.getId(),
                     ZnpImportService.productDisplay(node)
             );
+
+            /*
+             * Номер ЗНП из выгрузки 1С: дерево показывает его рядом
+             * с номером заказа на производство, чтобы диспетчер видел
+             * оба обозначения.
+             */
+            if (node.getOrderNumber() != null
+                    && !node.getOrderNumber().isBlank()) {
+                znpNumbersByOrder.put(
+                        order.getId(), node.getOrderNumber()
+                );
+            }
 
             ZnpImportProductMatcher.ProductMatch match =
                     znpImportProductMatcher.match(

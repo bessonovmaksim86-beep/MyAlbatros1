@@ -198,8 +198,12 @@ public interface ProductSerialRepository
             left join fetch serial.productClassifier classifier
             left join fetch classifier.sensorCatalog
             where serial.customerOrderItem.id = :customerOrderItemId
-              and (serial.issuedProductionOrder is null
-                   or serial.issuedProductionOrder.active = false)
+              and not exists (
+                      select holder.id
+                      from ProductionOrder holder
+                      where holder.id = serial.issuedProductionOrder.id
+                        and holder.active = true
+                  )
               and not exists (
                       select link.id
                       from SerialProductionOrder link
@@ -240,8 +244,12 @@ public interface ProductSerialRepository
             left join fetch classifier.sensorCatalog
             left join fetch serial.customerOrderItem customerItem
             where customerItem.customerOrder.id = :customerOrderId
-              and (serial.issuedProductionOrder is null
-                   or serial.issuedProductionOrder.active = false)
+              and not exists (
+                      select holder.id
+                      from ProductionOrder holder
+                      where holder.id = serial.issuedProductionOrder.id
+                        and holder.active = true
+                  )
               and not exists (
                       select link.id
                       from SerialProductionOrder link
@@ -272,8 +280,12 @@ public interface ProductSerialRepository
             left join fetch serial.customerOrderItem customerItem
             where customerItem.customerOrder.id = :customerOrderId
               and serial.productType in :productTypes
-              and (serial.issuedProductionOrder is null
-                   or serial.issuedProductionOrder.active = false)
+              and not exists (
+                      select holder.id
+                      from ProductionOrder holder
+                      where holder.id = serial.issuedProductionOrder.id
+                        and holder.active = true
+                  )
               and not exists (
                       select link.id
                       from SerialProductionOrder link
@@ -302,8 +314,12 @@ public interface ProductSerialRepository
             left join fetch serial.productClassifier classifier
             left join fetch classifier.sensorCatalog
             where serial.customerOrderItem.customerOrder.id = :customerOrderId
-              and (serial.issuedProductionOrder is null
-                   or serial.issuedProductionOrder.active = false)
+              and not exists (
+                      select holder.id
+                      from ProductionOrder holder
+                      where holder.id = serial.issuedProductionOrder.id
+                        and holder.active = true
+                  )
             order by serial.productClassifier.id asc, serial.serial asc
             """)
     List<ProductSerial> findFreeDetailsByCustomerOrderId(
@@ -832,6 +848,17 @@ public interface ProductSerialRepository
      * Отбор идёт по классификатору изделия, по роду датчика и —
      * если в дереве есть система — по классификатору системы.
      *
+     * Номер не держат и снятые с работы, и отменённые заказы: их
+     * удаление обязано вернуть номер в резерв, иначе отвязанная пара
+     * оставалась бы занятой навсегда, а счётчик свободных пар не
+     * возвращался бы к прежнему числу.
+     *
+     * Держатель номера ищется подчинённым запросом, а не через
+     * «issuedProductionOrder is null or issuedProductionOrder.active
+     * = false»: путь к связи внутри {@code or} Hibernate разворачивает
+     * в соединение, и проверка «не выпущен» перестаёт находить
+     * свободные номера — отбор отдавал бы пустой список.
+     *
      * Классификатор, позиция и заказ подтянуты fetch-join'ами:
      * страница привязки печатает полный номер изделия
      * (getFullNumber()), а open-in-view выключен.
@@ -844,13 +871,22 @@ public interface ProductSerialRepository
             left join fetch serial.customerOrderItem item
             left join fetch item.customerOrder customerOrder
             where serial.customerOrderItem is not null
-              and (serial.issuedProductionOrder is null
-                   or serial.issuedProductionOrder.active = false)
+              and not exists (
+                    select holder.id
+                    from ProductionOrder holder
+                    where holder.id = serial.issuedProductionOrder.id
+                      and holder.active = true
+                      and holder.status <>
+                          ru.company.production.entity.ProductionOrderStatus.CANCELLED
+                  )
               and not exists (
                     select link.id
                     from SerialProductionOrder link
+                    join link.productionOrder linkOrder
                     where link.serial = serial
-                      and link.productionOrder.active = true
+                      and linkOrder.active = true
+                      and linkOrder.status <>
+                          ru.company.production.entity.ProductionOrderStatus.CANCELLED
                   )
               and (
                     serial.productClassifier.id = :classifierId

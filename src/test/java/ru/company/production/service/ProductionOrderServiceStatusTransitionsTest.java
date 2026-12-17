@@ -41,6 +41,7 @@ class ProductionOrderServiceStatusTransitionsTest {
     @Mock private TechProcessRepository techProcessRepository;
     @Mock private TechProcessClassifierRepository techProcessClassifierRepository;
     @Mock private TechProcessOperationRepository techProcessOperationRepository;
+    @Mock private TechProcessKittingGroupRepository kittingGroupRepository;
     @Mock private OrderScheduleRowRepository orderScheduleRowRepository;
     @Mock private SerialProductionOrderRepository serialProductionOrderRepository;
     @Mock private SerialKittingService serialKittingService;
@@ -69,6 +70,7 @@ class ProductionOrderServiceStatusTransitionsTest {
                 techProcessRepository,
                 techProcessClassifierRepository,
                 techProcessOperationRepository,
+                kittingGroupRepository,
                 orderScheduleRowRepository,
                 orderSchedulingService,
                 serialKittingService,
@@ -209,19 +211,17 @@ class ProductionOrderServiceStatusTransitionsTest {
 
             /*
              * У корня привязанных серийников нет, у датчика — один.
-             * Из двух операций маршрута закрыта одна: второй ЗНП нет.
+             * Из двух групп маршрута закрыта одна: во второй ЗНП нет.
              */
             when(serialKittingService.findAttachedSerials(1L))
                     .thenReturn(List.of());
             when(serialKittingService.findAttachedSerials(2L))
                     .thenReturn(List.of(sensorSerial));
-            when(productSerialRepository.findById(288L))
-                    .thenReturn(Optional.of(sensorSerial));
             when(techProcessOperationRepository.findBasicProcessKittingByClassifier(
                     eq(1081L), anyList()))
                     .thenReturn(List.of(
-                            createKittingNode(500L),
-                            createKittingNode(501L)
+                            createKittingNode(500L, 1),
+                            createKittingNode(501L, 2)
                     ));
             when(serialProductionOrderRepository
                     .findCoveredOperationIdsBySerialId(288L))
@@ -262,13 +262,15 @@ class ProductionOrderServiceStatusTransitionsTest {
                     .thenReturn(List.of());
             when(serialKittingService.findAttachedSerials(2L))
                     .thenReturn(List.of(sensorSerial));
-            when(productSerialRepository.findById(288L))
-                    .thenReturn(Optional.of(sensorSerial));
+            /*
+             * Две группы маршрута, в каждой — по операции, и обе
+             * закрыты: номер ЗНП есть у каждой группы.
+             */
             when(techProcessOperationRepository.findBasicProcessKittingByClassifier(
                     eq(1081L), anyList()))
                     .thenReturn(List.of(
-                            createKittingNode(500L),
-                            createKittingNode(501L)
+                            createKittingNode(500L, 1),
+                            createKittingNode(501L, 2)
                     ));
             when(serialProductionOrderRepository
                     .findCoveredOperationIdsBySerialId(288L))
@@ -277,6 +279,52 @@ class ProductionOrderServiceStatusTransitionsTest {
             service.plan(1L);
 
             assertEquals(ProductionOrderStatus.IN_WORK, head.getStatus());
+        }
+
+        @Test
+        @DisplayName("plan: заказ из выгрузки получает состав выпуска")
+        void planIssuesReleaseOfImportedOrder() {
+
+            ProductionOrder order = createOrder(1L, ProductionOrderStatus.NEW);
+
+            ProductSerial serial = createSensorSerial(288L, 1081L);
+
+            /*
+             * Заказ, заведённый привязкой из выгрузки, проходит форму
+             * создания мимо: состав у него пустой, а график подписывает
+             * экземпляр номером из состава.
+             */
+            serial.setCustomerOrderItem(new CustomerOrderItem());
+
+            when(productionOrderRepository.findDetailedById(1L))
+                    .thenReturn(Optional.of(order));
+            when(productionOrderItemRepository.countByOrderId(1L))
+                    .thenReturn(0L);
+            when(productionOrderItemRepository.countWithoutZnpByOrderId(1L))
+                    .thenReturn(0L);
+            when(productionOrderRepository.findActiveChildren(1L))
+                    .thenReturn(List.of());
+            when(productSerialRepository.findByProductionOrderId(1L))
+                    .thenReturn(List.of(serial));
+            when(serialKittingService.findAttachedSerials(1L))
+                    .thenReturn(List.of());
+
+            service.plan(1L);
+
+            assertEquals(ProductionOrderStatus.IN_WORK, order.getStatus());
+
+            /*
+             * Номер ЗНП пишется на серийник: проверку «внесены ли все
+             * номера ЗНП» позиция выпуска проходит по этому полю, и
+             * позиция без номера заблокировала бы заказ навсегда.
+             */
+            assertEquals(order.getNumber(), serial.getZnpNumber());
+
+            verify(productionOrderItemRepository).save(argThat(
+                    (ProductionOrderItem item) -> item.getSerial() == serial
+                            && item.getPosition() == 1
+                            && item.getProductionOrder() == order
+            ));
         }
     }
 
@@ -674,12 +722,22 @@ class ProductionOrderServiceStatusTransitionsTest {
     /** Узел базового маршрута: комплектовочная операция изделия. */
     private TechProcessOperation createKittingNode(Long operationId) {
 
+        return createKittingNode(operationId, null);
+    }
+
+    /** Узел маршрута в группе комплектования: номер ЗНП ведётся по группе. */
+    private TechProcessOperation createKittingNode(
+            Long operationId,
+            Integer groupSlot
+    ) {
+
         Operation operation = new Operation();
         operation.setId(operationId);
 
         TechProcessOperation node = new TechProcessOperation();
         node.setId(operationId);
         node.setOperation(operation);
+        node.setKittingGroupSlot(groupSlot);
 
         return node;
     }

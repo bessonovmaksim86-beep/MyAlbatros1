@@ -330,7 +330,9 @@
                                              data-unit=${operation.organizationUnit != null
                                                 ? operation.organizationUnit.id : ''},
                                              data-type=${operation.operationType != null
-                                                ? operation.operationType.id : ''}"
+                                                ? operation.operationType.id : ''},
+                                             data-type-code=${operation.operationType != null
+                                                ? operation.operationType.code : ''}"
                                     th:selected="${row.operationId == operation.id}"
                                     th:text="${
                                         operation.operationName.name
@@ -342,6 +344,45 @@
                             </option>
 
                         </select>
+
+                        <!--
+                            Группа комплектования: появляется только
+                            у комплектовочной операции. Прочим видам,
+                            включая «Получение комплектации», группы
+                            не нужны. Цифра — слот, название группы
+                            заполняется в блоке групп под операциями.
+                        -->
+                        <div class="form-group"
+                             data-tp-kitting-slot-box
+                             hidden>
+
+                            <label>
+                                Группа комплектования
+                                <span class="required">*</span>
+                            </label>
+
+                            <select class="form-control"
+                                    data-tp-kitting-slot
+                                    data-tp-field="kittingGroupSlot">
+
+                                <option value="">
+                                    Выберите группу
+                                </option>
+
+                                <option th:each="slot : ${
+                                        #numbers.sequence(1, 10)}"
+                                        th:value="${slot}"
+                                        th:selected="${
+                                            row.kittingGroupSlot != null
+                                            and row.kittingGroupSlot == slot
+                                        }"
+                                        th:text="${'Группа № ' + slot}">
+                                    Группа
+                                </option>
+
+                            </select>
+
+                        </div>
 
                     </div>
 
@@ -741,7 +782,9 @@
                                              data-unit=${operation.organizationUnit != null
                                                 ? operation.organizationUnit.id : ''},
                                              data-type=${operation.operationType != null
-                                                ? operation.operationType.id : ''}"
+                                                ? operation.operationType.id : ''},
+                                             data-type-code=${operation.operationType != null
+                                                ? operation.operationType.code : ''}"
                                     th:text="${
                                         operation.operationName.name
                                         + (operation.organizationUnit != null
@@ -752,6 +795,38 @@
                             </option>
 
                         </select>
+
+                        <!--
+                            Группа комплектования: только для
+                            комплектовочной операции.
+                        -->
+                        <div class="form-group"
+                             data-tp-kitting-slot-box
+                             hidden>
+
+                            <label>
+                                Группа комплектования
+                                <span class="required">*</span>
+                            </label>
+
+                            <select class="form-control"
+                                    data-tp-kitting-slot
+                                    data-tp-field="kittingGroupSlot">
+
+                                <option value="">
+                                    Выберите группу
+                                </option>
+
+                                <option th:each="slot : ${
+                                        #numbers.sequence(1, 10)}"
+                                        th:value="${slot}"
+                                        th:text="${'Группа № ' + slot}">
+                                    Группа
+                                </option>
+
+                            </select>
+
+                        </div>
 
                     </div>
 
@@ -1061,6 +1136,100 @@
                   th:if="${#fields.hasErrors('operations')}"
                   th:errors="*{operations}">
             </span>
+
+        </div>
+
+    </section>
+
+    <!--
+        Группы комплектования: название группы и название изделия
+        для автоматической привязки к ЗНП. Показываются только те
+        слоты, которые заняты операциями маршрута; «Основной
+        датчик» — одна отметка на все группы.
+    -->
+    <section class="card"
+             data-tp-groups-card
+             hidden>
+
+        <div class="card-head">
+            <div>
+                <h2>Группы комплектования</h2>
+
+                <small>
+                    Название группы и название изделия для
+                    автоматической привязки к ЗНП
+                </small>
+            </div>
+        </div>
+
+        <div class="card-body">
+
+            <div class="tp-groups-box" data-tp-groups-box>
+
+                <div class="tp-group-row"
+                     th:each="group, groupState : *{kittingGroups}"
+                     data-tp-group-row
+                     th:attr="data-tp-group-slot=${group.slot}"
+                     hidden>
+
+                    <!--
+                        Номер слота группы приходит с формы скрытым полем:
+                        по нему сервис сопоставляет названия групп со
+                        слотами, которые заняли комплектовочные операции.
+                    -->
+                    <input type="hidden"
+                           th:field="*{kittingGroups[__${groupState.index}__].slot}">
+
+                    <div class="form-group">
+                        <label th:text="${'Группа № ' + group.slot}">
+                            Группа
+                        </label>
+
+                        <input type="text"
+                               class="form-control"
+                               maxlength="255"
+                               placeholder="Название группы"
+                               th:field="*{kittingGroups[__${groupState.index}__].name}">
+                    </div>
+
+                    <div class="form-group">
+                        <label>
+                            Название изделия
+                            <small>(для привязки к ЗНП)</small>
+                        </label>
+
+                        <input type="text"
+                               class="form-control"
+                               maxlength="255"
+                               placeholder="Название изделия в выгрузке 1С"
+                               th:field="*{kittingGroups[__${groupState.index}__].itemName}">
+                    </div>
+
+                    <div class="form-group tp-group-main">
+
+                        <label>
+                            <input type="radio"
+                                   th:field="*{mainSensorGroupSlot}"
+                                   th:value="${group.slot}">
+                            Основной датчик
+                        </label>
+
+                        <small>
+                            ЗНП этой группы включает головной датчик
+                        </small>
+
+                    </div>
+
+                </div>
+
+            </div>
+
+            <label class="tp-group-none">
+                <input type="radio"
+                       th:field="*{mainSensorGroupSlot}"
+                       value="">
+                Основной датчик не выбран
+            </label>
 
         </div>
 

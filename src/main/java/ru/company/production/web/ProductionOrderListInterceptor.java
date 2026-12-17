@@ -243,6 +243,20 @@ public class ProductionOrderListInterceptor implements HandlerInterceptor {
                             row.getId()));
             node.put("role",
                     displayOf(enriched.rolesByOrder(), row.getId()));
+
+            /*
+             * Название ЗНП из выгрузки 1С и наименование
+             * комплектовочной операции: дерево подхватывает их
+             * вместе с серийниками, чтобы диспетчер видел полную
+             * картину заказа.
+             */
+            node.put("znpNumber",
+                    displayOf(enriched.znpNumbersByOrder(), row.getId()));
+            node.put("operationName",
+                    row.getOperationName() == null
+                            || row.getOperationName().isBlank()
+                            ? "—"
+                            : row.getOperationName());
             node.put("orderDate", row.getFormattedOrderDate());
             node.put("customerOrderNumber", row.getCustomerOrderNumber());
             node.put("itemCount", row.getItemCount());

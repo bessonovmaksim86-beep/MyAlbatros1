@@ -48,6 +48,8 @@ import java.util.List;
  * @param attachedCellNumbers серийные номера ячеек, вошедших в ЗНП
  * @param expectedCellTypes наименования ячеек, допускаемых операцией
  * @param cellDesignation обозначение ячейки из наименования операции
+ * @param requiredCells   сколько ячеек требует наименование изделия
+ *                        (0 — количество из наименования не задано)
  */
 public record KittingZnpOperationRow(
         Long rowId,
@@ -61,7 +63,8 @@ public record KittingZnpOperationRow(
         boolean canComplete,
         List<String> attachedCellNumbers,
         List<String> expectedCellTypes,
-        String cellDesignation
+        String cellDesignation,
+        Long requiredCells
 ) {
 
     /**
@@ -82,7 +85,7 @@ public record KittingZnpOperationRow(
      */
     @Override
     public boolean canComplete() {
-        return canComplete && !awaitComposition();
+        return canComplete && !awaitComposition() && !awaitsNameQuantity();
     }
 
     private static final DateTimeFormatter RU_DATE =
@@ -137,11 +140,61 @@ public record KittingZnpOperationRow(
      *
      * Пустое значение — прочерк, если ячеек не было или их не
      * удалось прочитать: шаблон должен показывать прочерк, а не
-     * нуль, чтобы кладовщик не счёл это ошибкой.
+     * нуль, чтобы кладовщик не счёл это ошибкой. Если количество
+     * задано наименованием изделия, подпись показывает и требование:
+     * «Ячеек вошло: 3 из 16».
      */
     public String attachedLabel() {
         long count = attachedCount();
-        return count > 0 ? "Ячеек вошло: " + count : "—";
+
+        if (count <= 0) {
+            return "—";
+        }
+
+        return required() > 0
+                ? "Ячеек вошло: " + count + " из " + required()
+                : "Ячеек вошло: " + count;
+    }
+
+    /**
+     * Сколько ячеек требует наименование изделия.
+     *
+     * Ноль — настройка не задана (или фраза не нашлась в тексте
+     * заказа), и границей служит привычный состав.
+     */
+    public long required() {
+        return requiredCells == null ? 0L : requiredCells;
+    }
+
+    /** Количество задано наименованием изделия, а не справочником. */
+    public boolean requiresFromName() {
+        return required() > 0;
+    }
+
+    /**
+     * Подпись требования: «Нужно по наименованию: 16 яч.».
+     *
+     * Показывается в раскрытии рядом с полем ввода — кладовщик видит,
+     * сколько номеров обязан внести, ещё до первого сканирования.
+     */
+    public String requiredLabel() {
+        return requiresFromName()
+                ? "Нужно по наименованию: " + required() + " яч."
+                : "";
+    }
+
+    /**
+     * Работа ждёт добора состава до количества из наименования.
+     *
+     * Знак для колонки статуса: операция называет ячейку, количество
+     * задано текстом заказа, а вошло меньше. Без этой подписи строка
+     * показывала бы «В работе» и не объясняла, почему не проводится.
+     */
+    public boolean awaitsNameQuantity() {
+        return !completed
+                && !blocked
+                && requiresFromName()
+                && attachedCount() < required();
     }
 
     /**

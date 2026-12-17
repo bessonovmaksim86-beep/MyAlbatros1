@@ -2,6 +2,7 @@ package ru.company.production.repository;
 
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -269,6 +270,23 @@ public interface ProductionOrderRepository
     );
 
     /**
+     * Все дочерние заказы (ЗНП), включая снятые с работы.
+     *
+     * Нужны жёсткому удалению: ключ {@code parent_production_order_id}
+     * стоит с RESTRICT (V21), поэтому оставленный даже мягко удалённый
+     * ЗНП удержал бы удаление родительского заказа.
+     */
+    @Query("""
+            select ord
+            from ProductionOrder ord
+            where ord.parentProductionOrder.id = :parentId
+            order by ord.number
+            """)
+    List<ProductionOrder> findAllChildren(
+            @Param("parentId") Long parentId
+    );
+
+    /**
      * Дочерние заказы со справочниками — для блока карточки.
      *
      * Отдельный запрос, а не fetch-join в findActiveChildren: тот
@@ -349,18 +367,40 @@ public interface ProductionOrderRepository
      *
      * Нужен разделу «Очистка данных»: ключ заказа в этой таблице стоит
      * с ограничением (V16), поэтому оставленный выпуск не дал бы
-     * удалить заказ покупателя — предпросмотр обязан показать, что
-     * именно мешает, а не отказать без причины.
+     * удалить заказ покупателя — жёсткое удаление забирает входящие ЗНП
+     * вместе с заказом. Fetch join закрывает родителя: дерево обходится
+     * в памяти, а open-in-view выключен.
      */
     @Query("""
             select distinct ord
             from ProductionOrder ord
             left join fetch ord.customerOrder
+            left join fetch ord.parentProductionOrder
             where ord.customerOrder.id = :customerOrderId
             order by ord.number
             """)
     List<ProductionOrder> findAllByCustomerOrderId(
             @Param("customerOrderId") Long customerOrderId
+    );
+
+    /**
+     * Снимает связь «родитель» у удаляемых заказов.
+     *
+     * Нужен жёсткому удалению: ключ {@code parent_production_order_id}
+     * стоит с RESTRICT (V21), а MySQL не гарантирует порядок удаления
+     * строк внутри одного {@code DELETE ... IN (...)} — родитель и
+     * вложенный ЗНП уходят одним запросом и упёрлись бы друг в друга.
+     * Дерево сначала становится плоским, и удаление проходит одним
+     * запросом независимо от глубины вложенности.
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("""
+            update ProductionOrder ord
+            set ord.parentProductionOrder = null
+            where ord.id in :orderIds
+            """)
+    int detachParents(
+            @Param("orderIds") Collection<Long> orderIds
     );
 
     long countByActiveTrue();
