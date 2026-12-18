@@ -538,12 +538,15 @@ class ZnpImportServiceBreakdownTest {
         }
 
         /**
-         * Система и датчик сопоставляются по номеру изделия: номер без
-         * пары — не кандидат.
+         * Система и датчик сопоставляются по номеру изделия, но если
+         * номера не совпадают — заказ всё равно показывается: в нём
+         * есть и свободная система, и свободный датчик нужных
+         * классификаторов, и пара будет собрана на шаге выбора
+         * серийных номеров.
          */
         @Test
-        @DisplayName("заказ с номерами без пары отсекается")
-        void hidesOrderWithoutMatchingPair() {
+        @DisplayName("заказ с несовпадающими номерами всё равно показывается")
+        void keepsOrderWithMismatchedNumbers() {
 
             ZnpImportRow system = row(1L, "0000009193", "Система");
             ZnpImportRow sensor = child(system, 2L, "0000009194", "Датчик");
@@ -565,17 +568,17 @@ class ZnpImportServiceBreakdownTest {
                             ? found(1571L, 3004, ProductType.SYSTEM, null)
                             : found(1081L, 1081, ProductType.SENSOR, 1L));
 
-            when(productSerialRepository.findFreeSerialsOfProductInCustomerOrders(
-                    any(), any(), any()))
-                    .thenReturn(List.of(
-                            serial(305L, 1, ProductType.SYSTEM, 1571L,
-                                    order, 1),
-                            serial(306L, 2, ProductType.SENSOR, 1081L,
-                                    order, 2)
-                    ));
+            when(productSerialRepository
+                    .findCustomerOrdersWithFreeSystemAndSensor(any(), any()))
+                    .thenReturn(List.of(order.getId()));
 
-            assertTrue(service.filterCustomerOrders(1L, false)
-                    .orders().isEmpty());
+            when(customerOrderRepository.findAllById(any()))
+                    .thenReturn(List.of(order));
+
+            ZnpImportService.CustomerOrderFilter filter =
+                    service.filterCustomerOrders(1L, false);
+
+            assertEquals(1, filter.orders().size());
         }
 
         /**

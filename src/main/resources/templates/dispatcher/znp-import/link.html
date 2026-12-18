@@ -423,7 +423,8 @@
 
                             <label for="co">Заказ покупателя</label>
 
-                            <select id="co" name="co">
+                            <select id="co" name="co"
+                                    onchange="this.form.submit()">
 
                                 <option value="">
                                     — выберите заказ покупателя —
@@ -448,14 +449,6 @@
                                 </option>
 
                             </select>
-
-                        </div>
-
-                        <div class="form-actions">
-
-                            <button type="submit" class="btn primary">
-                                Показать серийные номера
-                            </button>
 
                         </div>
                     </form>
@@ -584,7 +577,8 @@
                                     Пара «система + датчик»
                                 </label>
 
-                                <select id="pair" name="pair">
+                                <select id="pair" name="pair"
+                                        onchange="this.form.submit()">
 
                                     <option value="">
                                         — выберите пару серийных номеров —
@@ -622,13 +616,6 @@
 
                             </div>
 
-                            <div class="form-actions">
-
-                                <button type="submit" class="btn primary">
-                                    Выбрать серийные номера
-                                </button>
-
-                            </div>
                         </form>
 
                     </div>
@@ -671,103 +658,15 @@
                 <div class="card-body">
 
                     <!--
-                        Группы комплектования маршрута датчика.
-                        Название группы и название изделия задаёт
-                        технолог: по ним система сверяет изделие из
-                        выгрузки и распределяет позиции дерева по
-                        операциям. Отметка «Основной датчик» — группа,
-                        которая забирает серийник головного датчика.
+                        Таблица шага 3: позиции дерева с группами
+                        комплектования ЗНП. Для системы — групп нет.
+                        Для остальных строк — все группы комплектования
+                        датчика, с флагом: сопоставлена ли группа с
+                        изделием выгрузки этой строки.
                     -->
-                    <div class="kitting-groups"
-                         th:if="${kittingGroups != null
-                                  and !#lists.isEmpty(kittingGroups)}">
-
-                        <h3 class="kitting-groups-title">
-                            Группы комплектования маршрута датчика
-                        </h3>
-
-                        <div class="table-wrap">
-
-                            <table class="data-table">
-
-                                <thead>
-                                <tr>
-                                    <th>Слот</th>
-                                    <th>Название группы</th>
-                                    <th>Изделие для ЗНП</th>
-                                    <th>Операция</th>
-                                </tr>
-                                </thead>
-
-                                <tbody>
-
-                                <tr th:each="group : ${kittingGroups}">
-
-                                    <td th:text="${'№ ' + group.slot()}">
-                                        № 1
-                                    </td>
-
-                                    <td th:text="${group.name() != null
-                                                  and !group.name().isBlank()
-                                                  ? group.name()
-                                                  : '—'}">
-                                        Ячейки
-                                    </td>
-
-                                    <td th:text="${group.itemName() != null
-                                                  and !group.itemName().isBlank()
-                                                  ? group.itemName()
-                                                  : '—'}">
-                                        Ячейка
-                                    </td>
-
-                                    <td>
-
-                                        <span th:text="${group.operationLabel() != null
-                                                        ? group.operationLabel()
-                                                        : '—'}">
-                                            Комплектование ячеек
-                                        </span>
-
-                                        <!--
-                                            Заказ закрывает группу целиком,
-                                            поэтому операций в ней может быть
-                                            несколько: диспетчер обязан видеть
-                                            все, а не только первую.
-                                        -->
-                                        <span th:if="${group.operationLabels() != null
-                                                      and group.operationLabels().size() > 1}">
-                                            <span th:each="label, stat : ${group.operationLabels()}"
-                                                  th:if="${stat.index > 0}">
-                                                , <span th:text="${label}">Получение ячеек</span>
-                                            </span>
-                                        </span>
-
-                                        <span class="status"
-                                              th:if="${group.mainSensor()}">
-                                            Основной датчик
-                                        </span>
-
-                                    </td>
-
-                                </tr>
-
-                                </tbody>
-
-                            </table>
-
-                        </div>
-
-                    </div>
-
-                    <div class="alert"
-                         th:if="${#lists.isEmpty(operations)}">
-                        У выбранного датчика не осталось свободных
-                        комплектовочных операций — выберите другой номер.
-                    </div>
-
                     <div class="table-wrap"
-                         th:unless="${#lists.isEmpty(operations)}">
+                         th:unless="${treeLineGroups == null
+                                      or #lists.isEmpty(treeLineGroups)}">
 
                         <form method="post"
                               th:action="@{
@@ -805,81 +704,94 @@
                                     <th>Позиция дерева</th>
                                     <th>Изделие по выгрузке</th>
                                     <th>Назначение</th>
-                                    <th>Комплектовочная операция</th>
+                                    <th>Группа ЗНП</th>
+                                    <th>Операции</th>
                                 </tr>
                                 </thead>
 
                                 <tbody>
 
-                                <tr th:each="line : ${tree}">
+                                <tr th:each="tlg : ${treeLineGroups}">
 
                                     <td
-                                            th:style="|padding-left:${12 + line.depth() * 22}px|">
+                                            th:style="|padding-left:${12 + tlg.depth() * 22}px|">
 
-                                        <th:block th:if="${line.depth() > 0}">
+                                        <th:block th:if="${tlg.depth() > 0}">
                                             <span class="tree-indent">└─ </span>
                                         </th:block>
 
-                                        <strong th:text="${line.orderNumber()}">
-                                            0000007711
+                                        <strong th:text="${tlg.orderNumber()}">
+                                            0000009193
                                         </strong>
 
                                     </td>
 
-                                    <td th:text="${line.productDisplay()}">
-                                        Элемент чувствительный в сборе
+                                    <td th:text="${tlg.productLabel()}">
+                                        Измеритель температуры многоточечный ДТМЗ-10
                                     </td>
 
-                                    <td th:text="${line.role()}">
-                                        комплектование сборки
+                                    <td th:text="${tlg.role()}">
+                                        система
                                     </td>
 
+                                    <!-- Система: группы нет -->
                                     <td>
-
-                                        <!--
-                                            Система операцию датчика не
-                                            берёт: она комплектуется
-                                            приборами своей операцией.
-                                            Селект ей не показывается —
-                                            выбор для неё не имел бы
-                                            смысла, а пустой выбор
-                                            выглядел бы пропуском.
-                                        -->
-                                        <select th:if="${line.kitting()}"
-                                                th:name="|op_${line.rowId()}|"
-                                                class="op-select"
-                                                aria-label="Операция заказа"
-                                                th:with="suggested=${
-                                                    suggestedOperations != null
-                                                        ? suggestedOperations.get(
-                                                            line.rowId()
-                                                        )
-                                                        : null
-                                                }">
-
-                                            <option value="">
-                                                — автоматически —
-                                            </option>
-
-                                            <option th:each="op : ${operations}"
-                                                    th:value="${op.operationId()}"
-                                                    th:text="${op.name()}"
-                                                    th:selected="${
-                                                        suggested != null
-                                                        and suggested
-                                                            == op.operationId()
-                                                    }">
-                                                Комплектование узла
-                                            </option>
-
-                                        </select>
-
-                                        <small th:unless="${line.kitting()}"
+                                        <small th:if="${tlg.isSystem()}"
                                                class="field-hint">
-                                            система и сам датчик
-                                            операцию не занимают
+                                            —
                                         </small>
 
+                                        <!--
+                                            Сопоставленная группа комплектования:
+                                            изделие выгрузки совпало с названием
+                                            группы или изделием для ЗНП
+                                        -->
+                                        <span th:unless="${tlg.isSystem()}"
+                                              th:if="${not #lists.isEmpty(tlg.groups())}">
+
+                                            <span th:each="group, groupStat : ${tlg.groups()}">
+                                                № <span th:text="${group.slot()}">1</span>
+                                                <span th:text="${group.groupName() != null
+                                                          and !group.groupName().isBlank()
+                                                          ? group.groupName()
+                                                          : '—'}">
+                                                    Измеритель температуры многоточечный ДТМЗ-10
+                                                </span>
+                                                <br th:unless="${groupStat.last}">
+                                            </span>
+
+                                        </span>
+
+                                        <!-- Изделие не совпало ни с одной группой -->
+                                        <span th:unless="${tlg.isSystem()
+                                                          or not #lists.isEmpty(tlg.groups())}"
+                                              class="status attention">
+                                            не сопоставлено
+                                        </span>
+                                    </td>
+
+                                    <!--
+                                        Комплектовочные операции группы:
+                                        заказ закрывает группу целиком,
+                                        поэтому операций может быть несколько
+                                    -->
+                                    <td>
+                                        <span th:if="${not #lists.isEmpty(tlg.groups())}">
+
+                                            <span th:each="group, groupStat : ${tlg.groups()}">
+                                                <span th:if="${not #lists.isEmpty(group.operations())}"
+                                                      th:text="${#strings.listJoin(group.operations(), ', ')}">
+                                                    Комплектование ячеек
+                                                </span>
+                                                <br th:unless="${groupStat.last}">
+                                            </span>
+
+                                        </span>
+
+                                        <small th:if="${#lists.isEmpty(tlg.groups())}"
+                                               class="field-hint">
+                                            —
+                                        </small>
                                     </td>
 
                                 </tr>
@@ -887,11 +799,6 @@
                                 </tbody>
                             </table>
 
-                            <!--
-                                Единственная кнопка блока иерархии:
-                                дерево привязывается целиком, поэтому
-                                построчных действий здесь нет.
-                            -->
                             <div class="form-actions">
 
                                 <button type="submit" class="btn primary">

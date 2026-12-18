@@ -248,15 +248,31 @@ public class ProductionOrderListInterceptor implements HandlerInterceptor {
              * Название ЗНП из выгрузки 1С и наименование
              * комплектовочной операции: дерево подхватывает их
              * вместе с серийниками, чтобы диспетчер видел полную
-             * картину заказа.
+             * картину заказа. Операции берутся из матрицы связок
+             * (все операции группы комплектования), а не из одной
+             * productionOperation заказа: заказ закрывает группу
+             * целиком, и в группе может стоять несколько операций.
              */
             node.put("znpNumber",
                     displayOf(enriched.znpNumbersByOrder(), row.getId()));
-            node.put("operationName",
-                    row.getOperationName() == null
-                            || row.getOperationName().isBlank()
-                            ? "—"
-                            : row.getOperationName());
+
+            List<String> linkOperations =
+                    enriched.operationNamesByOrder() == null
+                            ? List.of()
+                            : enriched.operationNamesByOrder()
+                                    .getOrDefault(
+                                            row.getId(), List.of());
+
+            if (!linkOperations.isEmpty()) {
+                node.put("operationName",
+                        String.join(", ", linkOperations));
+            } else {
+                node.put("operationName",
+                        row.getOperationName() == null
+                                || row.getOperationName().isBlank()
+                                ? "—"
+                                : row.getOperationName());
+            }
             node.put("orderDate", row.getFormattedOrderDate());
             node.put("customerOrderNumber", row.getCustomerOrderNumber());
             node.put("itemCount", row.getItemCount());

@@ -1673,6 +1673,15 @@ public interface OrderScheduleRowRepository
      * И назначенные, и неназначенные строки выводятся вместе:
      * кладовщику нужен весь объём комплектования склада, иначе
      * неотобранная работа исчезла бы из вида.
+     *
+     * Основание строки обязано быть запущено диспетчером: план
+     * планировщик создаёт раньше, чем заказ берут в работу, и до этого
+     * момента задания склада не существует. Поэтому отбор требует,
+     * чтобы заказ покупателя или заказ на производство стоял не в
+     * начальном состоянии — иначе планирование показывало бы складу
+     * работу, которую диспетчер ещё не выдал. Завершённые и частично
+     * исполненные заказы остаются: работа по ним ещё не закрыта, и
+     * прятать её значило бы оставить кладовщика без хвостов.
      */
     @EntityGraph(attributePaths = {
             "operation",
@@ -1689,10 +1698,17 @@ public interface OrderScheduleRowRepository
             where row.status = :status
               and (exists (select 1 from CustomerOrder co
                            where co.id = row.customerOrder.id
-                             and co.active = true)
+                             and co.active = true
+                             and co.status not in (
+                                 ru.company.production.entity.CustomerOrderStatus.NEW,
+                                 ru.company.production.entity.CustomerOrderStatus.DELETED,
+                                 ru.company.production.entity.CustomerOrderStatus.CANCELLED))
                 or exists (select 1 from ProductionOrder po
                            where po.id = row.productionOrder.id
-                             and po.active = true))
+                             and po.active = true
+                             and po.status not in (
+                                 ru.company.production.entity.ProductionOrderStatus.NEW,
+                                 ru.company.production.entity.ProductionOrderStatus.CANCELLED)))
               and row.organizationUnit.id in :unitIds
               and row.operation.operationType.code in :typeCodes
               and row.plannedDate between :from and :to
@@ -1708,17 +1724,30 @@ public interface OrderScheduleRowRepository
             @Param("to") LocalDate to
     );
 
-    /** Строки комплектования подразделения — счётчик в боковом меню. */
+    /**
+     * Строки комплектования подразделения — счётчик в боковом меню.
+     *
+     * Граница отбора та же, что у {@link #findKittingForUnits}, и
+     * отклоняться от неё нельзя: цифра меню обязана совпадать с тем,
+     * что кладовщик увидит в разделе.
+     */
     @Query("""
             select count(row.id)
             from OrderScheduleRow row
             where row.status = :status
               and (exists (select 1 from CustomerOrder co
                            where co.id = row.customerOrder.id
-                             and co.active = true)
+                             and co.active = true
+                             and co.status not in (
+                                 ru.company.production.entity.CustomerOrderStatus.NEW,
+                                 ru.company.production.entity.CustomerOrderStatus.DELETED,
+                                 ru.company.production.entity.CustomerOrderStatus.CANCELLED))
                 or exists (select 1 from ProductionOrder po
                            where po.id = row.productionOrder.id
-                             and po.active = true))
+                             and po.active = true
+                             and po.status not in (
+                                 ru.company.production.entity.ProductionOrderStatus.NEW,
+                                 ru.company.production.entity.ProductionOrderStatus.CANCELLED)))
               and row.organizationUnit.id in :unitIds
               and row.operation.operationType.code in :typeCodes
               and row.plannedDate between :from and :to

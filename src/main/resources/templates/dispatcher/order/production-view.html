@@ -563,114 +563,93 @@
                          th:if="${order.serialBasedKind}">
 
                         <!--
-                            Карточка заказ-комплектующего: датчик здесь
-                            не выбирают — заказ уже привязан к номеру,
-                            и операции берутся из его техпроцесса.
-                            Скрытый #kittingSerial держит id этого
-                            номера: тот же id, что и в карточке
-                            выпуска, только без выпадающего списка.
+                            Карточка заказ-комплектующего: заказ уже
+                            привязан к датчику при импорте из 1С, поэтому
+                            вместо формы создания показывается информация
+                            о привязке — операция и датчик, в который
+                            заказ вошёл.
                         -->
-                        <input type="hidden"
-                               id="kittingSerial"
-                               th:if="${
-                                   orderSerials != null
-                                   and not #lists.isEmpty(orderSerials)
-                                }"
-                               th:value="${orderSerials[0].id}"
-                               th:attr="data-operations-url=@{/dispatcher/production-order/serial-kitting-operations}">
-
-                        <div class="form-grid"
-                             th:if="${
-                                 orderSerials != null
-                                 and not #lists.isEmpty(orderSerials)
-                              }">
+                        <div class="form-grid">
 
                             <div class="field">
 
-                                <label>Серийный номер выпуска</label>
+                                <label>Серийный номер датчика</label>
 
                                 <input type="text"
-                                       th:value="${orderSerials[0].displayLabel}"
+                                       th:value="${
+                                           orderSerials != null
+                                           and not #lists.isEmpty(orderSerials)
+                                               ? orderSerials[0].displayLabel
+                                               : 'Заказ ещё не привязан ни к одному датчику'
+                                       }"
                                        readonly>
                             </div>
 
                         </div>
 
-                        <div class="form-grid"
-                             th:unless="${
-                                 orderSerials != null
-                                 and not #lists.isEmpty(orderSerials)
-                              }">
-
-                            <div class="field">
-
-                                <label>Серийный номер выпуска</label>
-
-                                <input type="text"
-                                       value="Заказ ещё не внесён ни в один датчик"
-                                       readonly>
-                            </div>
-
-                        </div>
-
+                        <!--
+                            Привязки заказа: операция и датчик, в который
+                            заказ вошёл. Одна привязка на операцию — заказ
+                            закрывает группу комплектования, а в группе
+                            может стоять несколько операций.
+                        -->
                         <div class="table-wrap"
-                             style="margin-top: 12px;"
-                             th:if="${
-                                 orderSerials != null
-                                 and not #lists.isEmpty(orderSerials)
-                              }">
+                             style="margin-top: 12px;">
 
                             <table class="data-table">
 
                                 <thead>
                                 <tr>
-                                    <th style="width: 90px;">№ операции</th>
+                                    <th style="width: 56px;">№</th>
                                     <th>Операция комплектования</th>
-                                    <th style="width: 220px;">
-                                        Номер ЗНП (вручную)
-                                    </th>
+                                    <th>Датчик</th>
                                 </tr>
                                 </thead>
 
-                                <tbody id="kittingOperationsBody">
+                                <tbody>
 
-                                    <tr>
-                                        <td colspan="3"
-                                            class="empty-table">
-                                            Операции загружаются…
-                                        </td>
-                                    </tr>
+                                <tr th:if="${
+                                        kitting == null
+                                        or #lists.isEmpty(kitting)
+                                     }">
+
+                                    <td colspan="3"
+                                        class="empty-table">
+                                        Заказ ещё не привязан ни к одному
+                                        датчику
+                                    </td>
+
+                                </tr>
+
+                                <tr th:each="link, linkStat : ${kitting}">
+
+                                    <td th:text="${linkStat.count}">
+                                        1
+                                    </td>
+
+                                    <td th:text="${link.operationName}">
+                                        Комплектование ячеек
+                                    </td>
+
+                                    <td>
+                                        <span th:text="${link.serialNumber}">
+                                            108100001
+                                        </span>
+                                        <br>
+                                        <small th:if="${link.serialName != null
+                                                       and link.serialName != '—'}"
+                                               th:text="${link.serialName}"
+                                               class="field-hint">
+                                            Датчик ДТМ3-10
+                                        </small>
+                                    </td>
+
+                                </tr>
 
                                 </tbody>
                             </table>
 
                         </div>
-
-                        <div style="margin-top: 12px;"
-                             th:if="${
-                                 orderSerials != null
-                                 and not #lists.isEmpty(orderSerials)
-                              }">
-
-                            <button type="button"
-                                    class="btn primary"
-                                    id="createKittingBtn"
-                                    th:attr="data-create-url=@{/dispatcher/production-order/{id}/kitting-orders(id=${order.id})}">
-                                Создать заказы-комплектующие
-                            </button>
-
-                            <span id="kittingMessage"
-                                  style="margin-left: 12px;"></span>
-
-                        </div>
-
-                        <input th:if="${_csrf != null
-                                       and orderSerials != null
-                                       and not #lists.isEmpty(orderSerials)}"
-                               type="hidden"
-                               id="kittingCsrf"
-                               th:name="${_csrf.parameterName}"
-                               th:value="${_csrf.token}">
 
                     </div>
 
@@ -1009,81 +988,14 @@
 
                         </div>
 
-                        <div class="form-grid"
-                             style="margin-top: 16px;">
-
-                            <div class="field">
-
-                                <label>Серийный номер выпуска</label>
-
-                                <select id="kittingSerial"
-                                        th:attr="data-operations-url=@{/dispatcher/production-order/serial-kitting-operations}">
-
-                                    <option value="">
-                                        — выберите датчик —
-                                    </option>
-
-                                    <option th:each="serial : ${releaseSerials}"
-                                            th:value="${serial.id}"
-                                            th:text="${serial.displayLabel}">
-                                        121205333 — Датчик
-                                    </option>
-
-                                </select>
-
-                            </div>
-
-                        </div>
-
-                        <div class="table-wrap"
-                             style="margin-top: 12px;">
-
-                            <table class="data-table">
-
-                                <thead>
-                                <tr>
-                                    <th style="width: 90px;">№ операции</th>
-                                    <th>Операция комплектования</th>
-                                    <th style="width: 220px;">
-                                        Номер ЗНП (вручную)
-                                    </th>
-                                </tr>
-                                </thead>
-
-                                <tbody id="kittingOperationsBody">
-
-                                    <tr>
-                                        <td colspan="3"
-                                            class="empty-table">
-                                            Выберите датчик, чтобы увидеть
-                                            операции комплектования
-                                        </td>
-                                    </tr>
-
-                                </tbody>
-                            </table>
-
-                        </div>
-
-                        <div style="margin-top: 12px;">
-
-                            <button type="button"
-                                    class="btn primary"
-                                    id="createKittingBtn"
-                                    th:attr="data-create-url=@{/dispatcher/production-order/{id}/kitting-orders(id=${order.id})}">
-                                Создать заказы-комплектующие
-                            </button>
-
-                            <span id="kittingMessage"
-                                  style="margin-left: 12px;"></span>
-
-                        </div>
-
-                        <input th:if="${_csrf != null}"
-                               type="hidden"
-                               id="kittingCsrf"
-                               th:name="${_csrf.parameterName}"
-                               th:value="${_csrf.token}">
+                        <!--
+                            Блок ручного создания заказов-комплектующих
+                            убран: заказ из выгрузки 1С приходит уже с
+                            привязанными ЗНП и серийниками, а заказ,
+                            взятый в работу, не должен предлагать создать
+                            то, что уже заведено. Список выше показывает
+                            всё, что привязано к выпуску.
+                        -->
 
                     </div>
                 </section>

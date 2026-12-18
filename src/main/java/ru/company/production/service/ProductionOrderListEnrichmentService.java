@@ -13,6 +13,7 @@ import ru.company.production.repository.OrderScheduleRowRepository;
 import ru.company.production.repository.ProductionOrderItemRepository;
 import ru.company.production.repository.ProductionOrderListItemView;
 import ru.company.production.repository.ProductionOrderSerialRowView;
+import ru.company.production.repository.ProductSerialRepository;
 import ru.company.production.repository.SerialProductionOrderRepository;
 import ru.company.production.repository.ZnpImportRowRepository;
 
@@ -49,6 +50,7 @@ public class ProductionOrderListEnrichmentService {
 
     private final ProductionOrderItemRepository productionOrderItemRepository;
     private final SerialProductionOrderRepository serialProductionOrderRepository;
+    private final ProductSerialRepository productSerialRepository;
     private final ZnpImportRowRepository znpImportRowRepository;
     private final ZnpImportProductMatcher znpImportProductMatcher;
     private final OrderScheduleRowRepository orderScheduleRowRepository;
@@ -66,7 +68,8 @@ public class ProductionOrderListEnrichmentService {
             Map<Long, String> productDisplaysByOrder,
             Map<Long, String> rolesByOrder,
             Map<Long, String> znpNumbersByOrder,
-            Map<Long, LocalDate> planEndDatesByOrder
+            Map<Long, LocalDate> planEndDatesByOrder,
+            Map<Long, List<String>> operationNamesByOrder
     ) {
 
         /**
@@ -79,7 +82,7 @@ public class ProductionOrderListEnrichmentService {
                 List<ProductionOrderListItemView> releases) {
 
             this(rows, serialsByOrder, releases,
-                    Map.of(), Map.of(), Map.of(), Map.of());
+                    Map.of(), Map.of(), Map.of(), Map.of(), Map.of());
         }
     }
 
@@ -160,6 +163,16 @@ public class ProductionOrderListEnrichmentService {
                 znpNumbersByOrder
         );
 
+        /*
+         * Операции заказа из матрицы связок: заказ закрывает группу
+         * комплектования, а в группе может стоять несколько операций
+         * (V129). Колонка списка показывает все они — иначе заказ
+         * комплектования ячеек терялся бы, когда на заказе стоит
+         * только первая операция группы.
+         */
+        Map<Long, List<String>> operationNamesByOrder =
+                operationNames(filtered);
+
         return new Enriched(
                 filtered,
                 serialsByOrder,
@@ -167,7 +180,8 @@ public class ProductionOrderListEnrichmentService {
                 productDisplaysByOrder,
                 rolesByOrder,
                 znpNumbersByOrder,
-                planEndDates(filtered)
+                planEndDates(filtered),
+                operationNamesByOrder
         );
     }
 
@@ -430,6 +444,63 @@ public class ProductionOrderListEnrichmentService {
                 serialProductionOrderRepository
                         .findSerialsByOrderIds(orderIds)
         );
+
+        /*
+         * Серийник системы головного ЗНП: он выпущен этим заказом
+         * (issued_production_order_id), но в состав выпуска не входит и
+         * в связях serial_production_orders его нет (у системы нет
+         * операций комплектования). Без этого источника у головного
+         * ЗНП колонка оставалась бы прочерком.
+         */
+        append(
+                grouped,
+                productSerialRepository
+                        .findSerialsIssuedByOrderIds(orderIds)
+        );
+
+        return grouped;
+    }
+
+    /*
+     * Операции набора заказов из матрицы связок «серийник + операция
+     * → заказ» (SerialProductionOrder, V20/V129). Один пакетный
+     * запрос на всю страницу; без него список показывал бы только
+     * первую операцию заказа (productionOperation), и остальные
+     * операции группы комплектования терялись бы из вида.
+     */
+    private Map<Long, List<String>> operationNames(
+            List<ProductionOrderListItemView> rows) {
+
+        List<Long> orderIds = rows.stream()
+                .map(ProductionOrderListItemView::getId)
+                .filter(Objects::nonNull)
+                .toList();
+
+        if (orderIds.isEmpty()) {
+            return Map.of();
+        }
+
+        Map<Long, List<String>> grouped = new LinkedHashMap<>();
+
+        for (SerialProductionOrderRepository.OrderOperationRowView row
+                : serialProductionOrderRepository
+                        .findOperationNamesByOrderIds(orderIds)) {
+
+            if (row.getOrderId() == null
+                    || row.getOperationName() == null
+                    || row.getOperationName().isBlank()) {
+                continue;
+            }
+
+            List<String> names = grouped.computeIfAbsent(
+                    row.getOrderId(),
+                    key -> new ArrayList<>()
+            );
+
+            if (!names.contains(row.getOperationName())) {
+                names.add(row.getOperationName());
+            }
+        }
 
         return grouped;
     }

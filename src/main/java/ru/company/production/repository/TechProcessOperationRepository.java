@@ -108,6 +108,37 @@ public interface TechProcessOperationRepository
     );
 
     /**
+     * Комплектовочные операции любого активного маршрута изделия.
+     *
+     * Используется при разборе дерева выгрузки: если базовый маршрут
+     * не содержит операций, но есть другой активный маршрут с
+     * комплектовочными операциями — их нужно найти для сопоставления
+     * с изделиями ЗНП. Базовый маршрут идёт первым при сортировке.
+     */
+    @EntityGraph(attributePaths = {
+            "operation",
+            "operation.operationName",
+            "operation.operationType"
+    })
+    @Query("""
+            select node
+            from TechProcessOperation node
+            join node.techProcess techProcess
+            join TechProcessClassifier link
+                 on link.techProcess.id = techProcess.id
+            join node.operation operation
+            join operation.operationType operationType
+            where link.classifier.id = :classifierId
+              and techProcess.active = true
+              and operationType.code in :typeCodes
+            order by link.basic desc, node.position asc
+            """)
+    List<TechProcessOperation> findAnyActiveProcessKittingByClassifier(
+            @Param("classifierId") Long classifierId,
+            @Param("typeCodes") Collection<String> typeCodes
+    );
+
+    /**
      * Комплектовочные операции указанного подразделения в перечне
      * маршрутов.
      *

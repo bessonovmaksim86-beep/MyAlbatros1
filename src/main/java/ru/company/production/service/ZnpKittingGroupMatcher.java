@@ -64,11 +64,18 @@ public class ZnpKittingGroupMatcher {
             List<String> operationLabels
     ) {
 
-        /** Название, по которому группу сверяют с выгрузкой. */
+        /**
+         * Название, по которому группу сверяют с выгрузкой.
+         *
+         * Пустая строка, если оба поля пусты: сравнение пустого
+         * с пустым не даст совпадения, но и не упадёт.
+         */
         public String matchTitle() {
-            return itemName == null || itemName.isBlank()
-                    ? name
-                    : itemName;
+            if (itemName != null && !itemName.isBlank()) {
+                return itemName;
+            }
+
+            return name == null ? "" : name;
         }
 
         /**
@@ -99,14 +106,26 @@ public class ZnpKittingGroupMatcher {
             return List.of();
         }
 
+        /*
+         * Загружаем группы из любого активного маршрута изделия,
+         * а не только базового: если технолог создал ТП с группами,
+         * но не назначил его базовым, группы всё равно должны
+         * находиться при разборе дерева выгрузки.
+         */
         List<TechProcessKittingGroup> groups =
-                groupRepository.findBasicByClassifier(classifierId);
+                groupRepository.findAnyActiveByClassifier(classifierId);
 
         Map<Integer, List<TechProcessOperation>> bySlot =
                 new LinkedHashMap<>();
 
+        /*
+         * Загружаем операции из любого активного маршрута, а не только
+         * базового: если технолог создал ТП с операциями, но не
+         * назначил его базовым, операции всё равно должны находиться
+         * при разборе дерева выгрузки.
+         */
         for (TechProcessOperation node : nodeRepository
-                .findBasicProcessKittingByClassifier(
+                .findAnyActiveProcessKittingByClassifier(
                         classifierId,
                         OperationTypeCode.kittingCodes()
                                 .stream()
@@ -249,7 +268,31 @@ public class ZnpKittingGroupMatcher {
     }
 
     /**
-     * Подпись операции для страницы привязки: код и наименование.
+     * Сравнивает две строки: возвращает true, если они совпадают
+     * или одна содержит другую (после нормализации).
+     *
+     * Используется для сопоставления изделия из выгрузки с названием
+     * группы комплектования.
+     */
+    public boolean matchTitle(String productLabel, String groupTitle) {
+        if (productLabel == null || groupTitle == null) {
+            return false;
+        }
+
+        String source = normalize(productLabel);
+        String title = normalize(groupTitle);
+
+        if (source.isEmpty() || title.isEmpty()) {
+            return false;
+        }
+
+        return source.equals(title)
+                || source.contains(title)
+                || title.contains(source);
+    }
+
+    /**
+     * Подпись операции для страницы привязки: только наименование.
      */
     private static String operationLabel(TechProcessOperation node) {
 
@@ -259,16 +302,21 @@ public class ZnpKittingGroupMatcher {
             return "Операция №" + node.getOperation().getId();
         }
 
-        return name.getCode() == null || name.getCode().isBlank()
-                ? name.getName()
-                : name.getCode() + " · " + name.getName();
+        return name.getName();
     }
 
     /**
      * Текст к сравнению: регистр и повторы пробелов не значат,
      * ё и е в выгрузке и в справочнике встречаются по-разному.
+     *
+     * Пустое значение нормализуется в пустую строку: сравнение
+     * пустого с пустым не даст совпадения, но и не упадёт.
      */
     private static String normalize(String value) {
+        if (value == null) {
+            return "";
+        }
+
         return value
                 .toLowerCase()
                 .replace('ё', 'е')

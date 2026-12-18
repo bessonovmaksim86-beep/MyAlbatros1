@@ -88,17 +88,32 @@ class WarehouseKittingDeviceSectionTest {
     }
 
     @Test
-    @DisplayName("остальные разделы остаются на общем наборе комплектования")
+    @DisplayName("разделы комплектования делят работу по типу операции")
     void otherSectionsKeepKittingTypes() {
 
-        assertTrue(
+        /*
+         * Ячейки по ЗНП (KITTING_ZNP) — только в раздел «Комплектование
+         * ячеек по ЗНП»; детали и материалы (KITTING) — только в
+         * раздел «Комплектование деталей и материалов».
+         */
+        assertEquals(
+                List.of(OperationTypeCode.KITTING_ZNP.name()),
                 WarehouseKittingService.Section.ZNP.operationTypeCodes()
-                        .contains(OperationTypeCode.KITTING.name())
+        );
+
+        assertEquals(
+                List.of(OperationTypeCode.KITTING.name()),
+                WarehouseKittingService.Section.PLAIN.operationTypeCodes()
         );
 
         assertFalse(
                 WarehouseKittingService.Section.ZNP.operationTypeCodes()
                         .contains(OperationTypeCode.DEVICE_RECEIPT.name())
+        );
+
+        assertFalse(
+                WarehouseKittingService.Section.PLAIN.operationTypeCodes()
+                        .contains(OperationTypeCode.KITTING_ZNP.name())
         );
     }
 

@@ -13,6 +13,7 @@ import ru.company.production.dto.OneCZnpImportRow;
 import ru.company.production.dto.ZnpImportRowView;
 import ru.company.production.entity.CustomerOrder;
 import ru.company.production.entity.CustomerOrderItem;
+import ru.company.production.entity.CustomerOrderStatus;
 import ru.company.production.entity.Operation;
 import ru.company.production.entity.ProductSerial;
 import ru.company.production.entity.ProductType;
@@ -166,6 +167,13 @@ class ZnpImportServiceAttachTest {
         customerOrder.setOrderDate(LocalDate.of(2026, 11, 24));
         customerOrder.setDueDate(LocalDate.of(2026, 12, 20));
         customerOrder.setActive(true);
+        /*
+         * Привязка ЗНП разрешена только заказу, поставленному в план:
+         * заказ в статусе «Новый» отсекается на входе, иначе задания
+         * склада не появились бы ни у кого. Тесты моделируют заказ уже
+         * в работе.
+         */
+        customerOrder.setStatus(CustomerOrderStatus.IN_WORK);
 
         lenient().when(serial.getId()).thenReturn(288L);
         lenient().when(serial.getFullNumber()).thenReturn("121200022");
@@ -1114,6 +1122,37 @@ attach(1L, chosen);
             verify(productionOrderRepository, never()).save(any());
             verify(serialKittingService, never())
                     .attach(any(), anyList(), any(), any());
+            verify(importRowRepository, never()).saveAll(any());
+            assertEquals(ZnpImportStatus.PENDING, head.getStatus());
+        }
+
+        @Test
+        @DisplayName("заказ в статусе «Новый» не принимает привязку ЗНП")
+        void refusesUnplannedCustomerOrder() {
+            /*
+             * Порядок жёсткий: заказ покупателя ставится в план, и
+             * только потом к его позициям привязываются ЗНП. Привязка
+             * к заказу в статусе «Новый» отклоняется — иначе задания
+             * склада не появились бы ни у кого.
+             */
+            customerOrder.setStatus(CustomerOrderStatus.NEW);
+
+            ZnpImportRow head = row(1L, "0000007989", BigDecimal.ONE);
+            orderAcceptsSerials();
+            when(importRowRepository.findById(1L))
+                    .thenReturn(Optional.of(head));
+
+            IllegalStateException exception = assertThrows(
+                    IllegalStateException.class,
+                    () -> attach(1L)
+            );
+
+            assertTrue(
+                    exception.getMessage().contains("не поставлен в план"),
+                    exception.getMessage());
+
+            // До записи дела не доходит: заказ-комплектующий не создан.
+            verify(productionOrderRepository, never()).save(any());
             verify(importRowRepository, never()).saveAll(any());
             assertEquals(ZnpImportStatus.PENDING, head.getStatus());
         }

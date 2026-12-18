@@ -150,10 +150,6 @@ public class WarehouseViewAdvice {
         model.addAttribute("kittingZnpCount", kittingCounts.znp());
 
         model.addAttribute(
-                "kittingSemiCount", kittingCounts.semiFinished()
-        );
-
-        model.addAttribute(
                 "kittingPlainCount", kittingCounts.plain()
         );
 

@@ -1243,6 +1243,23 @@ public class WorkshopDistributionService {
     }
 
     /*
+     * Номер заказа на производство (ЗНП) — подпись работы склада.
+     *
+     * Основание строки печатается в колонке «Заказы» без различия
+     * реестров, а кладовщику нужен именно номер ЗНП: по нему заказ
+     * находится в реестре выпуска, тогда как позиция плана — нет.
+     * У строки заказа покупателя ЗНП нет: заказ-комплектующий
+     * диспетчер поднимает позже, и он хранится в матрице
+     * комплектования (V20), а не в основании строки, — поэтому здесь
+     * возвращается пусто, и подпись берётся из серийного номера.
+     */
+    private static String znpNumberOrNull(OrderScheduleRow row) {
+        return row.getProductionOrder() == null
+                ? null
+                : row.getProductionOrder().getNumber();
+    }
+
+    /*
      * Дни просрочки работы.
      *
      * Отсчёт идёт от первоначальной даты плана, а не от текущей:
@@ -2277,9 +2294,28 @@ public class WorkshopDistributionService {
     public List<AssignedOperationView> groupKittingRows(
             List<OrderScheduleRow> rows
     ) {
+        return groupKittingRows(rows, Map.of());
+    }
+
+    /**
+     * Тот же группировщик с картой номеров ЗНП по строкам графика.
+     *
+     * Раздел «Комплектование деталей и материалов» показывает все
+     * строки своего типа, включая те, что уже подчинены заказу на
+     * производство: номер ЗНП приходит из привязки «серийник +
+     * операция → заказ» (serial_production_orders) и подписывает
+     * экземпляр в колонке «ЗНП». Без привязки колонка остаётся
+     * прочерком — работа ещё не выдана под заказ на производство.
+     */
+    @Transactional(readOnly = true)
+    public List<AssignedOperationView> groupKittingRows(
+            List<OrderScheduleRow> rows,
+            Map<Long, String> znpByRowId
+    ) {
         return rows == null || rows.isEmpty()
                 ? List.of()
-                : groupAssigned(rows, null, false, List.of());
+                : groupAssigned(rows, null, false, List.of(), Map.of(),
+                        znpByRowId);
     }
 
     /**
@@ -3475,6 +3511,28 @@ public class WorkshopDistributionService {
             List<Long> poolUnitIds,
             Map<Long, AttachedCellView> cellMap
     ) {
+        return groupAssigned(rows, source, ownWork, poolUnitIds, cellMap,
+                Map.of());
+    }
+
+    /*
+     * Тот же группировщик с картой номеров ЗНП по строкам графика.
+     *
+     * {@code znpByRowId} подписывает экземпляры номером заказа на
+     * производство: раздел «Комплектование деталей и материалов»
+     * показывает все строки своего типа, и кладовщик обязан видеть,
+     * какой ЗНП за каждой операцией стоит. Карта приходит из
+     * {@link WarehouseKittingService} и пуста для всех прочих
+     * разделов — там номер ЗНП берётся из основания строки.
+     */
+    private List<AssignedOperationView> groupAssigned(
+            List<OrderScheduleRow> rows,
+            String source,
+            boolean ownWork,
+            List<Long> poolUnitIds,
+            Map<Long, AttachedCellView> cellMap,
+            Map<Long, String> znpByRowId
+    ) {
         if (rows == null || rows.isEmpty()) {
             return List.of();
         }
@@ -3554,7 +3612,7 @@ public class WorkshopDistributionService {
                     buildInstances(
                             group, serialMap, blockers, poolUnitIds, ownWork,
                             cellMap, parametrisedNodes,
-                            incompleteReworkRows, scrappedMap
+                            incompleteReworkRows, scrappedMap, znpByRowId
                     ),
                     /*
                      * Главная подпись группы. Пока карта ячеек не
@@ -4004,7 +4062,8 @@ public class WorkshopDistributionService {
     ) {
         return buildInstances(
                 group, serialMap, blockers, poolUnitIds, ownWork,
-                cellMap, parametrisedNodes, signaledRows, Map.of()
+                cellMap, parametrisedNodes, signaledRows, Map.of(),
+                Map.of()
         );
     }
 
@@ -4018,6 +4077,13 @@ public class WorkshopDistributionService {
      * рабочей кнопкой, и цех проводит изделие, которого не существует.
      * Запись возвращает номер списанной ячейки, снимает право проведения
      * и подписывает работу причиной брака.
+     *
+     * {@code znpByRowId} — номера ЗНП по строкам графика: раздел
+     * «Комплектование деталей и материалов» показывает все строки
+     * своего типа, и номер заказа на производство приходит из
+     * привязки «серийник + операция → заказ», а не из основания
+     * строки. Карта пуста для всех прочих разделов — там номер ЗНП
+     * берётся из основания строки.
      */
     private List<OperationInstance> buildInstances(
             List<OrderScheduleRow> group,
@@ -4028,7 +4094,8 @@ public class WorkshopDistributionService {
             Map<Long, AttachedCellView> cellMap,
             Set<String> parametrisedNodes,
             Set<Long> signaledRows,
-            Map<Long, ScrappedScheduleInstance> scrappedMap
+            Map<Long, ScrappedScheduleInstance> scrappedMap,
+            Map<Long, String> znpByRowId
     ) {
         List<OperationInstance> instances = new ArrayList<>();
 
@@ -4132,7 +4199,18 @@ public class WorkshopDistributionService {
                             )),
                     returned,
                     scrapped != null,
-                    scrapped == null ? null : scrapped.getReason()
+                    scrapped == null ? null : scrapped.getReason(),
+                    /*
+                     * Номер заказа на производство (ЗНП): подпись
+                     * склада. Раздел «Комплектование деталей и
+                     * материалов» показывает все строки своего типа,
+                     * и номер берётся из привязки «серийник +
+                     * операция → заказ», если она есть; иначе — из
+                     * основания строки, см. {@link #znpNumberOrNull}.
+                     */
+                    znpByRowId != null && znpByRowId.get(row.getId()) != null
+                            ? znpByRowId.get(row.getId())
+                            : znpNumberOrNull(row)
             ));
         }
 

@@ -19,6 +19,7 @@ import ru.company.production.service.WarehouseKittingService;
 import ru.company.production.service.OperationControlParamService;
 import ru.company.production.service.WorkshopDistributionService;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Objects;
 
@@ -83,31 +84,6 @@ public class WarehouseKittingController {
     public String znp(Model model) {
         WarehouseKittingService.Section section =
                 WarehouseKittingService.Section.ZNP;
-
-        List<KittingZnpSerialRow> products =
-                kittingService.findZnpProducts(section);
-
-        addSectionAttributes(section, model);
-
-        model.addAttribute("products", products);
-
-        return section.getView();
-    }
-
-    /**
-     * Комплектование полуфабрикатов — работы склада полуфабрикатов.
-     *
-     * Тот же иерархический разрез «изделие → операции», что и у
-     * комплектования ЗНП: кладовщику нужно видеть изделия, их
-     * комплектовочные операции и номер заказа-комплектующего, под
-     * который поднята работа. Различаются только подразделение склада
-     * и подпись заголовка — разметка и логика обобщены в
-     * warehouse/kitting/fragments/znp-list.
-     */
-    @GetMapping({"/kitting-semi", "/kitting-semi/"})
-    public String semiFinished(Model model) {
-        WarehouseKittingService.Section section =
-                WarehouseKittingService.Section.SEMI_FINISHED;
 
         List<KittingZnpSerialRow> products =
                 kittingService.findZnpProducts(section);
@@ -270,6 +246,174 @@ public class WarehouseKittingController {
         }
 
         return "redirect:/warehouse/kitting-" + target.param();
+    }
+
+    /**
+     * Массовое проведение всех экземпляров одной строки списка.
+     *
+     * Кладовщик закрывает операцию целиком: позиция на десять
+     * изделий закрывается десятью фактами, и провести их по одному —
+     * лишняя работа там, где спорить не о чем.
+     *
+     * Состав группы берётся из своего же списка раздела, а не из
+     * формы: ключ пары «операция + дата плана» тот же, которым группу
+     * собирает сервис распределения, поэтому чужая, закрытая или
+     * заблокированная работа в запрос просто не попадает.
+     *
+     * Экземпляры операции с контролируемыми параметрами обходятся: их
+     * закрывает только форма отметки, и закрытие без значений
+     * исказило бы данные техпроцесса. Каждое проведение идёт своими
+     * проверками права, повторности, зависности маршрута,
+     * приостановки заказа и состава заказа, поэтому частичный успех
+     * возможен: сколько закрылось — столько и подписывается.
+     */
+    @PostMapping("/kitting/complete-group")
+    public String completeGroup(
+            @RequestParam("operationId") Long operationId,
+            @RequestParam(name = "plannedDate", required = false) String plannedDate,
+            @RequestParam(name = "section", required = false) String section,
+            Authentication authentication,
+            RedirectAttributes redirectAttributes
+    ) {
+        WarehouseKittingService.Section target =
+                WarehouseKittingService.ofNullable(section);
+
+        LocalDate date = parseDateOrNull(plannedDate);
+
+        if (operationId == null || date == null) {
+            redirectAttributes.addFlashAttribute(
+                    "errorMessage",
+                    "Не удалось определить группу работ для проведения"
+            );
+
+            return "redirect:/warehouse/kitting-" + target.param();
+        }
+
+        AppUser user = userRepository
+                .findWithUnitsByUsernameIgnoreCase(
+                        authentication.getName()
+                )
+                .orElseThrow(() -> new IllegalStateException(
+                        "Учётная запись пользователя не найдена"
+                ));
+
+        AssignedOperationView group = operationsOf(target).stream()
+                .filter(op -> operationId.equals(op.operationId()))
+                .filter(op -> date.equals(op.plannedDate()))
+                .findFirst()
+                .orElse(null);
+
+        List<Long> rowIds = group == null
+                ? List.of()
+                : group.bulkCompletableRowIds();
+
+        if (rowIds.isEmpty()) {
+            redirectAttributes.addFlashAttribute(
+                    "errorMessage",
+                    group != null && group.controlParamCount() > 0
+                            ? "Провести сразу всю группу нельзя: операция требует "
+                              + "отметки контролируемых параметров, проведите "
+                              + "экземпляры по одному"
+                            : "Проводить нечего: все экземпляры уже закрыты либо "
+                              + "ждут предшествующую операцию"
+            );
+
+            return "redirect:/warehouse/kitting-" + target.param();
+        }
+
+        int completed = 0;
+        String failure = null;
+
+        for (Long rowId : rowIds) {
+            try {
+                suspensionService.assertRowOperable(rowId);
+
+                /*
+                 * Состав заказа проверяется до закрытия строки — та же
+                 * граница, что и при единичном проведении: кнопка не
+                 * имеет права закрывать работу заказом, в который не
+                 * внесён весь состав.
+                 */
+                String compositionError =
+                        kittingService.validateAttachedCells(rowId);
+
+                if (compositionError != null) {
+                    failure = compositionError;
+                    continue;
+                }
+
+                distributionService.completeRow(rowId, user);
+
+                /*
+                 * Хуки закрытия — как при единичном проведении:
+                 * completeRow уже записал дату факта, и закрытие видит
+                 * актуальное состояние графика.
+                 */
+                closureService.onRowCompleted(rowId);
+                closureService.onKittingRowCompleted(rowId);
+
+                completed++;
+            } catch (RuntimeException ex) {
+                /*
+                 * Строки неравноценны: часть могла закрыться раньше или
+                 * ждать предшественника. Первая же ошибка не имеет
+                 * права обрывать проведение остальных — иначе человек
+                 * увидел бы частично закрытую группу без шанса закрыть
+                 * её повторно тем же нажатием.
+                 */
+                failure = ex.getMessage();
+            }
+        }
+
+        if (completed > 0) {
+            redirectAttributes.addFlashAttribute(
+                    "successMessage",
+                    "Проведено экземпляров: " + completed
+                            + " из " + rowIds.size()
+            );
+        }
+
+        if (completed < rowIds.size()) {
+            redirectAttributes.addFlashAttribute(
+                    "errorMessage",
+                    failure == null || failure.isBlank()
+                            ? "Не все экземпляры проведены: часть ждёт "
+                              + "предшествующую операцию или закрыта ранее"
+                            : failure
+            );
+        }
+
+        return "redirect:/warehouse/kitting-" + target.param();
+    }
+
+    /**
+     * Список операций раздела — источник состава группы.
+     *
+     * Раздел «Комплектование деталей и материалов» отбирает строки
+     * сам, без поднятого заказ-комплектующего, остальные — общим
+     * отбором. Источник обязан совпадать с тем, что нарисовано на
+     * странице, иначе группа не нашлась бы по ключу и кнопка
+     * отчиталась бы «проводить нечего» при работе на экране.
+     */
+    private List<AssignedOperationView> operationsOf(
+            WarehouseKittingService.Section section
+    ) {
+        return section == WarehouseKittingService.Section.PLAIN
+                ? kittingService.findPlainOperations(section)
+                : kittingService.findOperations(section);
+    }
+
+    /** Дата плана из формы: пустая или неверная — null. */
+    private static LocalDate parseDateOrNull(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+
+        try {
+            return LocalDate.parse(value.trim());
+        } catch (RuntimeException ex) {
+            return null;
+        }
     }
 
     /**

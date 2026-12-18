@@ -545,6 +545,18 @@ public class DispatcherZnpImportController {
                             id, selection.sensorSerialId()
                     )
             );
+
+            /*
+             * Группы комплектования для каждой строки дерева:
+             * для системы — пусто, для остальных — все группы
+             * с флагом сопоставления с изделием выгрузки.
+             */
+            model.addAttribute(
+                    "treeLineGroups",
+                    importService.treeLineGroups(
+                            id, selection.sensorSerialId()
+                    )
+            );
         }
 
         return "dispatcher/znp-import/link";

@@ -149,10 +149,9 @@ public final class MenuCatalog {
         items.add(item("warehouse.subassembly-kitting", "Комплектование подсборок", "/warehouse/subassembly-kitting", "warehouse", "Подсборки", ICON_DOC));
         items.add(item("warehouse.kitting-znp", "Комплектование ячеек по ЗНП", "/warehouse/kitting-znp", "warehouse", "Комплектование", ICON_DOC));
         items.add(item("warehouse.kitting-plain", "Комплектование деталей и материалов", "/warehouse/kitting-plain", "warehouse", "Комплектование", ICON_DOC));
-        items.add(item("warehouse.kitting-semi", "Комплектование полуфабрикатов", "/warehouse/kitting-semi", "warehouse", "Комплектование", ICON_DOC));
-        items.add(item("warehouse.kitting-device", "Комплектование приборов", "/warehouse/kitting-device", "warehouse", "Комплектование", ICON_DOC));
-        items.add(item("warehouse.instrument-kitting", "Комплектация групп ЗНП на приборы", "/warehouse/instrument-kitting", "warehouse", "Комплектование", ICON_DOC));
-        items.add(item("warehouse.devices", "Приёмка групповых ЗНП", "/warehouse/devices", "warehouse", "Приборы", ICON_DOC));
+        items.add(item("warehouse.devices", "Приёмка групповых ЗНП на приборы", "/warehouse/devices", "warehouse", "Приборы", ICON_DOC));
+        items.add(item("warehouse.instrument-kitting", "Комплектация групп ЗНП на приборы", "/warehouse/instrument-kitting", "warehouse", "Приборы", ICON_DOC));
+        items.add(item("warehouse.kitting-device", "Комплектование приборов для передачи на СГП", "/warehouse/kitting-device", "warehouse", "Приборы", ICON_DOC));
         items.add(item("warehouse.quarantine-transfer-cells", "Перемещение из изолятора", "/warehouse/quarantine-transfer/cells", "warehouse", "Ячейки", ICON_DOC));
         items.add(item("warehouse.sgp.stock", "Позиции на складе", "/warehouse/sgp/stock", "warehouse", "Склад ГП", ICON_BOX));
         items.add(item("warehouse.sgp.acceptance", "Приёмка на склад", "/warehouse/sgp/acceptance", "warehouse", "Склад ГП", ICON_DOC));
@@ -302,10 +301,9 @@ public final class MenuCatalog {
                     "warehouse.subassembly-kitting",
                     "warehouse.kitting-znp",
                     "warehouse.kitting-plain",
-                    "warehouse.kitting-semi",
-                    "warehouse.kitting-device",
-                    "warehouse.instrument-kitting",
                     "warehouse.devices",
+                    "warehouse.instrument-kitting",
+                    "warehouse.kitting-device",
                     "warehouse.quarantine-transfer-cells",
                     "warehouse.sgp.stock",
                     "warehouse.sgp.acceptance",

@@ -8,6 +8,7 @@ import ru.company.production.dto.OneCZnpImportRow;
 import ru.company.production.dto.ZnpImportRowView;
 import ru.company.production.entity.AppUser;
 import ru.company.production.entity.CustomerOrder;
+import ru.company.production.entity.CustomerOrderStatus;
 import ru.company.production.entity.Operation;
 import ru.company.production.entity.OperationName;
 import ru.company.production.entity.ProductSerial;
@@ -727,6 +728,163 @@ public class ZnpImportService {
     }
 
     /**
+     * Строка дерева с сопоставленными группами комплектования.
+     *
+     * Для каждой строки дерева (кроме системы) показываем все группы
+     * комплектования датчика и флаг: сопоставлена ли группа с изделием
+     * выгрузки этой строки.
+     *
+     * @param rowId        идентификатор строки дерева
+     * @param orderNumber  номер заказа в 1С
+     * @param productLabel изделие по выгрузке
+     * @param role         назначение (система / датчик / комплектующее)
+     * @param depth        глубина вложенности (для отступа)
+     * @param isSystem     признак системы (у системы групп нет)
+     * @param groups       группы комплектования с флагом сопоставления
+     */
+    public record TreeLineGroups(
+            Long rowId,
+            String orderNumber,
+            String productLabel,
+            String role,
+            int depth,
+            boolean isSystem,
+            List<GroupSlotMatch> groups
+    ) {
+    }
+
+    /**
+     * Группа комплектования и флаг сопоставления с изделием выгрузки.
+     *
+     * @param slot       слот группы
+     * @param groupName  название группы
+     * @param matched    сопоставлена ли группа с изделием выгрузки
+     * @param operations названия комплектовочных операций группы
+     */
+    public record GroupSlotMatch(
+            int slot,
+            String groupName,
+            boolean matched,
+            List<String> operations
+    ) {
+    }
+
+    /**
+     * Группы комплектования для каждой строки дерева.
+     *
+     * Для системы — пустой список групп.
+     * Для остальных строк — все группы комплектования датчика,
+     * с флагом: сопоставлена ли группа с изделием выгрузки этой строки.
+     */
+    @Transactional(readOnly = true)
+    public List<TreeLineGroups> treeLineGroups(
+            Long rowId,
+            Long sensorSerialId
+    ) {
+
+        List<ZnpImportRow> tree = collectTree(requirePending(rowId));
+
+        ProductSerial sensor = sensorSerialId == null
+                ? null
+                : productSerialRepository.findById(sensorSerialId).orElse(null);
+
+        if (sensor == null || sensor.getProductClassifier() == null) {
+            return List.of();
+        }
+
+        /* Группы комплектования датчика */
+        List<ZnpKittingGroupMatcher.KittingGroup> groups =
+                kittingGroupMatcher.groupsOf(
+                        sensor.getProductClassifier().getId()
+                );
+
+        /* Разбор дерева — для получения depth, role, productDisplay */
+        List<TreeRow> treeRows = treeBreakdown(rowId);
+
+        List<TreeLineGroups> result = new ArrayList<>();
+
+        for (TreeRow row : treeRows) {
+            boolean isSystem = row.productType()
+                    == ru.company.production.entity.ProductType.SYSTEM;
+
+            List<GroupSlotMatch> groupMatches = new ArrayList<>();
+
+            if (!isSystem) {
+                String productLabel = row.productDisplay();
+
+                for (ZnpKittingGroupMatcher.KittingGroup group : groups) {
+                    String groupName = group.name();
+                    String groupItemName = group.itemName();
+
+                    boolean matched = false;
+
+                    if (productLabel != null) {
+                        if (groupName != null && !groupName.isBlank()
+                                && kittingGroupMatcher.matchTitle(
+                                        productLabel, groupName)) {
+                            matched = true;
+                        }
+                        if (!matched
+                                && groupItemName != null
+                                && !groupItemName.isBlank()
+                                && kittingGroupMatcher.matchTitle(
+                                        productLabel, groupItemName)) {
+                            matched = true;
+                        }
+                    }
+
+                    /*
+                     * Показываем только сопоставленные группы:
+                     * нерелевантные позиции дерева диспетчеру не нужны —
+                     * ему видно, к какой группе привязано каждое изделие
+                     * и какие комплектовочные операции она закрывает.
+                     */
+                    if (matched) {
+                        groupMatches.add(new GroupSlotMatch(
+                                group.slot(),
+                                groupName,
+                                matched,
+                                group.operationLabels()
+                        ));
+                    }
+                }
+            }
+
+            result.add(new TreeLineGroups(
+                    row.rowId(),
+                    row.orderNumber(),
+                    row.productDisplay(),
+                    row.role(),
+                    row.depth(),
+                    isSystem,
+                    groupMatches
+            ));
+        }
+
+        return result;
+    }
+
+    /**
+     * Сопоставление группы комплектования с изделием из выгрузки.
+     *
+     * @param slot          слот группы
+     * @param name          название группы
+     * @param itemName      изделие для ЗНП
+     * @param operationLabel подпись операции
+     * @param mainSensor    признак основного датчика
+     * @param matchedItem   изделие из выгрузки, совпавшее с группой
+     */
+    public record KittingGroupMatchView(
+            int slot,
+            String name,
+            String itemName,
+            String operationLabel,
+            boolean mainSensor,
+            String matchedItem
+    ) {
+    }
+
+    /**
      * Группы комплектования маршрута изделия, к которому привязано
      * дерево, — в порядке слотов.
      */
@@ -754,6 +912,123 @@ public class ZnpImportService {
         }
 
         return views;
+    }
+
+    /**
+     * Сопоставление групп комплектования с изделиями из выгрузки.
+     *
+     * Для каждой группы комплектования датчика находим изделие из
+     * дерева выгрузки, которое совпадает с названием группы или
+     * изделием для ЗНП. Основная группа (отмечена "Основной датчик")
+     * сопоставляется с головным датчиком дерева.
+     */
+    @Transactional(readOnly = true)
+    public List<KittingGroupMatchView> kittingGroupMatches(
+            Long rowId,
+            Long sensorSerialId
+    ) {
+
+        List<ZnpImportRow> tree = collectTree(requirePending(rowId));
+
+        ProductSerial sensor = sensorSerialId == null
+                ? null
+                : productSerialRepository.findById(sensorSerialId).orElse(null);
+
+        if (sensor == null || sensor.getProductClassifier() == null) {
+            return List.of();
+        }
+
+        /* Группы комплектования датчика */
+        List<ZnpKittingGroupMatcher.KittingGroup> groups =
+                kittingGroupMatcher.groupsOf(
+                        sensor.getProductClassifier().getId()
+                );
+
+        Integer mainSlot = kittingGroupMatcher.mainSensorGroupSlot(
+                sensor.getProductClassifier().getId()
+        );
+
+        /* Изделия из дерева выгрузки (кроме системы и головного датчика) */
+        List<ZnpImportRow> items = new ArrayList<>();
+        for (ZnpImportRow node : tree) {
+            if (!isSystemRow(node) && !isMainSensorRow(node, tree)) {
+                items.add(node);
+            }
+        }
+
+        List<KittingGroupMatchView> result = new ArrayList<>();
+
+        for (ZnpKittingGroupMatcher.KittingGroup group : groups) {
+            boolean isMain = mainSlot != null && mainSlot == group.slot();
+
+            /* Ищем изделие из выгрузки, которое совпадает с группой */
+            String matchedItem = findMatchedItem(group, items);
+
+            result.add(new KittingGroupMatchView(
+                    group.slot(),
+                    group.name(),
+                    group.itemName(),
+                    group.operationLabel(),
+                    isMain,
+                    matchedItem
+            ));
+        }
+
+        return result;
+    }
+
+    /** Проверяет, является ли строка системой. */
+    private boolean isSystemRow(ZnpImportRow row) {
+        ZnpImportProductMatcher.ProductMatch match = matchOf(row);
+        return match != null
+                && match.matched()
+                && match.productType() == ProductType.SYSTEM;
+    }
+
+    /** Проверяет, является ли строка головным датчиком. */
+    private boolean isMainSensorRow(ZnpImportRow row, List<ZnpImportRow> tree) {
+        ZnpImportProductMatcher.ProductMatch target = kittingTarget(tree);
+        if (target == null || !target.matched()) {
+            return false;
+        }
+
+        ZnpImportProductMatcher.ProductMatch match = matchOf(row);
+        return match != null
+                && match.matched()
+                && match.productType() == ProductType.SENSOR
+                && match.classifierId().equals(target.classifierId());
+    }
+
+    /** Ищет изделие из выгрузки, которое совпадает с группой. */
+    private String findMatchedItem(
+            ZnpKittingGroupMatcher.KittingGroup group,
+            List<ZnpImportRow> items
+    ) {
+        String groupName = group.name();
+        String groupItemName = group.itemName();
+
+        for (ZnpImportRow item : items) {
+            String productLabel = item.getProductLabel();
+            if (productLabel == null) {
+                continue;
+            }
+
+            /* Сравниваем с названием группы */
+            if (groupName != null
+                    && !groupName.isBlank()
+                    && kittingGroupMatcher.matchTitle(productLabel, groupName)) {
+                return productLabel;
+            }
+
+            /* Сравниваем с изделием для ЗНП */
+            if (groupItemName != null
+                    && !groupItemName.isBlank()
+                    && kittingGroupMatcher.matchTitle(productLabel, groupItemName)) {
+                return productLabel;
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -1180,12 +1455,74 @@ public class ZnpImportService {
 
         Long systemClassId = systemClassifierId(tree, match);
 
+        /*
+         * Если система есть в дереве — ищем заказы, где есть и система,
+         * и датчик. Это основной сценарий: дерево "система → датчик →
+         * комплектующие" ищется в заказе покупателя.
+         */
+        if (systemClassId != null) {
+            List<Long> orderIds = productSerialRepository
+                    .findCustomerOrdersWithFreeSystemAndSensor(
+                            systemClassId,
+                            match.classifierId()
+                    );
+
+            /* Дедупликация: один заказ может появиться несколько раз,
+             * если у него несколько серийников-систем или датчиков. */
+            Set<Long> uniqueIds = new LinkedHashSet<>(orderIds);
+
+            if (!uniqueIds.isEmpty()) {
+                List<CustomerOrder> orders = customerOrderRepository
+                        .findAllById(uniqueIds);
+
+                List<CustomerOrderOption> fitting =
+                        customerOrderOptions(orders);
+
+                List<CustomerOrderOption> withPairs = new ArrayList<>();
+
+                for (CustomerOrderOption option : fitting) {
+                    withPairs.add(new CustomerOrderOption(
+                            option.customerOrderId(),
+                            option.number(),
+                            option.orderDateLabel(),
+                            0  // количество пар не важно для фильтра
+                    ));
+                }
+
+                Set<Long> fittingIds = new HashSet<>();
+
+                for (CustomerOrderOption option : withPairs) {
+                    fittingIds.add(option.customerOrderId());
+                }
+
+                int hidden = 0;
+
+                for (CustomerOrderOption option : availableCustomerOrders()) {
+                    if (!fittingIds.contains(option.customerOrderId())) {
+                        hidden++;
+                    }
+                }
+
+                return new CustomerOrderFilter(withPairs, hidden);
+            }
+        }
+
+        /*
+         * Если системы нет в дереве — ищем заказы, где есть только
+         * свободный датчик. Это сценарий "датчик комплектует сам себя".
+         */
         List<ProductSerial> free = productSerialRepository
                 .findFreeSerialsOfProductInCustomerOrders(
                         match.classifierId(),
                         match.sensorCatalogId(),
-                        systemClassId
+                        null  // система не требуется
                 );
+
+        if (free.isEmpty() && match.productType()
+                == ru.company.production.entity.ProductType.SENSOR) {
+            free = productSerialRepository
+                    .findFreeSensorSerialsInCustomerOrders();
+        }
 
         Map<Long, CustomerOrder> ordersById = new LinkedHashMap<>();
         Map<Long, List<ProductSerial>> freeByOrder = new LinkedHashMap<>();
@@ -1295,12 +1632,17 @@ public class ZnpImportService {
     /**
      * Пары «система + датчик» из свободных серийников одного заказа.
      *
-     * Серийники системы и датчика одного заказа сопоставляются по
-     * номеру изделия: в заказе покупателя они идут парами (система №1
-     * и датчик №1, система №2 и датчик №2), и это единственная связь,
-     * которую знает реестр — device_serial_id у системы не заполнен.
+     * В заказе покупателя система и её датчики идут последовательно
+     * по позициям: сначала система, затем её датчики (1-10 штук),
+     * потом следующая система и так далее. Группируем по позициям:
+     * каждая система "забирает" датчики, которые идут после неё до
+     * следующей системы.
      *
      * Системы в дереве нет — пара состоит из одного датчика.
+     *
+     * Если система есть в дереве, но её нет среди свободных серийников
+     * (она уже привязана или отсутствует в заказе) — система не
+     * требуется для пары: датчик принимается одиночно.
      */
     private static List<SerialPair> serialPairs(
             List<ProductSerial> free,
@@ -1309,31 +1651,28 @@ public class ZnpImportService {
             Long systemClassId
     ) {
 
-        Map<Integer, ProductSerial> systems = new LinkedHashMap<>();
-        Map<Integer, ProductSerial> sensors = new LinkedHashMap<>();
+        /* Сортируем по позиции в заказе */
+        List<ProductSerial> sorted = new ArrayList<>(free);
+        sorted.sort((a, b) -> {
+            Integer posA = a.getCustomerOrderItem() != null
+                    ? a.getCustomerOrderItem().getPosition() : 0;
+            Integer posB = b.getCustomerOrderItem() != null
+                    ? b.getCustomerOrderItem().getPosition() : 0;
+            return Integer.compare(posA, posB);
+        });
 
-        for (ProductSerial serial : free) {
-
-            if (isSystemSerial(serial, systemClassId)) {
-                systems.put(serial.getSerial(), serial);
-            } else if (isTargetSerial(serial, classifierId, sensorClassId)) {
-                sensors.put(serial.getSerial(), serial);
-            }
-        }
-
+        /* Группируем: система → её датчики */
         List<SerialPair> pairs = new ArrayList<>();
+        ProductSerial currentSystem = null;
 
-        for (Map.Entry<Integer, ProductSerial> entry : sensors.entrySet()) {
-
-            ProductSerial system = systemClassId == null
-                    ? null
-                    : systems.get(entry.getKey());
-
-            if (systemClassId != null && system == null) {
-                continue;
+        for (ProductSerial serial : sorted) {
+            if (isSystemSerial(serial, systemClassId)) {
+                /* Новая система — начинаем новую группу */
+                currentSystem = serial;
+            } else if (isTargetSerial(serial, classifierId, sensorClassId)) {
+                /* Датчик — привязываем к текущей системе */
+                pairs.add(new SerialPair(currentSystem, serial));
             }
-
-            pairs.add(new SerialPair(system, entry.getValue()));
         }
 
         return pairs;
@@ -1555,14 +1894,24 @@ public class ZnpImportService {
                 groups, mainSensorGroupSlot(tree)
         );
 
-        List<ProductSerial> free = productSerialRepository
-                .findAssignableReleaseDetailsByCustomerOrderId(
-                        customerOrderId,
-                        List.of(ProductType.SENSOR, ProductType.SYSTEM)
-                );
+        /*
+         * Загружаем ВСЕ свободные серийники заказа с позициями.
+         * Система и её датчики идут последовательно по позициям:
+         * сначала система, затем её датчики (1-10 штук), потом
+         * следующая система. Группировка происходит в serialPairs.
+         */
+        List<ProductSerial> free = new ArrayList<>(
+                productSerialRepository
+                        .findAssignableDetailsByCustomerOrderId(customerOrderId)
+        );
 
         List<SerialPairOption> options = new ArrayList<>();
 
+        /*
+         * Показываем пары "система + датчик".
+         * Если система есть в дереве — ищем пару.
+         * Если системы нет — показываем одиночные датчики.
+         */
         for (SerialPair pair : serialPairs(
                 free,
                 match.classifierId(),
@@ -2187,6 +2536,22 @@ public class ZnpImportService {
 
         CustomerOrder customerOrder =
                 requireCustomerOrder(customerOrderId);
+
+        /*
+         * Порядок жёсткий: сначала заказ покупателя ставится в план, и
+         * только потом к его позициям привязываются ЗНП. Привязка к
+         * заказу в статусе «Новый» оставила бы склад пустым: строки
+         * графика есть, но отбор заданий склада отсекает заказы в
+         * статусе NEW, и работа не появилась бы ни у кого.
+         */
+        if (customerOrder.getStatus() == CustomerOrderStatus.NEW) {
+            throw new IllegalStateException(
+                    "Заказ покупателя «" + customerOrder.getNumber()
+                            + "» не поставлен в план: сначала поставьте его "
+                            + "в план (кнопка «Планировать заказ»), и только "
+                            + "после этого привязывайте ЗНП"
+            );
+        }
 
         ProductSerial systemSerial = requireFreeSerial(
                 customerOrder, systemSerialId
@@ -3164,6 +3529,10 @@ public class ZnpImportService {
      * Группы читаются у датчика, а если датчика в дереве нет — у
      * головного изделия: именно его маршрут и его операции
      * комплектования будут заняты привязкой.
+     *
+     * Если у датчика нет групп — пробуем загрузить группы у
+     * классификатора системы: ТП может быть привязан к системе,
+     * а не к датчику directly.
      */
     private List<ZnpKittingGroupMatcher.KittingGroup> kittingGroups(
             List<ZnpImportRow> tree
@@ -3175,7 +3544,26 @@ public class ZnpImportService {
             return List.of();
         }
 
-        return kittingGroupMatcher.groupsOf(target.classifierId());
+        /*
+         * Сначала пробуем загрузить группы у целевого изделия (датчика).
+         */
+        List<ZnpKittingGroupMatcher.KittingGroup> groups =
+                kittingGroupMatcher.groupsOf(target.classifierId());
+
+        /*
+         * Если у датчика нет групп — пробуем загрузить группы у
+         * классификатора системы. Это нужно, когда ТП привязан к
+         * системе, а не к датчику directly.
+         */
+        if (groups.isEmpty()) {
+            Long systemClassId = systemClassifierId(tree, target);
+
+            if (systemClassId != null) {
+                groups = kittingGroupMatcher.groupsOf(systemClassId);
+            }
+        }
+
+        return groups;
     }
 
     /**

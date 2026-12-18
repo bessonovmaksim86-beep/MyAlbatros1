@@ -84,6 +84,31 @@ public interface ProductSerialRepository
     );
 
     /**
+     * Серийники, выданные заказом, — для списка заказов на производство.
+     *
+     * Третий источник колонки «Серийник(и)»: у головного ЗНП (на
+     * систему) серийник выдаётся заказу, но в состав выпуска не входит
+     * (состав — у выпуска верхнего уровня), и в связи serial_production_orders
+     * не попадает (у системы нет операций комплектования). Без этого
+     * источника серийник системы у головного ЗНП не показывался бы.
+     */
+    @Query("""
+            select
+                serial.issuedProductionOrder.id as orderId,
+                classifier.code as classifierCode,
+                serial.serial as serial,
+                serial.productType as productType
+            from ProductSerial serial
+            join serial.productClassifier classifier
+            where serial.issuedProductionOrder.id in :orderIds
+            order by serial.issuedProductionOrder.id,
+                     serial.productType, serial.serial
+            """)
+    List<ProductionOrderSerialRowView> findSerialsIssuedByOrderIds(
+            @Param("orderIds") Collection<Long> orderIds
+    );
+
+    /**
      * Принято ли какое-либо изделие из перечня на склад
      * ({@code accepted_at}).
      *
@@ -903,6 +928,159 @@ public interface ProductSerialRepository
             @Param("classifierId") Long classifierId,
             @Param("sensorClassId") Long sensorClassId,
             @Param("systemClassId") Long systemClassId
+    );
+
+    /**
+     * Свободные серийники типа SENSOR в заказах покупателя.
+     *
+     * Используется при разборе дерева выгрузки: если конкретный
+     * классификатор датчика не найден среди свободных серийников,
+     * но есть другие свободные датчики того же типа — их нужно
+     * найти для привязки. Это позволяет привязывать ЗНП к любым
+     * свободным датчикам, а не только к конкретному классификатору.
+     */
+    @Query("""
+            select serial
+            from ProductSerial serial
+            left join fetch serial.productClassifier classifier
+            left join fetch classifier.sensorCatalog
+            left join fetch serial.customerOrderItem item
+            left join fetch item.customerOrder customerOrder
+            where serial.customerOrderItem is not null
+              and serial.productType = ru.company.production.entity.ProductType.SENSOR
+              and not exists (
+                    select holder.id
+                    from ProductionOrder holder
+                    where holder.id = serial.issuedProductionOrder.id
+                      and holder.active = true
+                      and holder.status <>
+                          ru.company.production.entity.ProductionOrderStatus.CANCELLED
+                  )
+              and not exists (
+                    select link.id
+                    from SerialProductionOrder link
+                    join link.productionOrder linkOrder
+                    where link.serial = serial
+                      and linkOrder.active = true
+                      and linkOrder.status <>
+                          ru.company.production.entity.ProductionOrderStatus.CANCELLED
+                  )
+            order by customerOrder.number asc,
+                     item.position asc,
+                     serial.serial asc
+            """)
+    List<ProductSerial> findFreeSensorSerialsInCustomerOrders();
+
+    /**
+     * Свободные серийники типа SYSTEM в заказах покупателя.
+     *
+     * Используется при разборе дерева выгрузки: если конкретная
+     * система не найдена среди свободных серийников заказа (например,
+     * из-за отличия productType), но в заказе она есть — добираем её
+     * из всех свободных систем.
+     */
+    @Query("""
+            select serial
+            from ProductSerial serial
+            left join fetch serial.productClassifier classifier
+            left join fetch serial.customerOrderItem item
+            left join fetch item.customerOrder customerOrder
+            where serial.customerOrderItem is not null
+              and serial.productType = ru.company.production.entity.ProductType.SYSTEM
+              and not exists (
+                    select holder.id
+                    from ProductionOrder holder
+                    where holder.id = serial.issuedProductionOrder.id
+                      and holder.active = true
+                      and holder.status <>
+                          ru.company.production.entity.ProductionOrderStatus.CANCELLED
+                  )
+              and not exists (
+                    select link.id
+                    from SerialProductionOrder link
+                    join link.productionOrder linkOrder
+                    where link.serial = serial
+                      and linkOrder.active = true
+                      and linkOrder.status <>
+                          ru.company.production.entity.ProductionOrderStatus.CANCELLED
+                  )
+            order by customerOrder.number asc,
+                     item.position asc,
+                     serial.serial asc
+            """)
+    List<ProductSerial> findFreeSystemSerialsInCustomerOrders();
+
+    /**
+     * Заказы покупателя, где есть свободная система И свободный датчик.
+     *
+     * Возвращает ID заказов. Дедупликация и сортировка — на стороне
+     * вызывающего кода (DISTINCT + ORDER BY по не-SELECT колонке
+     * несовместимы в MySQL).
+     */
+    @Query("""
+            select customerOrder.id
+            from ProductSerial serial
+            join serial.customerOrderItem item
+            join item.customerOrder customerOrder
+            where serial.customerOrderItem is not null
+              and exists (
+                    select 1
+                    from ProductSerial sys
+                    join sys.customerOrderItem sysItem
+                    join sysItem.customerOrder sysOrder
+                    where sysOrder.id = customerOrder.id
+                      and sys.productClassifier.id = :systemClassId
+                      and not exists (
+                          select holder.id
+                          from ProductionOrder holder
+                          where holder.id = sys.issuedProductionOrder.id
+                            and holder.active = true
+                            and holder.status <>
+                                ru.company.production.entity.ProductionOrderStatus.CANCELLED
+                      )
+                      and not exists (
+                          select link.id
+                          from SerialProductionOrder link
+                          join link.productionOrder linkOrder
+                          where link.serial = sys
+                            and linkOrder.active = true
+                            and linkOrder.status <>
+                                ru.company.production.entity.ProductionOrderStatus.CANCELLED
+                      )
+                  )
+              and exists (
+                    select 1
+                    from ProductSerial sensor
+                    join sensor.customerOrderItem sensorItem
+                    join sensorItem.customerOrder sensorOrder
+                    where sensorOrder.id = customerOrder.id
+                      and (
+                            sensor.productClassifier.id = :sensorClassId
+                         or (:sensorClassId is not null
+                             and sensor.sensorCatalog.id = :sensorClassId)
+                          )
+                      and not exists (
+                          select holder.id
+                          from ProductionOrder holder
+                          where holder.id = sensor.issuedProductionOrder.id
+                            and holder.active = true
+                            and holder.status <>
+                                ru.company.production.entity.ProductionOrderStatus.CANCELLED
+                      )
+                      and not exists (
+                          select link.id
+                          from SerialProductionOrder link
+                          join link.productionOrder linkOrder
+                          where link.serial = sensor
+                            and linkOrder.active = true
+                            and linkOrder.status <>
+                                ru.company.production.entity.ProductionOrderStatus.CANCELLED
+                      )
+                  )
+            """)
+    List<Long> findCustomerOrdersWithFreeSystemAndSensor(
+            @Param("systemClassId") Long systemClassId,
+            @Param("sensorClassId") Long sensorClassId
     );
 
     /**

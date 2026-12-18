@@ -166,6 +166,27 @@ public record AssignedOperationView(
                 : String.join(", ", orderNumbers);
     }
 
+    /**
+     * Заказы на производство (ЗНП) группы одной строкой: «ЗНП-2026-14,
+     * ЗНП-2026-15». Собираются по экземплярам группы: номер ЗНП живёт
+     * в экземпляре, а не в группе, и до привязки колонка остаётся
+     * прочерком — работа ещё не подчинена заказу на производство.
+     */
+    public String znpLabel() {
+        if (instances == null || instances.isEmpty()) {
+            return "—";
+        }
+
+        List<String> numbers = instances.stream()
+                .map(OperationInstance::znpNumber)
+                .filter(number -> number != null && !number.isBlank())
+                .map(String::trim)
+                .distinct()
+                .toList();
+
+        return numbers.isEmpty() ? "—" : String.join(", ", numbers);
+    }
+
     /** Трудоёмкость группы без хвостовых нулей. */
     public String hoursLabel() {
         if (totalHours == null) {

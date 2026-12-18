@@ -203,6 +203,43 @@ public interface SerialProductionOrderRepository
     );
 
     /**
+     * Операции, под которые заказы заведены в матрице — колонка
+     * «Операция» списка заказов на производство.
+     *
+     * Заказ закрывает группу комплектования целиком, а в группе может
+     * стоять несколько операций (V129), поэтому у пары «заказ +
+     * серийник» строк несколько — по одной на операцию. Запрос отдаёт
+     * все они, без группировки: перечисление операций в клетке строит
+     * вызывающий код.
+     *
+     * Пакетность та же, что у {@link #findSerialsByOrderIds}: список
+     * показывает десятки заказов, и запрос на строку дал бы N+1.
+     */
+    @Query("""
+            select
+                link.productionOrder.id as orderId,
+                operationName.name as operationName
+            from SerialProductionOrder link
+            join link.operation operation
+            join operation.operationName operationName
+            where link.productionOrder.id in :orderIds
+            order by link.productionOrder.id, operationName.name
+            """)
+    List<OrderOperationRowView> findOperationNamesByOrderIds(
+            @Param("orderIds") Collection<Long> orderIds
+    );
+
+    /**
+     * Пара «заказ → операция» для списка заказов на производство.
+     */
+    interface OrderOperationRowView {
+
+        Long getOrderId();
+
+        String getOperationName();
+    }
+
+    /**
      * Заказ уже входит в изделие.
      *
      * Уникальный ключ uk_spo_serial_order отклонит повтор на уровне
@@ -253,10 +290,14 @@ public interface SerialProductionOrderRepository
      * ключ пары «серийник + операция», независимо от статуса заказа.
      *
      * Отличие от {@link #findActiveZnpLinksBySerialIds}: здесь нет
-     * ограничения статусом «в работе». Разделы комплектования обязаны
-     * показать операцию, как только под неё заведён заказ: диспетчер
-     * вносит номера ЗНП в карточке выпуска и ждёт, что склад увидит
-     * работу сразу, а не после отдельного поднятия заказа в работу.
+     * ограничения статусом «в работе». Запрос отвечает только на
+     * вопрос «под какой заказ заведена привязка» — границу «заказ
+     * взят в работу» держит отбор строк графика
+     * {@code OrderScheduleRowRepository.findKittingForUnits}, и
+     * переносить её сюда значило бы сломать второй потребитель
+     * запроса: реестр наличия склада показывает размещения по всем
+     * заказам, включая ещё не запущенные.
+     *
      * Граница списка строится тем же признаком «есть привязка с
      * операцией», что и в карточке выпуска, поэтому оба склада
      * показывают ровно те изделия, которым диспетчер завёл заказ, и не

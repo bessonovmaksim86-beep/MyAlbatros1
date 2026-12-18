@@ -2,6 +2,8 @@ package ru.company.production.service;
 
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.company.production.dto.AssignedOperationView;
@@ -12,6 +14,7 @@ import ru.company.production.entity.ClassifierInclusion;
 import ru.company.production.entity.Operation;
 import ru.company.production.entity.OperationTypeCode;
 import ru.company.production.entity.OrderScheduleRow;
+import ru.company.production.entity.OrganizationUnit;
 import ru.company.production.entity.ProductClassifier;
 import ru.company.production.entity.ProductSerial;
 import ru.company.production.entity.ProductType;
@@ -63,6 +66,9 @@ import java.util.regex.Pattern;
 @RequiredArgsConstructor
 public class WarehouseKittingService {
 
+    private static final Logger log =
+            LoggerFactory.getLogger(WarehouseKittingService.class);
+
     /**
      * Раздел комплектования: его подразделение склада, адрес и подписи.
      *
@@ -79,23 +85,11 @@ public class WarehouseKittingService {
         ZNP(
                 "ASSEMBLY_WAREHOUSE",
                 "Комплектование ячеек по ЗНП",
-                "Ячейки по заказам-комплектующим склада комплектования: "
-                        + "изделия, которые нужно собрать из комплектации "
-                        + "выпуска",
+                "Ячейки по заказам-комплектующим: изделия, которые нужно "
+                        + "собрать из комплектации выпуска",
                 "kitting-znp",
                 "warehouse/kitting/znp",
                 "znp"
-        ),
-
-        /** Склад полуфабрикатов отдаёт полуфабрикаты в сборку. */
-        SEMI_FINISHED(
-                "SEMI_FINISHED_PRODUCT_WAREHOUSE",
-                "Комплектование полуфабрикатов",
-                "Полуфабрикаты склада: изделия, которые склад выдаёт "
-                        + "в сборку по плану заказа покупателя",
-                "kitting-semi",
-                "warehouse/kitting/semi",
-                "semi"
         ),
 
         /**
@@ -119,14 +113,16 @@ public class WarehouseKittingService {
                 "Комплектование деталей и материалов",
                 "Комплектование деталей и материалов склада: работа, под "
                         + "которую заказ-комплектующий ещё не поднят, — "
-                        + "проводится одним фактом, без внесения состава",
+                        + "проводится одним фактом, без внесения состава. "
+                        + "Задание появляется, когда диспетчер взял заказ "
+                        + "в работу",
                 "kitting-plain",
                 "warehouse/kitting/plain",
                 "plain"
         ),
 
         /**
-         * Склад готовой продукции комплектует прибор под систему.
+         * Склад готовой продукции передаёт прибор на СГП.
          *
          * Раздел существует только для маршрутов, в которых технолог
          * поставил операцию получения прибора для системы
@@ -144,10 +140,11 @@ public class WarehouseKittingService {
          */
         DEVICE(
                 "FINISHED_PRODUCT_WAREHOUS",
-                "Комплектование приборов",
-                "Получение прибора со склада готовой продукции в состав "
-                        + "системы: работа появляется, только если "
-                        + "в техпроцессе есть операция получения прибора",
+                "Комплектование приборов для передачи на СГП",
+                "Передача приборов на склад готовой продукции: склад ГП "
+                        + "комплектует приборы системы. Работа появляется, "
+                        + "только если в техпроцессе есть операция получения "
+                        + "прибора",
                 "kitting-device",
                 "warehouse/kitting/device",
                 "device"
@@ -176,19 +173,28 @@ public class WarehouseKittingService {
         /**
          * Типы операций, из которых складывается работа этого раздела.
          *
-         * Общий набор комплектования к складу готовой продукции не
-         * относится: прибор не набирают из комплектации выпуска, его
-         * выдаёт отдельная операция маршрута. Поэтому склад ГП берёт
-         * только получение прибора для системы, а остальные разделы —
-         * привычный набор комплектования.
+         * Разделы «Комплектование ячеек по ЗНП» и «Комплектование
+         * деталей и материалов» делят работу по ТИПУ операции, а не
+         * по наличию привязки к ЗНП: ячейки собирают только операции
+         * комплектования ячеек по ЗНП (KITTING_ZNP), детали и
+         * материалы — только операции комплектования (KITTING).
+         *
+         * Склад готовой продукции берёт только получение прибора для
+         * системы (DEVICE_RECEIPT): прибор не набирают из комплектации
+         * выпуска, его выдаёт отдельная операция маршрута.
          *
          * Признак живёт в разделе, а не в сервисе: два разреза одного
          * склада и его счётчик обязаны отбирать одну и ту же работу.
          */
         public List<String> operationTypeCodes() {
-            return this == DEVICE
-                    ? List.of(OperationTypeCode.DEVICE_RECEIPT.name())
-                    : KITTING_TYPE_CODES;
+            return switch (this) {
+                case DEVICE ->
+                        List.of(OperationTypeCode.DEVICE_RECEIPT.name());
+                case ZNP ->
+                        List.of(OperationTypeCode.KITTING_ZNP.name());
+                case PLAIN ->
+                        List.of(OperationTypeCode.KITTING.name());
+            };
         }
     }
 
@@ -273,23 +279,49 @@ public class WarehouseKittingService {
      *
      * Строки плана планировщик создаёт при планировании заказа
      * покупателя, а заказ-комплектующий диспетчер заводит позже и не
-     * для каждой позиции. Пока заказа нет, кладовщик операцию не
-     * видел: в разделе «Комплектование ячеек по ЗНП» она не
-     * появляется, потому что там отбор идёт по наличию привязки
-     * «серийник + операция → ЗНП».
+     * для каждой позиции.
      *
-     * Этот раздел показывает именно такие строки — без ЗНП. Состав
-     * здесь неведом: вносить номер не в какой заказ, поэтому работа
-     * закрывается одним фактом проведения, без проверки ячеек и
-     * состава.
+     * Раздел показывает ВСЕ строки своего типа (KITTING): и те, под
+     * которые заказ-комплектующий уже поднят, и те, под которые ещё
+     * нет. Состав здесь неведом: вносить номер не в какой заказ,
+     * поэтому работа закрывается одним фактом проведения, без
+     * проверки ячеек и состава. Номер ЗНП, если строка к нему
+     * привязана, подписывает колонку «ЗНП» — его собирает
+     * {@link #splitByZnp} из привязки «серийник + операция → заказ»
+     * и передаёт в {@link WorkshopDistributionService#groupKittingRows}.
      *
      * Отбор тот же — горизонт, подразделение, типы операций — но
-     * исключаются строки, у которых уже есть привязка к ЗНП.
+     * строка без серийника в раздел не попадает: серийник рождается
+     * вместе с выпуском, а выпуск — когда диспетчер взял заказ в
+     * работу.
+     *
+     * Границу «заказ взят в работу» держит отбор строк
+     * {@link OrderScheduleRowRepository#findKittingForUnits}: план
+     * планировщик создаёт раньше решения диспетчера, и до взятия
+     * заказа в работу задания склада не существует.
      */
     @Transactional(readOnly = true)
     public List<AssignedOperationView> findPlainOperations(Section section) {
+        KittingRows rows = splitByZnp(section);
+
+        /*
+         * Раздел «Комплектование деталей и материалов» показывает
+         * ВСЕ строки своего типа (KITTING), а не только строки без
+         * поднятого заказ-комплектующего: работу склада закрывает
+         * кладовщик одним фактом проведения, и привязка ЗНП не
+         * скрывает от него операцию.
+         */
+        List<OrderScheduleRow> all = new ArrayList<>(rows.withZnp());
+        all.addAll(rows.withoutZnp());
+
+        /*
+         * Номера ЗНП по строкам графика: раздел показывает ВСЕ строки
+         * своего типа, и колонка «ЗНП» подписывает каждую из них —
+         * номер берётся из привязки «серийник + операция → заказ»,
+         * которую этот же отбор уже прочитал.
+         */
         return distributionService.groupKittingRows(
-                splitByZnp(section).withoutZnp()
+                all, rows.znpByRowId()
         );
     }
 
@@ -306,7 +338,7 @@ public class WarehouseKittingService {
         List<Long> unitIds = unitIds(section);
 
         if (unitIds.isEmpty()) {
-            return new KittingRows(List.of(), List.of());
+            return new KittingRows(List.of(), List.of(), Map.of());
         }
 
         List<OrderScheduleRow> rows = distributionService.findKittingRows(
@@ -314,7 +346,7 @@ public class WarehouseKittingService {
         );
 
         if (rows.isEmpty()) {
-            return new KittingRows(List.of(), List.of());
+            return new KittingRows(List.of(), List.of(), Map.of());
         }
 
         /*
@@ -335,25 +367,50 @@ public class WarehouseKittingService {
 
         Set<String> znpKeys = new LinkedHashSet<>();
 
+        /*
+         * Номер ЗНП по той же паре «серийник + операция»: он нужен
+         * колонке «ЗНП» раздела «Комплектование деталей и
+         * материалов». Один запрос отвечает и на вопрос «поднят ли
+         * заказ», и на вопрос «какой именно номер подписывает
+         * строку».
+         */
+        Map<String, String> znpByKey = new HashMap<>();
+
         if (!serialIds.isEmpty()) {
             for (KittingZnpLinkView link
                     : serialProductionOrderRepository
                             .findZnpLinksBySerialIds(serialIds)) {
 
-                znpKeys.add(pairKey(
+                String key = pairKey(
                         link.getSerialId(), link.getOperationId()
-                ));
+                );
+
+                znpKeys.add(key);
+                znpByKey.put(key, link.getZnpNumber());
             }
         }
 
         /*
-         * Строки без привязки: у строки без серийника или без заказа
-         * привязки быть не может, поэтому она остаётся в разделе
-         * «деталей и материалов» — это и есть работа, поднятая
-         * планированием, но не заказом.
+         * Строки без привязки: у строки без заказа привязки быть не
+         * может, поэтому она остаётся в разделе «деталей и
+         * материалов» — это и есть работа, поднятая планированием, но
+         * не заказом.
+         *
+         * Строка без серийника в разделы не попадает вовсе: серийник
+         * рождается вместе с выпуском, а выпуск — когда диспетчер взял
+         * заказ в работу. До этого момента работа ещё не выдана, и
+         * показывать её складу значило бы выдать кладовщику задания по
+         * позициям, ЗНП которых ещё даже не привязаны.
          */
         List<OrderScheduleRow> withZnp = new ArrayList<>();
         List<OrderScheduleRow> withoutZnp = new ArrayList<>();
+
+        /*
+         * Номера ЗНП по строкам графика: только у строк с привязкой
+         * «серийник + операция → заказ». Строка без привязки остаётся
+         * без номера — колонка «ЗНП» покажет прочерк.
+         */
+        Map<Long, String> znpByRowId = new HashMap<>();
 
         for (OrderScheduleRow row : rows) {
 
@@ -364,28 +421,44 @@ public class WarehouseKittingService {
             ProductionOrderSerialProjection serial =
                     serials.get(row.getId());
 
-            if (serial == null || serial.getSerialId() == null
-                    || !znpKeys.contains(
-                            pairKey(serial.getSerialId(),
-                                    row.getOperation().getId()))) {
+            if (serial == null || serial.getSerialId() == null) {
+                continue;
+            }
+
+            String key = pairKey(
+                    serial.getSerialId(), row.getOperation().getId()
+            );
+
+            if (!znpKeys.contains(key)) {
                 withoutZnp.add(row);
                 continue;
             }
 
             withZnp.add(row);
+
+            String znpNumber = znpByKey.get(key);
+
+            if (znpNumber != null && row.getId() != null) {
+                znpByRowId.put(row.getId(), znpNumber);
+            }
         }
 
-        return new KittingRows(withZnp, withoutZnp);
+        return new KittingRows(withZnp, withoutZnp, znpByRowId);
     }
 
     /**
      * Строки склада, под которые заказ-комплектующий поднят и не
      * поднят. Обе половины держатся вместе: разделы и их счётчики
      * обязаны делить один и тот же объём работы.
+     *
+     * {@code znpByRowId} — номер заказа на производство для строк с
+     * привязкой «серийник + операция → заказ»: по нему раздел
+     * «Комплектование деталей и материалов» подписывает колонку «ЗНП».
      */
     private record KittingRows(
             List<OrderScheduleRow> withZnp,
-            List<OrderScheduleRow> withoutZnp
+            List<OrderScheduleRow> withoutZnp,
+            Map<Long, String> znpByRowId
     ) {
     }
 
@@ -414,6 +487,9 @@ public class WarehouseKittingService {
         List<Long> unitIds = unitIds(section);
 
         if (unitIds.isEmpty()) {
+            log.warn("[KITTING-DIAG] раздел {}: подразделение склада "
+                            + "(код={}) не найдено в справочнике — список пуст",
+                    section.name(), section.getUnitCode());
             return List.of();
         }
 
@@ -422,6 +498,11 @@ public class WarehouseKittingService {
         );
 
         if (rows.isEmpty()) {
+            log.warn("[KITTING-DIAG] раздел {}: строк графика комплектования "
+                            + "нет (unitIds={}, типы={}). Проверь: заказ "
+                            + "покупателя спланирован и не в статусе НОВЫЙ, "
+                            + "а операции привязаны к подразделению склада",
+                    section.name(), unitIds, section.operationTypeCodes());
             return List.of();
         }
 
@@ -434,6 +515,11 @@ public class WarehouseKittingService {
                 serialService.resolve(rows);
 
         if (serials.isEmpty()) {
+            log.warn("[KITTING-DIAG] раздел {}: строк {} есть, но ни одна "
+                            + "не подписана серийником — состав выпуска не "
+                            + "создан (ЗНП не взят в работу?) или позиция "
+                            + "строки не совпадает с составом",
+                    section.name(), rows.size());
             return List.of();
         }
 
@@ -452,6 +538,9 @@ public class WarehouseKittingService {
         }
 
         if (serialIds.isEmpty()) {
+            log.warn("[KITTING-DIAG] раздел {}: серийники не определены "
+                            + "(serials={})",
+                    section.name(), serials.size());
             return List.of();
         }
 
@@ -462,9 +551,11 @@ public class WarehouseKittingService {
         Map<String, KittingZnpLinkView> znpByPair = new HashMap<>();
         Set<String> znpNumbers = new LinkedHashSet<>();
 
-        for (KittingZnpLinkView link
-                : serialProductionOrderRepository
-                        .findZnpLinksBySerialIds(serialIds)) {
+        List<KittingZnpLinkView> znpLinks =
+                serialProductionOrderRepository
+                        .findZnpLinksBySerialIds(serialIds);
+
+        for (KittingZnpLinkView link : znpLinks) {
 
             znpByPair.put(
                     pairKey(link.getSerialId(), link.getOperationId()),
@@ -472,6 +563,11 @@ public class WarehouseKittingService {
             );
             znpNumbers.add(link.getZnpNumber());
         }
+
+        log.info("[KITTING-DIAG] раздел {}: unitIds={}, строк графика={}, "
+                        + "серийников={}, связей серийник+операция→ЗНП={}",
+                section.name(), unitIds, rows.size(), serialIds.size(),
+                znpLinks.size());
 
         /*
          * Классификатор изделия-носителя: по нему ищется состав
@@ -1488,13 +1584,16 @@ public class WarehouseKittingService {
     public KittingCounts countSections() {
 
         /*
-         * «Комплектование ячеек по ЗНП» и «Комплектование деталей и
-         * материалов» делят строки одного склада пополам, поэтому
-         * отбор у них один; склад полуфабрикатов и склад готовой
-         * продукции считаются отдельно.
+         * Счётчики разделов считаются тем же отбором, что и их списки.
+         *
+         * «Комплектование ячеек по ЗНП» считает строки KITTING_ZNP с
+         * поднятым заказ-комплектующим (список раздела показывает
+         * только их), «Комплектование деталей и материалов» — все
+         * строки KITTING своего склада, склад готовой продукции
+         * считается отдельно.
          */
-        KittingRows assembly = splitByZnp(Section.ZNP);
-        KittingRows semi = splitByZnp(Section.SEMI_FINISHED);
+        KittingRows znpRows = splitByZnp(Section.ZNP);
+        KittingRows plainRows = splitByZnp(Section.PLAIN);
         KittingRows device = splitByZnp(Section.DEVICE);
 
         /*
@@ -1508,9 +1607,8 @@ public class WarehouseKittingService {
                 + device.withoutZnp().size();
 
         return new KittingCounts(
-                assembly.withZnp().size(),
-                semi.withZnp().size(),
-                assembly.withoutZnp().size(),
+                znpRows.withZnp().size(),
+                plainRows.withZnp().size() + plainRows.withoutZnp().size(),
                 deviceCount
         );
     }
@@ -1518,7 +1616,6 @@ public class WarehouseKittingService {
     /** Число работ каждого раздела комплектования. */
     public record KittingCounts(
             long znp,
-            long semiFinished,
             long plain,
             long device
     ) {
@@ -1546,8 +1643,25 @@ public class WarehouseKittingService {
      * отбирает работы по набору подразделений: если в справочнике
      * заведётся второе подразделение того же склада, раздел подхватит
      * его без правки кода.
+     *
+     * Исключение — «Комплектование ячеек по ЗНП»: его работа
+     * определяется ТИПОМ операции (KITTING_ZNP), а не складом,
+     * за которым техпроцесс закрепил операцию. В техпроцессе ячейки
+     * стоят за складом полуфабрикатов, а раздел живёт за складом
+     * комплектования, и отбор по подразделению оставил бы раздел
+     * пустым. Поэтому раздел берёт ячейки по ЗНП по всем
+     * подразделениям: тип операции уже уникален.
      */
     private List<Long> unitIds(Section section) {
+
+        if (section == Section.ZNP) {
+            return organizationUnitRepository
+                    .findAllByActiveTrueOrderByNameAsc()
+                    .stream()
+                    .map(OrganizationUnit::getId)
+                    .toList();
+        }
+
         return organizationUnitRepository
                 .findByCodeIgnoreCase(section.getUnitCode())
                 .map(unit -> List.of(unit.getId()))

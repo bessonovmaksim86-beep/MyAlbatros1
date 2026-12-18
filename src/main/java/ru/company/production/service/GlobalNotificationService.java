@@ -240,21 +240,14 @@ public class GlobalNotificationService {
                 kittingCounts.znp()
         ));
 
-        result.add(new CounterItem(
-                "warehouse-kitting-semi",
-                "Комплектование полуфабрикатов",
-                "/warehouse/kitting-semi",
-                kittingCounts.semiFinished()
-        ));
-
         /*
-         * Склад готовой продукции: прибор под систему. Ноль, если в
-         * маршрутах нет операции получения прибора, — тогда и задания
-         * на склад нет.
+         * Склад готовой продукции: прибор для передачи на СГП. Ноль,
+         * если в маршрутах нет операции получения прибора, — тогда и
+         * задания на склад нет.
          */
         result.add(new CounterItem(
                 "warehouse-kitting-device",
-                "Комплектование приборов",
+                "Комплектование приборов для передачи на СГП",
                 "/warehouse/kitting-device",
                 kittingCounts.device()
         ));

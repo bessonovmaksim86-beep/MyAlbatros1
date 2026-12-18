@@ -45,6 +45,12 @@ import java.math.RoundingMode;
  *                      запрещено, в перечне видна подпись
  * @param scrappedReason причина отбраковки — отображается вместо
  *                      статуса «В работе»
+ * @param znpNumber     номер заказа на производство (ЗНП), под
+ *                      который заведена строка: склад ведёт работу по
+ *                      заказам-комплектующим, и кладовщику нужен
+ *                      именно этот номер, а не плановая подпись
+ *                      «поз. · экз.»; для строк заказа покупателя —
+ *                      пусто
  */
 public record OperationInstance(
         Long rowId,
@@ -63,7 +69,8 @@ public record OperationInstance(
         boolean needsControlParams,
         boolean returnedForRework,
         boolean scrapped,
-        String scrappedReason
+        String scrappedReason,
+        String znpNumber
 ) {
 
     /**
@@ -105,6 +112,32 @@ public record OperationInstance(
         return serialNumber == null || serialNumber.isBlank()
                 ? instanceLabel()
                 : serialNumber.trim();
+    }
+
+    /**
+     * Изделие подписью склада: номер заказа на производство (ЗНП), под
+     * который заведена работа, а до его появления — серийный номер
+     * выпуска; нет и того — плановая подпись «поз. · экз.».
+     *
+     * Склад комплектует по заказам-комплектующим: кладовщику нужен
+     * номер, под который диспетчер поднял заказ, потому что по позиции
+     * плана его в реестре выпуска не найти.
+     */
+    public String kittingProductLabel() {
+        return znpNumber != null && !znpNumber.isBlank()
+                ? znpNumber.trim()
+                : productLabel();
+    }
+
+    /**
+     * Номер заказа на производство (ЗНП) отдельной подписью: до
+     * появления привязки — прочерк, а не плановая подпись «поз. ·
+     * экз.», иначе колонка повторяла бы соседнюю.
+     */
+    public String znpLabel() {
+        return znpNumber == null || znpNumber.isBlank()
+                ? "—"
+                : znpNumber.trim();
     }
 
     /**

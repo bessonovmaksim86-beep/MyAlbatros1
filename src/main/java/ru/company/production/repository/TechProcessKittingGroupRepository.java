@@ -37,4 +37,25 @@ public interface TechProcessKittingGroupRepository
     List<TechProcessKittingGroup> findBasicByClassifier(
             @Param("classifierId") Long classifierId
     );
+
+    /**
+     * Группы любого активного маршрута изделия.
+     *
+     * Используется при разборе дерева выгрузки: если базовый маршрут
+     * не содержит групп, но есть другой активный маршрут с группами —
+     * их нужно найти для сопоставления с изделиями ЗНП.
+     */
+    @Query("""
+            select grp
+            from TechProcessKittingGroup grp
+            join grp.techProcess process
+            join TechProcessClassifier link
+                 on link.techProcess.id = process.id
+            where link.classifier.id = :classifierId
+              and process.active = true
+            order by link.basic desc, grp.slot asc
+            """)
+    List<TechProcessKittingGroup> findAnyActiveByClassifier(
+            @Param("classifierId") Long classifierId
+    );
 }

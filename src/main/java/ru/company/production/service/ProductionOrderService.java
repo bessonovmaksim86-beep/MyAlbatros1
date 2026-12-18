@@ -1365,11 +1365,24 @@ public class ProductionOrderService {
      */
     private void issueImportedRelease(ProductionOrder order) {
 
-        if (productionOrderItemRepository.countByOrderId(order.getId()) > 0) {
+        /*
+         * Состав строится от КОРНЯ дерева, а не от поддерева: серийники
+         * системы и датчика выдаются ГОЛОВНЫМ и датчиковым заказам, а
+         * брать в работу могут и вложенный ЗНП. От поддерева состав
+         * вышел бы пустым — строки графика не нашли бы серийник, и
+         * задания склада не появились бы.
+         */
+        ProductionOrder root = order;
+
+        while (root.getParentProductionOrder() != null) {
+            root = root.getParentProductionOrder();
+        }
+
+        if (productionOrderItemRepository.countByOrderId(root.getId()) > 0) {
             return;
         }
 
-        for (ProductionOrder node : subtree(order)) {
+        for (ProductionOrder node : subtree(root)) {
 
             if (node.getId() == null) {
                 continue;
