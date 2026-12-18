@@ -79,6 +79,43 @@ public class AdminStartSerialsController {
     }
 
     /**
+     * Сброс стартового номера к указанному значению («Скинуть до»).
+     *
+     * Отлично от сохранения проверкой диапазона: сервис отклоняет
+     * сброс, если номера между новым стартом и занятым максимумом
+     * взяты в работу (проведены операции или заказ по ним не удалён).
+     * Отказ приходит текстом исключения и возвращается флеш-сообщением.
+     */
+    @PostMapping("/reset")
+    public String reset(
+            @RequestParam("classifierId") Long classifierId,
+            @RequestParam(name = "startSerial", required = false) String startSerial,
+            RedirectAttributes redirectAttributes
+    ) {
+        try {
+            Integer value = parse(startSerial);
+
+            startSerialService.resetTo(classifierId, value);
+
+            redirectAttributes.addFlashAttribute(
+                    "successMessage",
+                    "Стартовый номер сброшен до " + value
+                            + ": ряд начинается с него"
+            );
+        } catch (
+                IllegalArgumentException
+                | IllegalStateException exception
+        ) {
+            redirectAttributes.addFlashAttribute(
+                    "errorMessage",
+                    exception.getMessage()
+            );
+        }
+
+        return "redirect:/admin/start-serials";
+    }
+
+    /**
      * Разбор поля формы: пустое значение и ноль означают «не задан».
      *
      * Нечисленное значение отклоняется с текстом, а не молча приводится к

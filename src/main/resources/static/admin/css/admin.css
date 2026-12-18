@@ -991,6 +991,14 @@ body {
     gap: 6px;
 }
 
+/*
+ * Форма сброса («Скинуть до») стоит под формой сохранения:
+ * две формы в одной ячейке не должны слипаться.
+ */
+.admin-start-serials-reset {
+    margin-top: 6px;
+}
+
 .admin-start-serials-input {
     width: 90px;
     padding: 6px 8px;

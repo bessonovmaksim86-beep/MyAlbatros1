@@ -23,8 +23,13 @@ import ru.company.production.repository.CustomerOrderRepository;
 import ru.company.production.repository.CustomerRepository;
 import ru.company.production.repository.OrderPriorityRepository;
 import ru.company.production.repository.OrderScheduleRowRepository;
+import ru.company.production.repository.PendingDefectRepository;
 import ru.company.production.repository.ProductClassifierRepository;
 import ru.company.production.repository.ProductSerialOperationRepository;
+import ru.company.production.repository.ProductionItemLinkRepository;
+import ru.company.production.repository.ProductionOrderItemRepository;
+import ru.company.production.repository.SerialMovementEventRepository;
+import ru.company.production.repository.SerialProductionOrderRepository;
 import ru.company.production.repository.SystemComponentProjection;
 import ru.company.production.repository.TechProcessClassifierRepository;
 import ru.company.production.repository.TechProcessRepository;
@@ -35,6 +40,7 @@ import java.time.LocalDate;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.Locale;
 import java.util.regex.Matcher;
@@ -97,6 +103,19 @@ public class CustomerOrderService {
      * и снятие заказа с работы оставляют после себя висячие резервы.
      */
     private final ProductSerialRepository productSerialRepository;
+
+    /*
+     * Удаление серийников заказа вместе с заказом (см. delete):
+     * журнал перемещений, позиции выпуска, матрицу комплектования
+     * и заявки на отбраковку приходится снимать до удаления из
+     * реестра — их ключи висят на product_serials с ограничением,
+     * и удаление номера упёрлось бы в них.
+     */
+    private final SerialMovementEventRepository movementEventRepository;
+    private final ProductionItemLinkRepository itemLinkRepository;
+    private final SerialProductionOrderRepository kittingLinkRepository;
+    private final PendingDefectRepository pendingDefectRepository;
+    private final ProductionOrderItemRepository productionOrderItemRepository;
 
     private static final String NUMBER_PREFIX = "ЗП-";
 
@@ -584,11 +603,14 @@ public class CustomerOrderService {
      * Помечает заказ покупателя удалённым.
      *
      * Заказ не стирается из базы, а снимается с работы (active = false)
-     * и получает статус «Удалён»: на него ссылаются выпуск, график цеха
-     * и реестр серийников, поэтому физическое удаление разорвало бы
+     * и получает статус «Удалён»: на него ссылаются выпуск и график
+     * цеха, поэтому физическое удаление разорвало бы
      * прослеживаемость — ровно ради этого статуса DELETED и введён (V13).
      * Снятие с работы выводит заказ из всех списков и счётчиков: они
-     * отобраны по active = true.
+     * отобраны по active = true. Серийные номера, входящие в заказ,
+     * удаляются из реестра вместе с заказом (см. ниже): хозяина у них
+     * больше нет, а запись заказа остаётся ради выпущенных и историчных
+     * заказов на производство.
      *
      * УДАЛЯТЬ МОЖНО ТОЛЬКО ЗАКАЗ БЕЗ ПРОВЕДЁННЫХ ОПЕРАЦИЙ. Проведённой
      * считается любая работа, зафиксированная по изделиям заказа:
@@ -617,10 +639,19 @@ public class CustomerOrderService {
      *   * запланированные цеховые операции изделий заказа
      *     (product_serial_operations с пустым actual_date) — иначе они
      *     висели бы в матрице изделия и в загрузке исполнителя;
-     *   * резерв номеров, выданных самому заказу (V45).
+     *   * серийные номера, выданные самому заказу (V45): номер,
+     *     зарезервированный для позиции снятого с работы заказа,
+     *     больше не имеет хозяина, а занятый максимум ряда держал бы
+     *     за удалённым заказом номер, который можно выдать заново.
+     *     Связи, удерживающие номер в реестре (журнал перемещений,
+     *     позиции выпуска, матрица комплектования, заявки на
+     *     отбраковку), снимаются до удаления; система, взявшая
+     *     донора серии из этих номеров (V107), теряет ссылку на
+     *     донора и остаётся в реестре.
      *
-     * Факты (проведённые строки, закрытые операции, реестр серийников)
-     * не трогаются: они переживают заказ.
+     * Факты (проведённые строки графика, закрытые цеховые операции)
+     * не трогаются: они переживают заказ — но именно они не дают
+     * удалить заказ, по которому работа уже проведена.
      */
     @Transactional
     public CustomerOrder delete(Long id) {
@@ -658,23 +689,63 @@ public class CustomerOrderService {
         );
 
         /*
-         * Запланированные цеховые операции изделий снимаются ДО работы
-         * с резервом: unlinkReleasedByCustomerOrderId обнуляет
-         * customer_order_item_id, и после него вторая ветвь запроса
-         * (изделие зарезервировано позицией заказа) уже ничего бы не
-         * нашла.
+         * Запланированные цеховые операции изделий снимаются ДО
+         * удаления серийников: вторая ветвь запроса ищет операции по
+         * позиции заказа (product_serials.customer_order_item_id),
+         * и после удаления серийников она уже ничего бы не нашла.
          */
         productSerialOperationRepository
                 .deletePlannedByCustomerOrderId(id);
 
         /*
-         * Резерв номеров, выданных заказу заранее, освобождается;
-         * номера, уже подхваченные выпуском, только отвязываются от
-         * позиций — реестр серийников неизменяем (те же вызовы, что
-         * при пересоздании состава заказа).
+         * Серийные номера заказа удаляются из реестра вместе с
+         * заказом: номер, зарезервированный для позиции снятого с
+         * работы заказа, больше не имеет хозяина. Список номеров
+         * снимается до чистки связей: запросы ниже идут с
+         * clearAutomatically и очищают контекст.
          */
-        productSerialRepository.deleteFreeByCustomerOrderId(id);
-        productSerialRepository.unlinkReleasedByCustomerOrderId(id);
+        List<Long> serialIds = productSerialRepository
+                .findDetailsByCustomerOrderId(id)
+                .stream()
+                .map(ProductSerial::getId)
+                .filter(Objects::nonNull)
+                .toList();
+
+        if (!serialIds.isEmpty()) {
+            /*
+             * Журнал перемещений, сборка, комплектование и заявки
+             * на отбраковку снимаются первыми: их ключи висят на
+             * реестре с ограничением, и удаление номера упёрлось бы
+             * в них.
+             */
+            movementEventRepository.deleteBySerialIdIn(serialIds);
+
+            itemLinkRepository.deleteAll(
+                    itemLinkRepository.findBySerialIdIn(serialIds)
+            );
+
+            kittingLinkRepository.deleteBySerialIdIn(serialIds);
+
+            pendingDefectRepository.detachSerialBySerialIds(serialIds);
+
+            /*
+             * Система, взявшая донора серии из удаляемых номеров
+             * (V107), теряет ссылку на донора: ключ стоит с
+             * ограничением, а система принадлежит другому заказу
+             * и остаётся в реестре.
+             */
+            productSerialRepository.detachDeviceSerial(serialIds);
+
+            /*
+             * Позиции выпуска теряют привязку изделия: ключ
+             * production_order_items.serial_id стоит с ограничением
+             * (V17), а позиции снятых или отменённых выпусков
+             * переживают свои заказы.
+             */
+            productionOrderItemRepository.detachSerials(serialIds);
+
+            productSerialRepository.deleteAllByIdInBatch(serialIds);
+        }
 
         /*
          * Заказ перечитывается: все запросы выше идут с

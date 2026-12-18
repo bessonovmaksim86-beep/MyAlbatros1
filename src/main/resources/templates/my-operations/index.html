@@ -27,6 +27,9 @@
             <link rel="stylesheet"
                   th:href="@{/my-operations/css/control-actions.css}">
 
+            <link rel="stylesheet"
+                  th:href="@{/my-operations/css/numbers-panel.css}">
+
     <link rel="stylesheet"
           th:if="${isSKGeneral}"
           th:href="@{/quality/css/quality.css}">
@@ -64,6 +67,21 @@
                     }">
                         Работы, закреплённые за вами
                     </p>
+
+                </div>
+
+                <!--
+                    Ввод номеров изделий — сбоку от заголовка: человек
+                    приходит к станку с изделием в руках, и номер он
+                    вносит сам, не поднимаясь к списку за строкой.
+                -->
+                <div class="page-head-actions">
+
+                    <button type="button"
+                            class="btn secondary"
+                            id="numbersPanelToggle">
+                        Ввести номера
+                    </button>
 
                 </div>
 
@@ -139,6 +157,209 @@
                 (V38) — номером ячейки, внесённой складом.
             -->
             <div th:replace="~{my-operations/fragments/mode-switch :: modeSwitch(${operationMode})}"></div>
+
+            <!--
+                Панель «Ввести номера»: работа опознаётся номером
+                изделия, а не строкой списка.
+
+                Механизм ввода — тот же, что у сканирования ячеек
+                партии: номер добавляется в перечень кнопкой или
+                Enter, каждый снимается крестиком, а номер, которого нет
+                среди закреплённых за человеком, подсвечивается красным
+                ещё до проверки.
+
+                Проверка и проведение — серверные: право проведения и
+                зависимость маршрута считает сервис по своей границе, и
+                клиентская подсветка обязана уступать ей, иначе панель
+                обещала бы проведение там, где сервер его отверг.
+            -->
+            <section class="card numbers-panel"
+                     id="numbersPanel"
+                     th:hidden="${!numbersPanel}">
+
+                <div class="card-head">
+
+                    <div>
+
+                        <h2>Ввести номера изделий</h2>
+
+                        <small>
+                            Внесите номер изделия — серийный номер
+                            выпуска или номер ячейки группового ЗНП —
+                            и нажмите «Добавить». Номер, который не
+                            закреплён за вами, подсвечивается красным.
+                            Кнопка «Проверить» сверяет каждый номер с
+                            вашими работами: напротив доступной появится
+                            название операции и кнопка «Провести».
+                        </small>
+
+                    </div>
+
+                    <span class="badge"
+                          id="numbersCount"
+                          th:text="'Введено номеров: ' + ${
+                              numberChecks == null ? 0 : #lists.size(numberChecks)
+                          }">
+                        Введено номеров: 0
+                    </span>
+
+                </div>
+
+                <div class="card-body">
+
+                    <form method="post"
+                          th:action="@{/my-operations/numbers}"
+                          id="numbersForm">
+
+                        <input th:if="${_csrf != null}"
+                               type="hidden"
+                               th:name="${_csrf.parameterName}"
+                               th:value="${_csrf.token}">
+
+                        <input type="hidden"
+                               name="mode"
+                               th:value="${operationMode}">
+
+                        <input type="hidden"
+                               name="periodFrom"
+                               th:value="${periodFrom}">
+
+                        <input type="hidden"
+                               name="periodTo"
+                               th:value="${periodTo}">
+
+                        <div class="numbers-panel__input">
+
+                            <input type="text"
+                                   id="numbersField"
+                                   autocomplete="off"
+                                   spellcheck="false"
+                                   placeholder="Номер изделия: 9 цифр, например 121200022"
+                                   aria-label="Номер изделия">
+
+                            <button type="button"
+                                    class="btn secondary"
+                                    id="numbersAdd">
+                                Добавить
+                            </button>
+
+                        </div>
+
+                        <ul class="numbers-panel__list"
+                            id="numbersList"
+                            th:attr="data-known=${knownNumbersLabel}">
+
+                            <li class="numbers-panel__item"
+                                th:each="check : ${numberChecks}"
+                                th:classappend="${check.ok()
+                                    ? ' is-ok' : ' is-error'}"
+                                th:attr="data-number=${check.number()}">
+
+                                <input type="hidden"
+                                       name="numbers"
+                                       th:value="${check.number()}">
+
+                                <span class="numbers-panel__number"
+                                      th:text="${check.number()}">
+                                    121200022
+                                </span>
+
+                                <button type="button"
+                                        class="numbers-panel__remove"
+                                        aria-label="Убрать номер">
+                                    &times;
+                                </button>
+
+                                <!--
+                                    Напротив доступной работы — название
+                                    операции и кнопка проведения.
+                                    Проведение отправляет ту же форму с
+                                    тем же перечнем номеров, поэтому
+                                    закрытие по одному не теряет остаток
+                                    введённого.
+                                -->
+                                <span class="numbers-panel__verdict"
+                                      th:if="${check.ok()}">
+
+                                    <span class="numbers-panel__operation"
+                                          th:text="${check.operationTitle()}">
+                                        Сборка узла
+                                    </span>
+
+                                    <small class="numbers-panel__planned"
+                                           th:if="${check.plannedDateLabel() != null}"
+                                           th:text="'от ' + ${check.plannedDateLabel()}">
+                                        от 01.10.2026
+                                    </small>
+
+                                    <button type="submit"
+                                            class="btn primary"
+                                            name="completeNumber"
+                                            th:value="${check.number()}">
+                                        Провести
+                                    </button>
+
+                                </span>
+
+                                <!--
+                                    Напротив остальных — причины отказа:
+                                    «не назначено», «ждёт предшественника»,
+                                    «уже проведён». Без перечня красная
+                                    строка читается как сбой проверки, и
+                                    человек ищет ошибку не там.
+                                -->
+                                <span class="numbers-panel__errors"
+                                      th:unless="${check.ok()}">
+
+                                    <span th:each="error : ${check.errors()}"
+                                          th:text="${error}">
+                                        Номер не назначен вам
+                                    </span>
+
+                                </span>
+
+                            </li>
+
+                        </ul>
+
+                        <p class="numbers-panel__empty"
+                           id="numbersEmpty"
+                           th:hidden="${#lists.isEmpty(numberChecks)}">
+                            Введённых номеров пока нет
+                        </p>
+
+                        <div class="numbers-panel__actions">
+
+                            <button type="button"
+                                    class="btn secondary"
+                                    id="numbersClear">
+                                Очистить ввод
+                            </button>
+
+                            <button type="submit"
+                                    class="btn primary">
+                                Проверить
+                            </button>
+
+                        </div>
+
+                    </form>
+
+                    <!--
+                        Пустой перечень: «Проверить» на пустом списке
+                        не даёт вердикта, и молчание панели читается
+                        как сработавшая кнопка.
+                    -->
+                    <p class="numbers-panel__hint"
+                       th:if="${numbersPanel and
+                               (numberChecks == null
+                                or #lists.isEmpty(numberChecks))}">
+                        Введите хотя бы один номер изделия.
+                    </p>
+
+                </div>
+
+            </section>
 
             <!--
                 Руководителю список собирают из двух источников: работы,
@@ -1242,6 +1463,13 @@ function submitControlAction(action) {
     controlCountLabel();
 })();
 </script>
+
+<!--
+    Панель «Ввести номера»: добавление, удаление и подсветка номеров.
+    Вердикт считает сервер, скрипт трогает только перечень — иначе
+    клиентская проверка разошлась бы с границей проведения.
+-->
+<script th:src="@{/my-operations/js/numbers-panel.js}"></script>
 
 </body>
 </html>

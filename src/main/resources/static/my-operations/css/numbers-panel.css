@@ -1,0 +1,172 @@
+/*
+ * Панель «Ввести номера» в «Моих операциях».
+ *
+ * Перечень номеров повторяет приём сканирования ячеек партии: поле
+ * ввода, чипсы номеров и крестик удаления. Отличие одно — чипс здесь
+ * строка, а не ярлык: напротив номера стоит вердикт проверки, и в
+ * строку он не лёг бы.
+ *
+ * Три цвета несут три разных смысла, и смешивать их нельзя:
+ *   is-unassigned — номер не закреплён за этим человеком (подсветка
+ *                   клиентская, до нажатия «Проверить»);
+ *   is-error      — сервер нашёл работу, но провести её нельзя;
+ *   is-ok         — работу можно закрыть, напротив стоит кнопка.
+ */
+
+/* -------------------------------------------------------
+   Поле ввода
+   ------------------------------------------------------- */
+
+.numbers-panel__input {
+    display: flex;
+    gap: 10px;
+    align-items: flex-start;
+
+    margin-bottom: 14px;
+}
+
+.numbers-panel__input input {
+    box-sizing: border-box;
+    flex: 1 1 auto;
+
+    height: 44px;
+    padding: 0 14px;
+
+    font-family: 'Consolas', 'Courier New', monospace;
+    font-size: 16px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+
+    border: 2px solid var(--navy, #073e75);
+    border-radius: 10px;
+}
+
+.numbers-panel__input input:focus {
+    outline: none;
+
+    border-color: var(--orange, #ef7d00);
+    box-shadow: 0 0 0 3px rgba(239, 125, 0, 0.16);
+}
+
+/* -------------------------------------------------------
+   Перечень номеров
+   ------------------------------------------------------- */
+
+.numbers-panel__list {
+    display: grid;
+    gap: 6px;
+
+    margin: 0 0 14px;
+    padding: 10px;
+
+    list-style: none;
+
+    background: #f8fafc;
+    border: 1px dashed var(--line, #dce4eb);
+    border-radius: 10px;
+}
+
+.numbers-panel__item {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+
+    padding: 8px 12px;
+
+    background: #fff;
+    border: 1px solid var(--line, #dce4eb);
+    border-radius: 10px;
+}
+
+/*
+ * Красный — номеру, которое не закреплено за человеком, и работе,
+ * которую провести нельзя. Цвет один намеренно: и то и другое
+ * означает «здесь проводить нельзя», а различие читается по подписи
+ * справа.
+ */
+.numbers-panel__item.is-unassigned,
+.numbers-panel__item.is-error {
+    color: #a12d35;
+    background: #fff0f1;
+    border-color: #efc6ca;
+}
+
+.numbers-panel__item.is-ok {
+    color: #18794e;
+    background: #f2fbf5;
+    border-color: #b9dec9;
+}
+
+.numbers-panel__number {
+    font-family: 'Consolas', 'Courier New', monospace;
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+}
+
+.numbers-panel__remove {
+    padding: 0;
+
+    color: inherit;
+    font: inherit;
+    font-size: 16px;
+    line-height: 1;
+
+    cursor: pointer;
+
+    background: none;
+    border: 0;
+}
+
+/*
+ * Вердикт уходит вправо: номер и крестик остаются слева, чтобы
+ * перечень читался как перечень, а не как таблица причин.
+ */
+.numbers-panel__verdict,
+.numbers-panel__errors {
+    margin-left: auto;
+
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+
+    font-size: 12px;
+}
+
+.numbers-panel__errors {
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 2px;
+
+    text-align: right;
+}
+
+.numbers-panel__operation {
+    font-weight: 700;
+}
+
+.numbers-panel__planned {
+    color: #6c7b89;
+}
+
+/* -------------------------------------------------------
+   Подсказки и действия
+   ------------------------------------------------------- */
+
+.numbers-panel__empty,
+.numbers-panel__hint {
+    color: var(--muted, #6c7b89);
+    font-size: 12px;
+}
+
+.numbers-panel__hint {
+    margin: 0;
+}
+
+.numbers-panel__actions {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+}

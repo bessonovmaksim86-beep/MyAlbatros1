@@ -141,6 +141,94 @@ public class StartSerialService {
     }
 
     /**
+     * Сбрасывает стартовый номер к указанному значению («Скинуть
+     * до»).
+     *
+     * Отлично от {@link #save} только проверкой диапазона: сброс
+     * вниз имеет смысл, когда ряд действительно начинается с
+     * нового значения, а номера между новым стартом и занятым
+     * максимумом свободны. Если хотя бы один номер диапазона взят
+     * в работу (проведены операции, заказ по номеру не удалён),
+     * сброс отклоняется: иначе администратор получил бы ряд,
+     * который «начинается» с числа, уже обогнанного занятыми
+     * номерами.
+     *
+     * Пустое значение не принимается: «скинуть» — это действие к
+     * конкретному числу, а не снятие старта (для этого есть
+     * пустое поле формы сохранения).
+     */
+    @Transactional
+    public ProductClassifier resetTo(Long classifierId, Integer startSerial) {
+
+        ProductClassifier classifier = classifierRepository
+                .findById(classifierId)
+                .orElseThrow(() -> new IllegalArgumentException(
+                        "Классификатор не найден"
+                ));
+
+        if (startSerial == null || startSerial < 1) {
+            throw new IllegalArgumentException(
+                    "Укажите номер, до которого сбрасывать стартовый"
+            );
+        }
+
+        if (startSerial > MAX_SERIAL) {
+            throw new IllegalArgumentException(
+                    "Стартовый номер «" + startSerial + "» больше "
+                            + "допустимого " + MAX_SERIAL
+                            + ": серия пятизначная"
+            );
+        }
+
+        assertRangeFree(classifier, startSerial);
+
+        classifierRepository.updateStartSerial(classifierId, startSerial);
+
+        return classifier;
+    }
+
+    /**
+     * Проверка «номера между новым стартом и занятым максимумом
+     * свободны».
+     *
+     * Выше занятого максимума номеров в реестре нет по определению,
+     * поэтому проверка нужна только когда новый старт ниже максимума:
+     * в диапазоне [старт, максимум] могут остаться серийники,
+     * занятые живым производством, и сброс через них вернул бы в
+     * ряд задвоенные номера.
+     */
+    private void assertRangeFree(
+            ProductClassifier classifier,
+            int startSerial
+    ) {
+
+        String numberingKey = SerialNumbering.keyFor(classifier);
+
+        Integer max = serialRepository
+                .findMaxSerialByNumberingKey(numberingKey);
+
+        int maxUsed = max == null ? 0 : max;
+
+        if (startSerial >= maxUsed) {
+            return;
+        }
+
+        List<Integer> busy = serialRepository
+                .findBusySerialsInRange(numberingKey, startSerial, maxUsed);
+
+        if (!busy.isEmpty()) {
+            throw new IllegalArgumentException(
+                    "Сброс до " + startSerial + " невозможен: номера "
+                            + busy.stream().map(String::valueOf)
+                                  .reduce((a, b) -> a + ", " + b)
+                                  .orElse("")
+                            + " взяты в работу — проведены операции "
+                            + "или заказ по ним не удалён"
+            );
+        }
+    }
+
+    /**
      * Заданный старт, который реально определит выдачу.
      *
      * Для датчика это наибольший из заданных по роду (общий ряд), для

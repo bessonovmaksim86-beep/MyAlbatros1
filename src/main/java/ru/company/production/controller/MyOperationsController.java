@@ -11,6 +11,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
+import org.springframework.web.util.UriComponentsBuilder;
 import ru.company.production.entity.AppUser;
 import ru.company.production.entity.ControlReturn;
 import ru.company.production.entity.ReworkReturn;
@@ -18,6 +19,8 @@ import ru.company.production.dto.AssignedOperationView;
 import ru.company.production.dto.ControlParamCompletionForm;
 import ru.company.production.dto.ControlParamView;
 import ru.company.production.dto.ControlParamValueForm;
+import ru.company.production.dto.NumberCheckResult;
+import ru.company.production.dto.OperationInstance;
 import ru.company.production.dto.SystemBindingView;
 import ru.company.production.dto.QuarantineFilter;
 import ru.company.production.dto.RepairKittingGroup;
@@ -41,6 +44,7 @@ import ru.company.production.dto.ControlReturnView;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -99,6 +103,14 @@ public class MyOperationsController {
      */
     private static final DateTimeFormatter RU_DATE =
             DateTimeFormatter.ofPattern("dd.MM.yyyy");
+
+    /*
+     * Длина полного номера изделия: код классификатора и пятизначная
+     * серия («1212» + «00022»). Столько же цифр выделяет из строки
+     * сканирование ячеек партии, поэтому панель «Ввести номера»
+     * применяет тот же приём разбора.
+     */
+    private static final int FULL_NUMBER_LENGTH = 9;
 
     /**
      * Горизонт показа работ: количество дней от сегодняшнего.
@@ -186,6 +198,7 @@ public class MyOperationsController {
             @RequestParam(name = "expanded", required = false) String expanded,
             @RequestParam(name = "periodFrom", required = false) String periodFrom,
             @RequestParam(name = "periodTo", required = false) String periodTo,
+            @RequestParam(name = "numbers", required = false) List<String> numbers,
             Authentication authentication,
             Model model
     ) {
@@ -312,6 +325,38 @@ public class MyOperationsController {
         model.addAttribute(
                 "operations",
                 completedView ? completed : pending
+        );
+
+        /*
+         * Панель «Ввести номера» держится на адресе, а не на сессии:
+         * введённые номера приезжают параметром {@code numbers}, поэтому
+         * кнопка «Проверить» и «Провести» возвращают человека на тот же
+         * список с тем же перечнем номеров, и панель не теряет то, что
+         * человек внёс.
+         *
+         * Признак открытости — сам факт параметра: пустое «?numbers=»
+         * значит «панель открыта, но номеров в ней нет», и человек
+         * видит подсказку, а не закрытую панель после нажатия кнопки.
+         */
+        boolean numbersPanel = numbers != null;
+
+        model.addAttribute("numbersPanel", numbersPanel);
+
+        /*
+         * Перечень номеров, закреплённых за этим человеком, — для
+         * мгновенной подсветки: номер, которого нет в списке,
+         * подкрашивается ещё до нажатия «Проверить». Считается по
+         * собранной половине, поэтому номер из другой половины светится
+         * красным до проверки, а после неё получает вердикт сервера —
+         * тот же перечень работ, что и на экране.
+         */
+        model.addAttribute("knownNumbersLabel", knownNumbersLabel(assigned));
+
+        model.addAttribute(
+                "numberChecks",
+                numbersPanel
+                        ? checkNumbers(user, period, numbers, groupBase, assigned)
+                        : List.of()
         );
 
         /*
@@ -1044,6 +1089,402 @@ public class MyOperationsController {
          * закрывавший работу из неё, обязан остаться там же.
          */
         return redirectToList(mode, expanded, periodFrom, periodTo);
+    }
+
+    /**
+     * Панель «Ввести номера»: проверка перечня и проведение по номеру.
+     *
+     * Действие различается параметром формы, а не адресом: обе кнопки
+     * отправляют одну и ту же форму с одним и тем же перечнем номеров,
+     * и разделение адресов заставило бы держать перечень в двух местах.
+     *
+     * {@code completeNumber} — номер, работу по которому закрывают:
+     * напротив него стоит кнопка «Провести». Отсутствие параметра
+     * значит «Проверить», и человек возвращается на тот же список с
+     * перерисованной панелью.
+     *
+     * Проведение идёт теми же проверками, что и кнопка экземпляра в
+     * списке: приостановка заказа, право проведения, повторность,
+     * зависимость маршрута и возврат с контроля держатся в
+     * {@link WorkshopDistributionService#completeRow}, а контроллер
+     * лишь передаёт причину отказа.
+     */
+    @PostMapping("/numbers")
+    public String numbers(
+            @RequestParam(name = "numbers", required = false) List<String> numbers,
+            @RequestParam(name = "completeNumber", required = false)
+                    String completeNumber,
+            @RequestParam(name = "mode", required = false) String mode,
+            @RequestParam(name = "periodFrom", required = false) String periodFrom,
+            @RequestParam(name = "periodTo", required = false) String periodTo,
+            Authentication authentication,
+            RedirectAttributes redirectAttributes
+    ) {
+        AppUser user = currentUser(authentication);
+        Period period = resolvePeriod(periodFrom, periodTo);
+        List<String> entered = normalizeNumbers(numbers);
+        String view = viewMode(mode);
+        boolean groupBase = GROUP_MODE.equals(view)
+                || GROUP_COMPLETED_MODE.equals(view);
+
+        if (completeNumber != null && !completeNumber.isBlank()) {
+            String key = normalizeNumber(completeNumber);
+
+            /*
+             * Своя половина списка подставляется в индекс, а не пустая:
+             * индекс читает открытую половину из переданного перечня и
+             * добирает вторую запросом, поэтому пустой перечень здесь
+             * означал бы «работ нет» и кнопка молча отказала бы.
+             */
+            List<AssignedOperationView> own = groupBase
+                    ? distributionService.findMyGroupOperations(
+                            user, period.from(), period.to())
+                    : distributionService.findMyOperations(
+                            user, period.from(), period.to());
+
+            NumberMatch match = numberIndex(user, period, groupBase, own)
+                    .getOrDefault(key, List.of())
+                    .stream()
+                    .filter(item -> item.instance().canComplete())
+                    .findFirst()
+                    .orElse(null);
+
+            if (match == null) {
+                redirectAttributes.addFlashAttribute(
+                        "errorMessage",
+                        "Провести нельзя: доступной работы по номеру "
+                                + key + " нет"
+                );
+            } else {
+                Long rowId = match.instance().rowId();
+
+                try {
+                    suspensionService.assertRowOperable(rowId);
+
+                    /*
+                     * Операция с контролируемыми параметрами закрывается
+                     * только формой отметки — та же граница, что и у
+                     * списка: прямое проведение обессмыслило бы отметки,
+                     * которые требует техпроцесс.
+                     */
+                    if (controlParamService.hasControlParams(rowId)) {
+                        return "redirect:" + completeFormUrl(
+                                rowId, mode, null, periodFrom, periodTo);
+                    }
+
+                    distributionService.completeRow(rowId, user);
+
+                    /*
+                     * Хуки — те же, что при закрытии экземпляра из
+                     * списка: заказ-комплектующий закрывается только
+                     * после записи факта.
+                     */
+                    closureService.onRowCompleted(rowId);
+                    closureService.onKittingRowCompleted(rowId);
+
+                    redirectAttributes.addFlashAttribute(
+                            "successMessage",
+                            "Экземпляр проведён"
+                    );
+                } catch (RuntimeException ex) {
+                    redirectAttributes.addFlashAttribute(
+                            "errorMessage",
+                            ex.getMessage() == null
+                                    ? "Не удалось провести экземпляр"
+                                    : ex.getMessage()
+                    );
+                }
+            }
+        }
+
+        return "redirect:" + numbersListUrl(
+                mode, periodFrom, periodTo, entered);
+    }
+
+    /**
+     * Карта «номер изделия → его работы» по обоим основаниям списка.
+     *
+     * Номером служат серийный номер выпуска и номер ячейки группового
+     * ЗНП: то и другое подписывает экземпляр в «Моих операциях», и
+     * человек вносит тот номер, который видит на изделии.
+     *
+     * Берутся обе половины, а не открытая: номер не зависит от
+     * переключателя вида, и «не назначено» обязано означать «не
+     * назначено вам», а не «нет в этой половине списка».
+     *
+     * Порядок работ — по дате плана: номер принадлежит нескольким
+     * работам одного исполнителя чаще, чем одной, и кнопка закрывает
+     * ту, что наступила раньше.
+     */
+    private Map<String, List<NumberMatch>> numberIndex(
+            AppUser user, Period period, boolean groupBase,
+            List<AssignedOperationView> own) {
+
+        List<AssignedOperationView> regular = groupBase
+                ? distributionService.findMyOperations(
+                        user, period.from(), period.to())
+                : own;
+        List<AssignedOperationView> group = groupBase
+                ? own
+                : distributionService.findMyGroupOperations(
+                        user, period.from(), period.to());
+
+        List<AssignedOperationView> all = new ArrayList<>(regular);
+
+        all.addAll(group);
+
+        all.sort(Comparator
+                .comparing(AssignedOperationView::plannedDate,
+                        Comparator.nullsLast(Comparator.naturalOrder()))
+                .thenComparing(AssignedOperationView::title));
+
+        Map<String, List<NumberMatch>> index = new LinkedHashMap<>();
+
+        for (AssignedOperationView groupView : all) {
+            if (groupView.instances() == null) {
+                continue;
+            }
+
+            for (OperationInstance instance : groupView.instances()) {
+                for (String number : new String[] {
+                        instance.serialNumber(), instance.cellNumber()}) {
+
+                    if (number == null || number.isBlank()) {
+                        continue;
+                    }
+
+                    index.computeIfAbsent(
+                                    number.trim(),
+                                    key -> new ArrayList<>()
+                            )
+                            .add(new NumberMatch(groupView, instance));
+                }
+            }
+        }
+
+        return index;
+    }
+
+    /**
+     * Вердикт по каждому введённому номеру.
+     *
+     * Номер, по которому есть работа с правом проведения, получает
+     * название операции и кнопку; остальные получают перечень причин —
+     * по одной на каждую найденную работу, иначе исполнитель не узнал
+     * бы, какой именно узел маршрута его держит.
+     */
+    private List<NumberCheckResult> checkNumbers(
+            AppUser user, Period period, List<String> entered,
+            boolean groupBase, List<AssignedOperationView> own) {
+
+        Map<String, List<NumberMatch>> index =
+                numberIndex(user, period, groupBase, own);
+        List<NumberCheckResult> result = new ArrayList<>();
+
+        for (String raw : entered) {
+            String number = normalizeNumber(raw);
+
+            if (number.isEmpty()) {
+                continue;
+            }
+
+            List<NumberMatch> matches =
+                    index.getOrDefault(number, List.of());
+
+            if (matches.isEmpty()) {
+                result.add(NumberCheckResult.rejected(
+                        number, List.of("Номер не назначен вам")));
+                continue;
+            }
+
+            List<NumberMatch> operable = matches.stream()
+                    .filter(match -> match.instance().canComplete())
+                    .toList();
+
+            if (!operable.isEmpty()) {
+                NumberMatch first = operable.get(0);
+
+                result.add(NumberCheckResult.ready(
+                        number,
+                        first.group().title(),
+                        first.group().formattedDate(),
+                        first.instance().rowId()
+                ));
+                continue;
+            }
+
+            List<String> errors = new ArrayList<>();
+
+            for (NumberMatch match : matches) {
+                String reason = blockReason(match.instance());
+
+                errors.add(matches.size() > 1
+                        ? "«" + match.group().title() + "»: " + reason
+                        : reason);
+            }
+
+            result.add(NumberCheckResult.rejected(number, errors));
+        }
+
+        return result;
+    }
+
+    /**
+     * Почему работу по номеру закрыть нельзя.
+     *
+     * Порядок проверок повторяет порядок, в котором их проходит
+     * {@link WorkshopDistributionService#completeRow}: брак и доработка
+     * снимают право проведения совсем, повторность и зависимость
+     * маршрута проверяются после, и подпись обязана называть первую
+     * из них — иначе человек правил бы не то, что удерживает работу.
+     */
+    private static String blockReason(OperationInstance instance) {
+        if (instance.completed()) {
+            return instance.completedLabel() == null
+                    ? "уже проведён"
+                    : "уже проведён " + instance.completedLabel();
+        }
+
+        if (instance.scrapped()) {
+            return instance.scrappedLabel();
+        }
+
+        if (instance.returnedForRework()) {
+            return "позиция на доработке — провести нельзя";
+        }
+
+        if (instance.blocked()) {
+            return instance.blockedLabel();
+        }
+
+        return "проведение недоступно";
+    }
+
+    /**
+     * Номер изделия из поля ввода.
+     *
+     * Сканер и вставка из таблицы приносят пробелы и служебный
+     * префикс, поэтому девять цифр выделяются из строки отдельно — тот
+     * же приём, что у сканирования ячеек партии. Строка иной длины
+     * остаётся как введена: номер может быть короче, и молча обрезать
+     * его значило бы проверить не то, что внёс человек.
+     */
+    private static String normalizeNumber(String value) {
+        if (value == null) {
+            return "";
+        }
+
+        String trimmed = value.trim();
+        String digits = trimmed.replaceAll("\\D", "");
+
+        return digits.length() == FULL_NUMBER_LENGTH ? digits : trimmed;
+    }
+
+    /** Перечень номеров формы — в том порядке, в котором их внёс человек. */
+    private static List<String> normalizeNumbers(List<String> values) {
+        if (values == null) {
+            return List.of();
+        }
+
+        List<String> result = new ArrayList<>();
+
+        for (String value : values) {
+            String number = normalizeNumber(value);
+
+            if (!number.isEmpty()) {
+                result.add(number);
+            }
+        }
+
+        return result;
+    }
+
+    /**
+     * Номера изделий, закреплённые за этим человеком, — подписью к
+     * панели.
+     *
+     * Перечень едет строкой, а не JSON: номер изделия — цифры, и
+     * разделитель в нём не встречается, поэтому разметка не несёт
+     * риска экранирования, который есть у любого встраивания данных в
+     * скрипт.
+     */
+    private static String knownNumbersLabel(
+            List<AssignedOperationView> groups) {
+
+        Set<String> numbers = new java.util.LinkedHashSet<>();
+
+        for (AssignedOperationView group : groups) {
+            if (group.instances() == null) {
+                continue;
+            }
+
+            for (OperationInstance instance : group.instances()) {
+                addIfNumber(numbers, instance.serialNumber());
+                addIfNumber(numbers, instance.cellNumber());
+            }
+        }
+
+        return String.join(",", numbers);
+    }
+
+    private static void addIfNumber(Set<String> numbers, String value) {
+        if (value != null && !value.isBlank()) {
+            numbers.add(value.trim());
+        }
+    }
+
+    /**
+     * Адрес списка с перечнем введённых номеров.
+     *
+     * Перечень едет параметрами адреса, а не flash-атрибутом: панель
+     * обязана пережить и «Назад», и обновление страницы, иначе человек,
+     * закрывающий работы по одному, терял бы остаток перечня на каждом
+     * нажатии «Провести».
+     */
+    private static String numbersListUrl(String mode, String periodFrom,
+            String periodTo, List<String> numbers) {
+
+        UriComponentsBuilder url =
+                UriComponentsBuilder.fromPath("/my-operations");
+        String view = viewMode(mode);
+
+        if (!REGULAR_MODE.equals(view)) {
+            url.queryParam("mode", view);
+        }
+
+        if (!blankToEmpty(periodFrom).isEmpty()) {
+            url.queryParam("periodFrom", periodFrom.trim());
+        }
+
+        if (!blankToEmpty(periodTo).isEmpty()) {
+            url.queryParam("periodTo", periodTo.trim());
+        }
+
+        /*
+         * Пустой перечень всё равно доезжает параметром: без него
+         * сервер не отличил бы «панель закрыта» от «панель открыта, но
+         * номеров в ней нет», и нажатие «Проверить» на пустом списке
+         * закрыло бы панель молча.
+         */
+        if (numbers.isEmpty()) {
+            url.queryParam("numbers", "");
+        } else {
+            numbers.forEach(number -> url.queryParam("numbers", number));
+        }
+
+        return url.encode().toUriString();
+    }
+
+    /**
+     * Работа, найденная по введённому номеру.
+     *
+     * Пара «группа + экземпляр» нужна обеим сторонам проверки:
+     * название операции берётся у группы, а право проведения и причина
+     * отказа — у экземпляра.
+     */
+    private record NumberMatch(
+            AssignedOperationView group,
+            OperationInstance instance) {
     }
 
     /**

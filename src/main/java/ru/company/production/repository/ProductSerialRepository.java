@@ -1918,4 +1918,104 @@ public interface ProductSerialRepository
 
         Long getProduced();
     }
+
+    /* ============================================================
+       СТАРТОВЫЕ НОМЕРА СЕРИЙ (раздел администратора, V86)
+       ============================================================ */
+
+    /**
+     * Номера диапазона, взятые в работу.
+     *
+     * Нужны проверке сброса стартового номера вниз (кнопка
+     * «Скинуть до»): админ обязан увидеть, что в диапазоне от
+     * нового старта до занятого максимума не осталось номеров,
+     * которыми пользуется живое производство, — иначе сброс
+     * вернул бы в ряд номер, задвоенный уже выданным изделием.
+     *
+     * Номер считается взятым в работу, если у него есть серийник
+     * реестра и хотя бы один живой признак:
+     *
+     *   * проведена цеховая операция (actual_date, V19) — факт
+     *     работы, который переживает любой заказ;
+     *   * номер зарезервирован позицией ДЕЙСТВУЮЩЕГО заказа
+     *     покупателя (V45): заказ не удалён, номер имеет хозяина;
+     *   * номер выдан ДЕЙСТВУЮЩИМ заказом на производство;
+     *   * номер внесён в матрицу ДЕЙСТВУЮЩИХ заказов (V20) —
+     *     изделие собрано в чужое ЗНП/ЗП;
+     *   * номер оприходован складом (receiving_batch) — изделие
+     *     лежит на складе и не может быть выдано заново.
+     *
+     * Серийники, снятые вместе с удалённым заказом, в выборку не
+     * попадают: заказ удалён (active = false) либо записи уже нет.
+     * Путь {@code serial.customerOrderItem.id} — прямая колонка
+     * внешнего ключа, а не join: подзапрос обязан остаётся
+     * скалярным сравнением и не находить серийник без позиции.
+     */
+    @Query("""
+            select serial.serial
+            from ProductSerial serial
+            where serial.numberingKey = :numberingKey
+              and serial.serial between :fromSerial and :toSerial
+              and (
+                    exists (
+                        select op.id
+                        from ProductSerialOperation op
+                        where op.serial.id = serial.id
+                          and op.actualDate is not null
+                    )
+                 or exists (
+                        select item.id
+                        from CustomerOrderItem item
+                        where item.id = serial.customerOrderItem.id
+                          and item.customerOrder.active = true
+                    )
+                 or exists (
+                        select po.id
+                        from ProductionOrder po
+                        where po.id = serial.issuedProductionOrder.id
+                          and po.active = true
+                    )
+                 or exists (
+                        select link.id
+                        from SerialProductionOrder link
+                        where link.serial.id = serial.id
+                          and link.productionOrder.active = true
+                    )
+                 or serial.receivingBatch is not null
+                  )
+            order by serial.serial asc
+            """)
+    List<Integer> findBusySerialsInRange(
+            @Param("numberingKey") String numberingKey,
+            @Param("fromSerial") int fromSerial,
+            @Param("toSerial") int toSerial
+    );
+
+    /* ============================================================
+       УДАЛЕНИЕ ЗАКАЗА ПОКУПАТЕЛЯ: РЕЕСТР СЕРИЙНИКОВ
+       ============================================================ */
+
+    /**
+     * Снимает ссылку систем на удаляемых доноров серии (V107).
+     *
+     * Прибор, ставший донором, связан с системой колонкой
+     * device_serial_id с ограничением без каскада: удаление
+     * прибора-резерва упёрлось бы в ключ, а система обязана жить —
+     * она принадлежит другому заказу. Ссылка снимается: система
+     * теряет донора серии, но остаётся в реестре.
+     *
+     * Вызывать ДО пакетного удаления серийников.
+     */
+    @Modifying(
+            flushAutomatically = true,
+            clearAutomatically = true
+    )
+    @Query("""
+            update ProductSerial serial
+            set serial.deviceSerial = null
+            where serial.deviceSerial.id in :serialIds
+            """)
+    int detachDeviceSerial(
+            @Param("serialIds") Collection<Long> serialIds
+    );
 }

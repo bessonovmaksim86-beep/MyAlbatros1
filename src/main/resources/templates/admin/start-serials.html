@@ -56,6 +56,15 @@
                         ошибка, а избыточность — система выдаст следующий за
                         максимумом номер.
                     </p>
+
+                    <p>
+                        Кнопка «Скинуть до» сбрасывает стартовый номер к
+                        указанному числу — ряд начинается с него. Сброс вниз
+                        проверяется по диапазону: если номера между новым
+                        стартом и занятым максимумом взяты в работу
+                        (проведены операции или заказ по ним не удалён),
+                        сброс отклоняется.
+                    </p>
                 </div>
 
                 <span class="badge"
@@ -221,6 +230,42 @@
                                         <button type="submit"
                                                 class="btn primary compact">
                                             Сохранить
+                                        </button>
+                                    </form>
+
+                                    <!--
+                                        «Скинуть до» — сброс старта вниз к
+                                        указанному числу. Сервис проверяет
+                                        диапазон от нового старта до занятого
+                                        максимума и отклоняет сброс, если
+                                        номера взяты в работу: проведены
+                                        операции или заказ по ним не удалён.
+                                    -->
+                                    <form class="admin-start-serials-form admin-start-serials-reset"
+                                          th:action="@{/admin/start-serials/reset}"
+                                          method="post">
+
+                                        <input th:if="${_csrf != null}"
+                                               type="hidden"
+                                               th:name="${_csrf.parameterName}"
+                                               th:value="${_csrf.token}">
+
+                                        <input type="hidden"
+                                               name="classifierId"
+                                               th:value="${row.id}">
+
+                                        <input type="number"
+                                               name="startSerial"
+                                               class="admin-start-serials-input"
+                                               min="1"
+                                               max="99999"
+                                               step="1"
+                                               inputmode="numeric"
+                                               placeholder="сбросить до…">
+
+                                        <button type="submit"
+                                                class="btn secondary compact">
+                                            Скинуть до
                                         </button>
                                     </form>
 
