@@ -8,9 +8,10 @@ import ru.company.production.service.SerialNumbering;
  * Строка раздела «Стартовые номера серий».
  *
  * Показывает заданный старт, максимум, до которого ряд уже занят в
- * реестре, и номер, который система выдаст следующим. Разрыв между
- * вторым и первым — единственный способ проверить старт на месте: если
- * занятый максимум не ниже введённого, заданное значение уже не сработает.
+ * реестре, и номер, который система выдаст следующим. Следующий номер
+ * считает сервис: ряд начинается со старта и идёт вверх, пропуская
+ * занятые номера реестра, поэтому при старте ниже максимума следующим
+ * может оказаться не максимум + 1, а первый свободный номер со старта.
  *
  * Область нумерации ({@code numberingLabel}) обязательна: у датчиков ряд
  * общий на весь род, и без подписи «род» администратор поставил бы разным
@@ -43,12 +44,16 @@ public record StartSerialRowView(
         int effectiveStart,
 
         /** Самый большой занятый номер ряда (0, если ряда ещё нет). */
-        int maxUsedSerial
+        int maxUsedSerial,
+
+        /** Первый свободный номер от старта — его выдаст система. */
+        int nextSerial
 ) {
 
     public static StartSerialRowView of(ProductClassifier classifier,
                                         int effectiveStart,
-                                        int maxUsedSerial) {
+                                        int maxUsedSerial,
+                                        int nextSerial) {
 
         return new StartSerialRowView(
                 classifier.getId(),
@@ -59,13 +64,9 @@ public record StartSerialRowView(
                 numberingLabel(classifier),
                 classifier.getStartSerial(),
                 effectiveStart,
-                maxUsedSerial
+                maxUsedSerial,
+                nextSerial
         );
-    }
-
-    /** Номер, который выдаст система при следующем изделии этого ряда. */
-    public int nextSerial() {
-        return Math.max(maxUsedSerial + 1, effectiveStart);
     }
 
     /**
@@ -86,18 +87,6 @@ public record StartSerialRowView(
      */
     public boolean isStartSet() {
         return startSerial != null && startSerial >= 1;
-    }
-
-    /**
-     * Ряд уже дошёл дальше заданного старта.
-     *
-     * Нужно предупреждением в таблице, а не отказом при сохранении:
-     * максимум мог вырасти между открытием страницы и сохранением, и
-     * отклонять правку из-за этого значило бы не дать администратору
-     * убрать заведомо избыточный старт.
-     */
-    public boolean isStartBelowUsed() {
-        return isStartSet() && effectiveStart <= maxUsedSerial;
     }
 
     /**

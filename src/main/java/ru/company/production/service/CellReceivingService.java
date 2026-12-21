@@ -609,12 +609,15 @@ public class CellReceivingService {
     }
 
     /**
-     * Следующая свободная серия ряда классификатора: максимум реестра
-     * и максимум зарезервированных партий, плюс единица.
+     * Следующая свободная серия ряда классификатора.
      *
-     * Нижняя граница — стартовый номер ряда (миграция V86): приход
-     * склада выдаёт номера того же ряда, что и заказ на производство,
-     * и обязан считаться с ним одинаково.
+     * Ряд начинается со стартового номера (миграция V86) и идёт вверх,
+     * пропуская занятые номера реестра и диапазоны, зарезервированные
+     * неудалёнными партиями: приход склада выдаёт номера того же ряда,
+     * что и заказ на производство, и обязан считаться с ним одинаково.
+     *
+     * Пропуск занятых номеров нужен после сброса старта («Скинуть до»):
+     * ряд возвращается к освобождённым номерам, не задваивая занятые.
      */
     private int nextSerial(ProductClassifier classifier) {
 
@@ -632,10 +635,57 @@ public class CellReceivingService {
                 reservedMax == null ? 0 : reservedMax
         );
 
-        return Math.max(
-                max + 1,
-                StartSerialService.resolve(classifier, classifierRepository)
+        int start = StartSerialService.resolve(
+                classifier, classifierRepository
         );
+
+        if (start > max) {
+            return start;
+        }
+
+        Set<Integer> used = new LinkedHashSet<>(
+                productSerialRepository.findSerialsInRange(
+                        numberingKey, start, max
+                )
+        );
+
+        List<CellReceivingBatchRepository.SerialRangeView> ranges =
+                classifier.getProductType() == ProductType.CELL
+                        ? batchRepository.findReservedRanges(
+                                classifier.getId()
+                        )
+                        : List.of();
+
+        int candidate = start;
+
+        while (candidate <= max
+                && (used.contains(candidate)
+                || inReservedRanges(candidate, ranges))) {
+            candidate++;
+        }
+
+        return candidate;
+    }
+
+    /**
+     * Номер попадает в диапазон, зарезервированный партией прихода.
+     */
+    private static boolean inReservedRanges(
+            int serial,
+            List<CellReceivingBatchRepository.SerialRangeView> ranges
+    ) {
+
+        for (CellReceivingBatchRepository.SerialRangeView range : ranges) {
+            Integer first = range.getFirstSerial();
+            Integer last = range.getLastSerial();
+
+            if (first != null && last != null
+                    && serial >= first && serial <= last) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

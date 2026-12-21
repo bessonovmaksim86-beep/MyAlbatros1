@@ -147,6 +147,35 @@ public interface CellReceivingBatchRepository
     );
 
     /**
+     * Диапазоны номеров, зарезервированные неудалёнными партиями
+     * классификатора.
+     *
+     * Нужны выдаче следующего номера, когда стартовый номер ряда
+     * сброшен ниже зарезервированного максимума («Скинуть до»): ряд
+     * идёт от старта вверх и обязан пропускать не только номера
+     * реестра, но и диапазоны партий, ещё не подтверждённых
+     * сканированием.
+     */
+    @Query("""
+            select batch.firstSerial as firstSerial,
+                   batch.lastSerial  as lastSerial
+            from CellReceivingBatch batch
+            where batch.cellClassifier.id = :classifierId
+              and batch.deleted = false
+            """)
+    List<SerialRangeView> findReservedRanges(
+            @Param("classifierId") Long classifierId
+    );
+
+    /** Пара «первый — последний» зарезервированный номер партии. */
+    interface SerialRangeView {
+
+        Integer getFirstSerial();
+
+        Integer getLastSerial();
+    }
+
+    /**
      * Сводка приходов по написанию поставщика.
      *
      * Группировка по нижнему регистру и без обрамляющих пробелов:

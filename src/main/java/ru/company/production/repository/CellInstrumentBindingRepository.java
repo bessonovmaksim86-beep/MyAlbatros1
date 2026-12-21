@@ -233,4 +233,24 @@ public interface CellInstrumentBindingRepository
     int deleteByProductionOrderId(
             @Param("orderId") Long orderId
     );
+
+    /**
+     * Удалить привязки, ссылающиеся на удаляемые серийники.
+     *
+     * Ключи fk_cib_instrument и fk_cib_cell стоят с NO ACTION (V91):
+     * привязка, оставшаяся на удаляемом номере, удержала бы удаление
+     * реестра. Привязка живёт в рамках заказа на производство; если
+     * заказ на производство уже снят с работы мягко (привязки при этом
+     * не удалялись), запись осталась бы сиротой, и удаление номеров
+     * заказа покупателя упёрлось бы в неё.
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("""
+            delete from CellInstrumentBinding b
+            where b.instrumentSerial.id in :serialIds
+               or b.cellSerial.id in :serialIds
+            """)
+    int deleteBySerialIds(
+            @Param("serialIds") Collection<Long> serialIds
+    );
 }

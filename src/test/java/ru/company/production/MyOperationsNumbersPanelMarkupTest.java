@@ -63,6 +63,9 @@ class MyOperationsNumbersPanelMarkupTest {
         assertTrue(html.contains("Номер не назначен вам"),
                 "причина отказа не показана у недоступного номера");
 
+        assertTrue(html.contains("отметка параметров — только по одному"),
+                "у операции с контролируемыми параметрами нет подписи о проведении по одному");
+
         assertTrue(html.contains("data-known=\"121200022,121200023\""),
                 "перечень закреплённых номеров не доехал до подсветки");
 
@@ -156,7 +159,12 @@ class MyOperationsNumbersPanelMarkupTest {
                 ? List.of(
                         NumberCheckResult.ready(
                                 "121200022", "Сборка узла",
-                                LocalDate.of(2026, 12, 20).toString(), 42L),
+                                LocalDate.of(2026, 12, 20).toString(), 42L,
+                                false),
+                        NumberCheckResult.ready(
+                                "121200023", "Настройка прибора",
+                                LocalDate.of(2026, 12, 21).toString(), 43L,
+                                true),
                         NumberCheckResult.rejected(
                                 "121200099", List.of("Номер не назначен вам"))
                 )

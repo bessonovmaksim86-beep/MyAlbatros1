@@ -3152,4 +3152,26 @@ public interface OrderScheduleRowRepository
                      row.itemPosition asc, row.instanceIndex asc
             """)
     List<OrderScheduleRow> findSgpReceivingRows();
+
+    /**
+     * Отвязывает строки графика от удаляемых серийных номеров.
+     *
+     * Ключ instance_serial_id стоит с RESTRICT (V104). Строки графика
+     * заказа покупателя к моменту удаления серийников уже сняты, но
+     * проведённые строки неактивных заказов на производство переживают
+     * свои заказы и могут ссылаться на удаляемый номер. Снимается
+     * ссылка, а не строка: проведённая строка — факт работы, и терять
+     * его из-за удаления заказа покупателя нельзя.
+     *
+     * Вызывать ДО удаления серийников.
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("""
+            update OrderScheduleRow row
+            set row.instanceSerial = null
+            where row.instanceSerial.id in :serialIds
+            """)
+    int detachInstanceSerial(
+            @Param("serialIds") java.util.Collection<Long> serialIds
+    );
 }

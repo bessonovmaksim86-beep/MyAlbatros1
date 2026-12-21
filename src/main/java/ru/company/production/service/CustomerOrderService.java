@@ -19,6 +19,7 @@ import ru.company.production.entity.ProductSerial;
 import ru.company.production.entity.ScheduleRowStatus;
 import ru.company.production.entity.TechProcessType;
 import ru.company.production.repository.ClassifierOptionProjection;
+import ru.company.production.repository.CellInstrumentBindingRepository;
 import ru.company.production.repository.CustomerOrderRepository;
 import ru.company.production.repository.CustomerRepository;
 import ru.company.production.repository.OrderPriorityRepository;
@@ -106,16 +107,18 @@ public class CustomerOrderService {
 
     /*
      * Удаление серийников заказа вместе с заказом (см. delete):
-     * журнал перемещений, позиции выпуска, матрицу комплектования
-     * и заявки на отбраковку приходится снимать до удаления из
-     * реестра — их ключи висят на product_serials с ограничением,
-     * и удаление номера упёрлось бы в них.
+     * журнал перемещений, позиции выпуска, матрицу комплектования,
+     * заявки на отбраковку, привязки ячеек к приборам и строки
+     * графика приходится снимать до удаления из реестра — их ключи
+     * висят на product_serials с ограничением, и удаление номера
+     * упёрлось бы в них.
      */
     private final SerialMovementEventRepository movementEventRepository;
     private final ProductionItemLinkRepository itemLinkRepository;
     private final SerialProductionOrderRepository kittingLinkRepository;
     private final PendingDefectRepository pendingDefectRepository;
     private final ProductionOrderItemRepository productionOrderItemRepository;
+    private final CellInstrumentBindingRepository cellInstrumentBindingRepository;
 
     private static final String NUMBER_PREFIX = "ЗП-";
 
@@ -727,6 +730,17 @@ public class CustomerOrderService {
             kittingLinkRepository.deleteBySerialIdIn(serialIds);
 
             pendingDefectRepository.detachSerialBySerialIds(serialIds);
+
+            /*
+             * Привязки ячеек к приборам (V91) и строки графика с
+             * номером экземпляра (V104) держат реестр ключами без
+             * каскада. Строки графика самого заказа уже сняты выше,
+             * но проведённые строки неактивных заказов на производство
+             * переживают свои заказы — ссылка снимается, а не строка.
+             */
+            cellInstrumentBindingRepository.deleteBySerialIds(serialIds);
+
+            orderScheduleRowRepository.detachInstanceSerial(serialIds);
 
             /*
              * Система, взявшая донора серии из удаляемых номеров

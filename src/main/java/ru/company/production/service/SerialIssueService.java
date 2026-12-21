@@ -12,6 +12,7 @@ import ru.company.production.entity.ProductionOrder;
 import ru.company.production.repository.ProductClassifierRepository;
 import ru.company.production.repository.ProductSerialRepository;
 
+import java.util.HashSet;
 import java.util.Set;
 
 /**
@@ -113,24 +114,7 @@ public class SerialIssueService {
             );
         }
 
-        String numberingKey = SerialNumbering.keyFor(classifier);
-
-        Integer max = productSerialRepository
-                .findMaxSerialByNumberingKey(numberingKey);
-
-        int candidate = Math.max(
-                (max == null ? 0 : max) + 1,
-                StartSerialService.resolve(classifier, classifierRepository)
-        );
-
-        Set<Integer> busy = taken == null ? Set.of() : taken;
-
-        while (candidate <= SerialNumbering.MAX_SERIAL
-                && (busy.contains(candidate)
-                || productSerialRepository
-                .existsByNumberingKeyAndSerial(numberingKey, candidate))) {
-            candidate++;
-        }
+        int candidate = firstFreeSerial(classifier, taken);
 
         if (candidate > SerialNumbering.MAX_SERIAL) {
             throw new IllegalStateException(
@@ -139,7 +123,9 @@ public class SerialIssueService {
             );
         }
 
-        busy.add(candidate);
+        if (taken != null) {
+            taken.add(candidate);
+        }
 
         ProductSerial serial = new ProductSerial();
 
@@ -161,5 +147,59 @@ public class SerialIssueService {
         serial.setStatus(ProductSerialStatus.NEW);
 
         return serial;
+    }
+
+    /**
+     * Первый свободный номер ряда, начиная со стартового.
+     *
+     * Ряд начинается со старта и идёт вверх, пропуская занятые номера
+     * реестра: так сброс стартового номера («Скинуть до») возвращает
+     * в оборот номера, освобождённые удалением заказов, не задваивая
+     * существующие. Выше занятого максимума номеров нет по
+     * определению — выборка реестра нужна только когда старт ниже
+     * максимума.
+     *
+     * Возвращает число больше {@link SerialNumbering#MAX_SERIAL}, если
+     * ряд исчерпан: текст отказа выбирает вызывающий метод — у него
+     * есть код изделия для сообщения.
+     */
+    public int firstFreeSerial(ProductClassifier classifier,
+                               Set<Integer> taken) {
+
+        String numberingKey = SerialNumbering.keyFor(classifier);
+
+        int start = StartSerialService.resolve(
+                classifier, classifierRepository
+        );
+
+        Integer max = productSerialRepository
+                .findMaxSerialByNumberingKey(numberingKey);
+
+        Set<Integer> busy = taken == null ? Set.of() : taken;
+
+        int candidate = start;
+
+        if (max != null && max >= start) {
+            Set<Integer> used = new HashSet<>(
+                    productSerialRepository.findSerialsInRange(
+                            numberingKey, start, max
+                    )
+            );
+
+            while (candidate <= max
+                    && (used.contains(candidate)
+                    || busy.contains(candidate))) {
+                candidate++;
+            }
+        }
+
+        while (candidate <= SerialNumbering.MAX_SERIAL
+                && (busy.contains(candidate)
+                || productSerialRepository
+                .existsByNumberingKeyAndSerial(numberingKey, candidate))) {
+            candidate++;
+        }
+
+        return candidate;
     }
 }

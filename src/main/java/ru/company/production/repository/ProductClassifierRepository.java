@@ -224,6 +224,33 @@ public interface ProductClassifierRepository extends JpaRepository<ProductClassi
     );
 
     /**
+     * Снижает стартовые номера классификаторов одного рода датчиков
+     * (миграция V86).
+     *
+     * Ряд датчиков сквозной на весь род (V27), и старт ряда — наибольший
+     * из заданных у классификаторов рода. Кнопка «Скинуть до» обязана
+     * сбросить ряд целиком: если у соседнего классификатора рода остался
+     * прежний (более высокий) старт, сброс выбранного классификатора
+     * оставил бы ряд на старом значении — ряд не «начался бы» с нового
+     * числа.
+     *
+     * Меняются только классификаторы с стартом выше нового значения:
+     * меньшие старты ряд всё равно не поднимают (ряд начинается с
+     * наибольшего), а трогать их — значит переписать чужие значения.
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("""
+            update ProductClassifier classifier
+            set classifier.startSerial = :startSerial
+            where classifier.sensorCatalog.id = :sensorCatalogId
+              and classifier.startSerial > :startSerial
+            """)
+    int reduceStartSerialBySensorCatalog(
+            @Param("sensorCatalogId") Long sensorCatalogId,
+            @Param("startSerial") Integer startSerial
+    );
+
+    /**
      * Классификаторы для раздела «Стартовые номера серий» (миграция
      * V86).
      *

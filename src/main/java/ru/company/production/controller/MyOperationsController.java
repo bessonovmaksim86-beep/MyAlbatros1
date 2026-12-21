@@ -724,23 +724,33 @@ public class MyOperationsController {
             @RequestParam(name = "expanded", required = false) String expanded,
             @RequestParam(name = "periodFrom", required = false) String periodFrom,
             @RequestParam(name = "periodTo", required = false) String periodTo,
+            @RequestParam(name = "numbers", required = false) List<String> numbers,
             Authentication authentication,
             Model model,
             RedirectAttributes redirectAttributes
     ) {
         AppUser user = currentUser(authentication);
+        List<String> entered = normalizeNumbers(numbers);
         List<ControlParamView> params;
 
         try {
             params = controlParamService.loadForRow(rowId);
         } catch (RuntimeException ex) {
             redirectError(redirectAttributes, ex);
-            return redirectToList(mode, expanded, periodFrom, periodTo);
+            return redirectToList(mode, expanded, periodFrom, periodTo, entered);
         }
 
         if (params.isEmpty()) {
-            return redirectToList(mode, expanded, periodFrom, periodTo);
+            return redirectToList(mode, expanded, periodFrom, periodTo, entered);
         }
+
+        /*
+         * Перечень номеров панели возвращается на форму и обратно:
+         * изделие с контролируемыми параметрами закрывается по одному,
+         * и остальные введённые номера обязаны дождаться человека в
+         * панели, а не пропасть вместе с переходом в форму отметки.
+         */
+        model.addAttribute("numbers", entered);
 
         model.addAttribute("controlParams", params);
         model.addAttribute("rowId", rowId);
@@ -818,11 +828,13 @@ public class MyOperationsController {
             @RequestParam(name = "expanded", required = false) String expanded,
             @RequestParam(name = "periodFrom", required = false) String periodFrom,
             @RequestParam(name = "periodTo", required = false) String periodTo,
+            @RequestParam(name = "numbers", required = false) List<String> numbers,
             @ModelAttribute("completionForm") ControlParamCompletionForm completionForm,
             Authentication authentication,
             RedirectAttributes redirectAttributes
     ) {
         AppUser user = currentUser(authentication);
+        List<String> entered = normalizeNumbers(numbers);
 
         try {
             suspensionService.assertRowOperable(rowId);
@@ -841,10 +853,11 @@ public class MyOperationsController {
             );
         } catch (RuntimeException ex) {
             redirectError(redirectAttributes, ex);
-            return "redirect:" + completeFormUrl(rowId, mode, expanded, periodFrom, periodTo);
+            return "redirect:" + completeFormUrl(
+                    rowId, mode, expanded, periodFrom, periodTo, entered);
         }
 
-        return redirectToList(mode, expanded, periodFrom, periodTo);
+        return redirectToList(mode, expanded, periodFrom, periodTo, entered);
     }
 
     /**
@@ -869,13 +882,15 @@ public class MyOperationsController {
             @RequestParam(name = "expanded", required = false) String expanded,
             @RequestParam(name = "periodFrom", required = false) String periodFrom,
             @RequestParam(name = "periodTo", required = false) String periodTo,
+            @RequestParam(name = "numbers", required = false) List<String> numbers,
             Authentication authentication,
             RedirectAttributes redirectAttributes
     ) {
         AppUser user = currentUser(authentication);
 
         String formUrl = "redirect:"
-                + completeFormUrl(rowId, mode, expanded, periodFrom, periodTo);
+                + completeFormUrl(rowId, mode, expanded, periodFrom, periodTo,
+                        normalizeNumbers(numbers));
 
         try {
             suspensionService.assertRowOperable(rowId);
@@ -917,13 +932,15 @@ public class MyOperationsController {
             @RequestParam(name = "expanded", required = false) String expanded,
             @RequestParam(name = "periodFrom", required = false) String periodFrom,
             @RequestParam(name = "periodTo", required = false) String periodTo,
+            @RequestParam(name = "numbers", required = false) List<String> numbers,
             Authentication authentication,
             RedirectAttributes redirectAttributes
     ) {
         AppUser user = currentUser(authentication);
 
         String formUrl = "redirect:"
-                + completeFormUrl(rowId, mode, expanded, periodFrom, periodTo);
+                + completeFormUrl(rowId, mode, expanded, periodFrom, periodTo,
+                        normalizeNumbers(numbers));
 
         try {
             suspensionService.assertRowOperable(rowId);
@@ -957,13 +974,15 @@ public class MyOperationsController {
             @RequestParam(name = "expanded", required = false) String expanded,
             @RequestParam(name = "periodFrom", required = false) String periodFrom,
             @RequestParam(name = "periodTo", required = false) String periodTo,
+            @RequestParam(name = "numbers", required = false) List<String> numbers,
             Authentication authentication,
             RedirectAttributes redirectAttributes
     ) {
         currentUser(authentication);
 
         String formUrl = "redirect:"
-                + completeFormUrl(rowId, mode, expanded, periodFrom, periodTo);
+                + completeFormUrl(rowId, mode, expanded, periodFrom, periodTo,
+                        normalizeNumbers(numbers));
 
         try {
             suspensionService.assertRowOperable(rowId);
@@ -1005,6 +1024,22 @@ public class MyOperationsController {
     private static String completeFormUrl(
             Long rowId, String mode, String expanded,
             String periodFrom, String periodTo) {
+        return completeFormUrl(rowId, mode, expanded, periodFrom, periodTo,
+                List.of());
+    }
+
+    /*
+     * Тот же адрес с перечнем номеров панели «Ввести номера».
+     *
+     * Перечень нужен, чтобы человек, пришедший в форму отметки по
+     * номеру, вернулся к тому же перечню после проведения: изделие с
+     * контролируемыми параметрами закрывается по одному, и остальные
+     * номера обязаны остаться перед глазами, а не потеряться вместе с
+     * переходом в форму.
+     */
+    private static String completeFormUrl(
+            Long rowId, String mode, String expanded,
+            String periodFrom, String periodTo, List<String> numbers) {
         String view = viewMode(mode);
 
         StringBuilder url = new StringBuilder("/my-operations/complete/")
@@ -1025,6 +1060,17 @@ public class MyOperationsController {
         }
 
         appendPeriod(url, periodFrom, periodTo);
+
+        if (numbers != null) {
+            for (String number : numbers) {
+                if (number == null || number.isBlank()) {
+                    continue;
+                }
+
+                url.append(url.indexOf("?") < 0 ? '?' : '&')
+                        .append("numbers=").append(number.trim());
+            }
+        }
 
         return url.toString();
     }
@@ -1169,7 +1215,8 @@ public class MyOperationsController {
                      */
                     if (controlParamService.hasControlParams(rowId)) {
                         return "redirect:" + completeFormUrl(
-                                rowId, mode, null, periodFrom, periodTo);
+                                rowId, mode, null, periodFrom, periodTo,
+                                entered);
                     }
 
                     distributionService.completeRow(rowId, user);
@@ -1308,7 +1355,8 @@ public class MyOperationsController {
                         number,
                         first.group().title(),
                         first.group().formattedDate(),
-                        first.instance().rowId()
+                        first.instance().rowId(),
+                        first.instance().needsControlParams()
                 ));
                 continue;
             }
@@ -1760,6 +1808,25 @@ public class MyOperationsController {
      */
     private static String redirectToList(
             String mode, String expanded, String periodFrom, String periodTo) {
+        return redirectToList(mode, expanded, periodFrom, periodTo, List.of());
+    }
+
+    /*
+     * Тот же возврат с перечнем номеров панели «Ввести номера».
+     *
+     * Если человек пришёл в форму отметки из панели, после проведения
+     * он обязан вернуться к тому же перечню: изделие с контролируемыми
+     * параметрами закрывается по одному, и остальные введённые номера
+     * ждут его в панели. Пустой перечень — прежний адрес списка.
+     */
+    private static String redirectToList(
+            String mode, String expanded, String periodFrom, String periodTo,
+            List<String> numbers) {
+        if (numbers != null && !numbers.isEmpty()) {
+            return "redirect:" + numbersListUrl(
+                    mode, periodFrom, periodTo, numbers);
+        }
+
         String view = viewMode(mode);
         String key = expanded == null ? "" : expanded.trim();
 

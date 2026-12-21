@@ -9,6 +9,7 @@ import ru.company.production.entity.ProductType;
 import ru.company.production.repository.ProductClassifierRepository;
 import ru.company.production.repository.ProductSerialRepository;
 
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -31,11 +32,13 @@ import java.util.Set;
  * отдельно (поле effectiveStart), чтобы администратор видел, какое
  * значение действительно определит выдачу.
  *
- * ПОЧЕМУ РЯД НЕ ОТКАТЫВАЮТ. Стартовый номер — нижняя граница выдачи, а
- * не текущее положение счётчика: занятые номера реестра остаются занятыми.
- * Поэтому значение ниже пройденного максимума не ошибочно, а просто
- * избыточно, и раздел предупреждает об этом в таблице, не отклоняя
- * сохранение.
+ * ПОЧЕМУ РЯД МОЖНО СКИНУТЬ. Стартовый номер — начало ряда, а не просто
+ * нижняя граница: выдача берёт первый свободный номер от старта вверх,
+ * пропуская занятые номера реестра. Поэтому сброс старта вниз («Скинуть
+ * до») возвращает в оборот номера, освобождённые удалением заказов, и
+ * ряд действительно начинается с нового значения. Сброс ниже текущего
+ * старта проверяет промежуток: номера, взятые в работу (проведены
+ * операции или заказ по ним не удалён), сбросить не дают.
  */
 @Service
 @RequiredArgsConstructor
@@ -100,15 +103,76 @@ public class StartSerialService {
         Map<Long, Integer> startBySensorCatalog =
                 sensorStarts(classifiers);
 
+        /*
+         * Следующий номер считается один раз на область нумерации:
+         * у датчиков ряд общий на род, и запрос на каждый классификатор
+         * рода дал бы сотни одинаковых выборок.
+         */
+        Map<String, Integer> nextByNumberingKey = new LinkedHashMap<>();
+
         return classifiers.stream()
-                .map(classifier -> StartSerialRowView.of(
-                        classifier,
-                        effectiveStart(classifier, startBySensorCatalog),
-                        maxByNumberingKey.getOrDefault(
-                                SerialNumbering.keyFor(classifier), 0
-                        )
-                ))
+                .map(classifier -> {
+                    String numberingKey =
+                            SerialNumbering.keyFor(classifier);
+
+                    int effective = effectiveStart(
+                            classifier, startBySensorCatalog
+                    );
+
+                    int maxUsed = maxByNumberingKey
+                            .getOrDefault(numberingKey, 0);
+
+                    int next = nextByNumberingKey.computeIfAbsent(
+                            numberingKey,
+                            key -> firstFreeSerial(
+                                    key, effective, maxUsed
+                            )
+                    );
+
+                    return StartSerialRowView.of(
+                            classifier,
+                            effective,
+                            maxUsed,
+                            next
+                    );
+                })
                 .toList();
+    }
+
+    /**
+     * Первый свободный номер ряда, начиная со старта.
+     *
+     * Ряд начинается со стартового номера и идёт вверх, пропуская
+     * занятые номера реестра: так сброс старта возвращает в оборот
+     * номера, освобождённые удалением заказов, не задваивая
+     * существующие.
+     *
+     * Выше занятого максимума номеров нет по определению — выборка
+     * реестра нужна только когда старт ниже максимума.
+     */
+    private int firstFreeSerial(
+            String numberingKey,
+            int start,
+            int maxUsed
+    ) {
+
+        if (start > maxUsed) {
+            return start;
+        }
+
+        Set<Integer> used = new HashSet<>(
+                serialRepository.findSerialsInRange(
+                        numberingKey, start, maxUsed
+                )
+        );
+
+        int candidate = start;
+
+        while (candidate <= maxUsed && used.contains(candidate)) {
+            candidate++;
+        }
+
+        return candidate;
     }
 
     /**
@@ -144,14 +208,16 @@ public class StartSerialService {
      * Сбрасывает стартовый номер к указанному значению («Скинуть
      * до»).
      *
-     * Отлично от {@link #save} только проверкой диапазона: сброс
-     * вниз имеет смысл, когда ряд действительно начинается с
-     * нового значения, а номера между новым стартом и занятым
-     * максимумом свободны. Если хотя бы один номер диапазона взят
-     * в работу (проведены операции, заказ по номеру не удалён),
-     * сброс отклоняется: иначе администратор получил бы ряд,
-     * который «начинается» с числа, уже обогнанного занятыми
-     * номерами.
+     * Отлично от {@link #save} двумя правилами:
+     *
+     *   * сброс проверяет промежуток от нового старта до текущего:
+     *     номера, взятые в работу (проведены операции или заказ по ним
+     *     не удалён), делают сброс невозможным — иначе ряд начал бы
+     *     заново там, где работа уже ведётся;
+     *   * у датчика ряд сквозной на весь род (V27), и старт ряда —
+     *     наибольший из заданных: сброс обязан снизить старты всех
+     *     классификаторов рода выше нового значения, иначе соседний
+     *     классификатор удержал бы ряд на прежнем старте.
      *
      * Пустое значение не принимается: «скинуть» — это действие к
      * конкретному числу, а не снятие старта (для этого есть
@@ -182,39 +248,56 @@ public class StartSerialService {
 
         assertRangeFree(classifier, startSerial);
 
+        /*
+         * Род датчиков: старт ряда — наибольший из заданных. Снижаем
+         * все старты рода выше нового значения, иначе ряд остался бы
+         * на прежнем старте из-за соседнего классификатора.
+         */
+        if (classifier.getProductType() == ProductType.SENSOR
+                && classifier.getSensorCatalog() != null
+                && classifier.getSensorCatalog().getId() != null) {
+
+            classifierRepository.reduceStartSerialBySensorCatalog(
+                    classifier.getSensorCatalog().getId(),
+                    startSerial
+            );
+        }
+
         classifierRepository.updateStartSerial(classifierId, startSerial);
 
         return classifier;
     }
 
     /**
-     * Проверка «номера между новым стартом и занятым максимумом
-     * свободны».
+     * Проверка «номера между новым и текущим стартом свободны».
      *
-     * Выше занятого максимума номеров в реестре нет по определению,
-     * поэтому проверка нужна только когда новый старт ниже максимума:
-     * в диапазоне [старт, максимум] могут остаться серийники,
-     * занятые живым производством, и сброс через них вернул бы в
-     * ряд задвоенные номера.
+     * Промежуток — от нового старта до ТЕКУЩЕГО старта ряда (а не до
+     * занятого максимума): номера выше текущего старта ряд и так не
+     * трогает, их занятость сбросу не мешает. В самом промежутке
+     * могут остаться серийники, взятые в работу, — сброс через них
+     * вернул бы ряд в место, где работа уже ведётся.
+     *
+     * Выше текущего старта проверка не нужна: это не сброс вниз.
      */
     private void assertRangeFree(
             ProductClassifier classifier,
             int startSerial
     ) {
 
-        String numberingKey = SerialNumbering.keyFor(classifier);
+        int currentStart = resolve(classifier, classifierRepository);
 
-        Integer max = serialRepository
-                .findMaxSerialByNumberingKey(numberingKey);
-
-        int maxUsed = max == null ? 0 : max;
-
-        if (startSerial >= maxUsed) {
+        if (startSerial >= currentStart) {
             return;
         }
 
+        String numberingKey = SerialNumbering.keyFor(classifier);
+
         List<Integer> busy = serialRepository
-                .findBusySerialsInRange(numberingKey, startSerial, maxUsed);
+                .findBusySerialsInRange(
+                        numberingKey,
+                        startSerial,
+                        currentStart - 1
+                );
 
         if (!busy.isEmpty()) {
             throw new IllegalArgumentException(

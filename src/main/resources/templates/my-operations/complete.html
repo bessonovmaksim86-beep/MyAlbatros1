@@ -139,6 +139,19 @@
                                th:value="${expanded}">
 
                         <!--
+                            Перечень номеров панели «Ввести номера»:
+                            изделие с контролируемыми параметрами
+                            закрывается по одному, и остальные введённые
+                            номера обязаны вернуться в панель после
+                            проведения, а не пропасть вместе с
+                            переходом в форму.
+                        -->
+                        <input th:each="number : ${numbers}"
+                               type="hidden"
+                               name="numbers"
+                               th:value="${number}">
+
+                        <!--
                             Порядок строк задаётся перечнем параметров, а индексы
                             нумеруются подряд: Spring собирает список values[]
                             только из полей с непрерывной нумерацией, поэтому
@@ -711,6 +724,11 @@
                                name="periodTo"
                                th:value="${periodTo}">
 
+                        <input th:each="number : ${numbers}"
+                               type="hidden"
+                               name="numbers"
+                               th:value="${number}">
+
                     </form>
 
                     <!--
@@ -756,6 +774,11 @@
                                name="periodTo"
                                th:value="${periodTo}">
 
+                        <input th:each="number : ${numbers}"
+                               type="hidden"
+                               name="numbers"
+                               th:value="${number}">
+
                     </form>
 
                     <!--
@@ -793,6 +816,11 @@
                         <input type="hidden"
                                name="periodTo"
                                th:value="${periodTo}">
+
+                        <input th:each="number : ${numbers}"
+                               type="hidden"
+                               name="numbers"
+                               th:value="${number}">
 
                     </form>
 

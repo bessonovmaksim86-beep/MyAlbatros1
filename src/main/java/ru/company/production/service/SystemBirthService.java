@@ -20,7 +20,9 @@ import ru.company.production.repository.ProductionItemLinkRepository;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Рождение системы: выдача номера, состав, переподпись экземпляра.
@@ -285,9 +287,9 @@ public class SystemBirthService {
      * Следующая свободная серия ряда классификатора — для системы без
      * прибора.
      *
-     * Тот же порядок, что у SerialIssueService#nextFree: область по
-     * классификатору, максимум + 1, нижняя граница start_serial
-     * (V86).
+     * Тот же порядок, что у SerialIssueService#firstFreeSerial: область
+     * по классификатору, первый свободный номер от start_serial
+     * (V86), пропуская занятые номера реестра.
      *
      * SerialIssueService не переиспользуется напрямую: он выводит тип
      * из классификатора и возвращает незаполненную сущность, а
@@ -298,12 +300,25 @@ public class SystemBirthService {
 
         String key = SerialNumbering.keyFor(classifier);
 
+        int start = classifier.getStartSerialOrOne();
+
         Integer max = serialRepository.findMaxSerialByNumberingKey(key);
 
-        int candidate = Math.max(
-                (max == null ? 0 : max) + 1,
-                classifier.getStartSerialOrOne()
-        );
+        int maxUsed = max == null ? 0 : max;
+
+        int candidate = start;
+
+        if (start <= maxUsed) {
+            Set<Integer> used = new HashSet<>(
+                    serialRepository.findSerialsInRange(
+                            key, start, maxUsed
+                    )
+            );
+
+            while (candidate <= maxUsed && used.contains(candidate)) {
+                candidate++;
+            }
+        }
 
         while (candidate <= SerialNumbering.MAX_SERIAL
                 && serialRepository.existsByNumberingKeyAndSerial(

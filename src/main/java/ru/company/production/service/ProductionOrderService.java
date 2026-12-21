@@ -2425,29 +2425,17 @@ public class ProductionOrderService {
             );
         }
 
-        String numberingKey = SerialNumbering.keyFor(classifier);
-
-        Integer max = productSerialRepository
-                .findMaxSerialByNumberingKey(numberingKey);
-
-        int candidate = Math.max(
-                (max == null ? 0 : max) + 1,
-                StartSerialService.resolve(
-                        classifier, productClassifierRepository
-                )
-        );
-
         /*
-         * Все номера текущего выпуска уже видны в persistence-контексте,
-         * но ещё не записаны, поэтому занятые значения собираются из
-         * уже выданных в этом заказе серийников.
+         * Первый свободный номер от старта: ряд начинается со
+         * стартового номера и пропускает занятые номера реестра,
+         * поэтому сброс старта («Скинуть до») возвращает в оборот
+         * освобождённые номера. Занятые значения текущего выпуска уже
+         * видны в persistence-контексте, но ещё не записаны — их
+         * передаёт taken.
          */
-        while (candidate <= MAX_SERIAL
-                && (taken.contains(candidate)
-                || productSerialRepository
-                .existsByNumberingKeyAndSerial(numberingKey, candidate))) {
-            candidate++;
-        }
+        int candidate = serialIssueService.firstFreeSerial(
+                classifier, taken
+        );
 
         if (candidate > MAX_SERIAL) {
             throw new IllegalStateException(
