@@ -60,6 +60,11 @@ import java.util.Set;
  *   2. Для каждой позиции заказа берётся базовый техпроцесс изделия;
  *      позиция на N изделий даёт N экземпляров, каждый проходит весь
  *      маршрут (иначе загрузка этапа была бы занижена в N раз).
+ *      Прибор в заказе покупателя не планируется: он изготавливается
+ *      заранее по групповым заказам, передаётся на склад ГП и
+ *      выдаётся оттуда под систему (см.
+ *      {@link SgpIssueService#issueForSystem}), поэтому операции по
+ *      нему не распределяются, а получает его цех настройки.
  *   3. Маршрут обходится в топологическом порядке DAG: операция не
  *      может начаться раньше всех своих предшественников этого же
  *      экземпляра плюс {@code transitionDays} рабочих дней перехода.
@@ -702,6 +707,21 @@ public class OrderSchedulingService {
         boolean feasible = true;
 
         for (CustomerOrderItem item : order.getItems()) {
+
+            /*
+             * Прибор в заказе покупателя не планируется: он
+             * изготавливается заранее по групповым заказам, передаётся
+             * на склад ГП и выдаётся оттуда под систему (см.
+             * SgpIssueService#issueForSystem), а операции по нему не
+             * распределяются. Собственный маршрут прибора к заказу
+             * покупателя отношения не имеет.
+             */
+            if (item.getProductClassifier() != null
+                    && item.getProductClassifier().getProductType()
+                    == ProductType.DEVICE) {
+                continue;
+            }
+
             int instances = ProductionOrderService.instanceCount(
                     item.getRemainingQuantity()
             );
