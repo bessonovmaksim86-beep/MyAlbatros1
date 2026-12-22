@@ -763,6 +763,21 @@ public class AdminDataCleanupService {
             movementEventRepository.detachProductionOrder(id);
         }
 
+        /*
+         * Связи сборки и строки выгрузки 1С отвязываются от заказов:
+         * их ключи на заказ стоят с RESTRICT (V104, V100), а сами
+         * записи переживают удаляемый заказ.
+         */
+        itemLinkRepository.detachProductionOrders(orderIds);
+
+        importRowRepository.detachProductionOrders(orderIds);
+
+        orderIds.forEach(
+                cellInstrumentBindingRepository::deleteByProductionOrderId);
+
+        orderIds.forEach(
+                scrappedScheduleInstanceRepository::deleteAllByProductionOrderId);
+
         if (deleteSerials && !serialIds.isEmpty()) {
             movementEventRepository.deleteBySerialIdIn(serialIds);
             itemLinkRepository.deleteAll(
