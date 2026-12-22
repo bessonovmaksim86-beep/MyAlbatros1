@@ -511,6 +511,7 @@ public class TechProcessService {
 
         form.setKittingGroups(rows);
         form.setMainSensorGroupSlot(process.getMainSensorGroupSlot());
+        form.setMainSystemGroupSlot(process.getMainSystemGroupSlot());
     }
 
     @Transactional
@@ -1215,7 +1216,7 @@ public class TechProcessService {
         return switch (typeCode) {
             case "TRANSFER" -> "parallelogram";
             case "KIT_RECEIPT" -> "oval";
-            case "KITTING", "KITTING_CELL", "KITTING_SUBASSEMBLY", "KITTING_ZNP", "KITTING_DEFECT_CELLS", "KITTING_DEFECT_UNITS" -> "pentagon";
+            case "KITTING", "KITTING_CELL", "KITTING_SUBASSEMBLY", "KITTING_ZNP", "KITTING_DEFECT_CELLS", "KITTING_DEFECT_UNITS", "KITTING_DEVICE" -> "pentagon";
             case "CONTROL" -> "octagon";
             case "RECEIVING" -> "stadium";
             case "DEVICE_RECEIPT" -> "hexagon";
@@ -1577,9 +1578,12 @@ public class TechProcessService {
     /**
      * Слот группы комплектования строки формы.
      *
-     * Слот ставят только комплектовочной операции. Прочим видам
-     * операций (включая «Получение комплектации») группы не нужны,
-     * и в маршрут слот не записывается.
+     * Слот ставится операциям, которые занимают группу: всем
+     * комплектовочным и «Комплектованию прибора для системы» —
+     * последнему слот отдают под группу «Система». Прочим видам
+     * операций (включая «Получение комплектации» и «Получение
+     * прибора для системы») группы не нужны, и в маршрут слот не
+     * записывается.
      */
     private Integer normalizeKittingSlot(
             TechProcessForm.TechProcessOperationForm row,
@@ -1589,7 +1593,7 @@ public class TechProcessService {
 
         String typeCode = operation.getOperationType().getCode();
 
-        if (!isKittingType(typeCode)) {
+        if (!occupiesGroupSlot(typeCode)) {
             return null;
         }
 
@@ -1709,6 +1713,28 @@ public class TechProcessService {
         }
 
         process.setMainSensorGroupSlot(main);
+
+        Integer system = form.getMainSystemGroupSlot();
+
+        /*
+         * Отметка «Система» подчиняется тому же правилу: без
+         * занятых групп она сбрасывается, а выбранная вне занятых
+         * слотов отклоняется с тем же текстом.
+         */
+        if (used.isEmpty()) {
+            system = null;
+        } else if (system != null
+                && (system < 1 || system > KITTING_GROUP_SLOTS
+                    || !used.contains(system))) {
+            throw new IllegalArgumentException(
+                    "Система: выберите группу из занятых операциями "
+                            + "(1.."
+                            + KITTING_GROUP_SLOTS
+                            + ")."
+            );
+        }
+
+        process.setMainSystemGroupSlot(system);
     }
 
     /**
@@ -1823,6 +1849,21 @@ public class TechProcessService {
     private boolean isKittingType(String typeCode) {
         return typeCode != null
                 && OperationTypeCode.kittingCodes().stream()
+                .anyMatch(code -> code.name().equals(typeCode));
+    }
+
+    /**
+     * Вид операции занимает слот группы комплектования.
+     *
+     * Включает «Комплектование прибора для системы»: его группу
+     * отмечает технолог радиокнопкой «Система». От
+     * {@link #isKittingType(String)} отличается именно этим —
+     * проверка парности с «Получением комплектации» на прибор не
+     * распространяется.
+     */
+    private boolean occupiesGroupSlot(String typeCode) {
+        return typeCode != null
+                && OperationTypeCode.groupSlotCodes().stream()
                 .anyMatch(code -> code.name().equals(typeCode));
     }
 

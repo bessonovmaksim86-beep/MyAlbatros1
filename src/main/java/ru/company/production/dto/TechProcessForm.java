@@ -53,6 +53,13 @@ public class TechProcessForm {
      */
     private Integer mainSensorGroupSlot;
 
+    /*
+     * Слот группы, отмеченной «Система» (радиокнопка «Система»,
+     * одна на весь маршрут). По названию изделия этой группы
+     * сверяют головное название ЗНП, в который входит прибор.
+     */
+    private Integer mainSystemGroupSlot;
+
     private Long version;
 
     /*

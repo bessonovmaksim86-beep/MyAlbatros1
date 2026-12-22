@@ -99,9 +99,10 @@
 
     /*
      * Виды операций, для которых нужна группа комплектования:
-     * только сами комплектования. Прочим видам, включая парное
-     * «Получение комплектации», группы не нужны — слот у них
-     * не спрашивают и не сохраняют.
+     * сами комплектования и «Комплектование прибора для системы»
+     * (его группу отмечает радиокнопка «Система»). Прочим видам,
+     * включая парное «Получение комплектации», группы не нужны —
+     * слот у них не спрашивают и не сохраняют.
      */
     const KITTING_TYPE_CODES = new Set([
         'KITTING',
@@ -109,7 +110,8 @@
         'KITTING_SUBASSEMBLY',
         'KITTING_ZNP',
         'KITTING_DEFECT_CELLS',
-        'KITTING_DEFECT_UNITS'
+        'KITTING_DEFECT_UNITS',
+        'KITTING_DEVICE'
     ]);
 
     function kittingSlotSelect(row) {
@@ -1365,21 +1367,24 @@
     /*
      * Graph arrows of the route.
      *
-     * Orthogonal routing only (right angles). Every arrow leaves the
-     * right edge of its source, runs into the EMPTY GAP between the
-     * source column and the target column, turns once there and
-     * enters the left edge of the target. The vertical part always
-     * sits strictly inside a gap between columns, so an arrow can
-     * never run over a node body.
+     * Размер блоков унифицирован: каждый узел получает габариты
+     * самого большого блока (шаг 0), поэтому схема выглядит ровно.
      *
-     * Slots on node edges: several arrows of one node get parallel
-     * lines ordered by the height of the opposite end, so they
-     * converge into one block the same way as on the reference
-     * picture and never cross near the node. Arrows sharing the same
-     * gap get separate channels a few pixels apart, so their lines
-     * never overlap. When a link jumps over a whole column, its
-     * horizontal part is moved to the closest free corridor between
-     * rows (freeY), so it does not cut through blocks either.
+     * Маршрутизация стрелок:
+     * - связи между соседними колонками рисуются прямыми линиями
+     *   (горизонталь или диагональ) без изломов;
+     * - дальние связи идут ортогонально по свободным коридорам
+     *   между колонками (vert. часть строго в gap), а её
+     *   горизонтальная часть ставится в ближайший свободный
+     *   коридор между строками (freeY), чтобы не резать блоки;
+     * - якоря входа/выхода на гранях блока упорядочены по высоте
+     *   противоположного конца, поэтому стрелки сходятся в блок
+     *   без пересечений у его граней;
+     * - при >4 связях (SIDE_MAX) часть входов уходит на верхнюю
+     *   и нижнюю грань блока;
+     * - рёбра в одном коридоре между колонками разводятся
+     *   параллельными каналами (CHANNEL_STEP), чтобы линии не
+     *   совпадали.
      *
      * Edges come from data-edges ("0-1,1-2"), node rectangles are
      * measured from the rendered DOM.
@@ -1396,6 +1401,7 @@
         const SLOT_STEP = 12;
         const CHANNEL_STEP = 7;
         const GAP_MARGIN = 12;
+        const STUB = 14;
 
         const draw = () => {
             /*
@@ -1419,7 +1425,7 @@
 
             graph.style.paddingBottom = '';
 
-            const box = graph.getBoundingClientRect();
+            let box = graph.getBoundingClientRect();
 
             svg.setAttribute('viewBox',
                 '0 0 ' + box.width + ' ' + box.height);
@@ -1432,6 +1438,53 @@
                 .filter(Boolean)
                 .map(pair => pair.split('-').map(Number))
                 .filter(pair => pair.length === 2);
+
+            /*
+             * 0. Единый размер узлов: каждый блок получает
+             * габариты самого большого, чтобы схема выглядела
+             * ровно. Размер задаётся на .tp-node-border
+             * (внешний контур фигуры), внутренняя
+             * .tp-node-shape растягивается на 100%.
+             */
+            const nodeBorders = Array.from(
+                graph.querySelectorAll('.tp-node-border')
+            );
+
+            nodeBorders.forEach(border => {
+                border.style.width = '';
+                border.style.height = '';
+            });
+
+            let uniformWidth = 0;
+            let uniformHeight = 0;
+
+            nodeBorders.forEach(border => {
+                const rect = border.getBoundingClientRect();
+
+                uniformWidth = Math.max(
+                    uniformWidth, Math.ceil(rect.width)
+                );
+                uniformHeight = Math.max(
+                    uniformHeight, Math.ceil(rect.height)
+                );
+            });
+
+            if (uniformWidth > 0 && uniformHeight > 0) {
+                nodeBorders.forEach(border => {
+                    border.style.width = uniformWidth + 'px';
+                    border.style.height = uniformHeight + 'px';
+                });
+
+                /*
+                 * Блоки изменили габариты — пересчитываем
+                 * размеры графа и viewBox, иначе координаты
+                 * стрелок не совпадут с новым расположением.
+                 */
+                box = graph.getBoundingClientRect();
+
+                svg.setAttribute('viewBox',
+                    '0 0 ' + box.width + ' ' + box.height);
+            }
 
             /*
              * 1. Rectangles of all nodes in graph coordinates.
@@ -1454,6 +1507,8 @@
                     right: rect.right - box.left,
                     top: rect.top - box.top,
                     bottom: rect.bottom - box.top,
+                    width: rect.width,
+                    height: rect.height,
                     middle: rect.top + rect.height / 2 - box.top
                 };
 
@@ -1815,9 +1870,16 @@
             };
 
             /*
-             * 4. Edge slots on node edges, ordered by the height of
-             * the opposite end of the link.
+             * 4. Якоря входа и выхода на гранях узлов.
+             *
+             * Выходы ставятся на правую грань, входы — на
+             * левую. Если у узла больше SIDE_MAX связей, часть
+             * слотов уходит на верхнюю и нижнюю грань: линии
+             * сходятся к блоку с разных сторон и не наезжают
+             * друг на друга у одной кромки.
              */
+            const SIDE_MAX = 4;
+
             const outgoing = new Map();
             const incoming = new Map();
 
@@ -1845,33 +1907,172 @@
                     { edge: edgeKey(pair), opposite: from });
             });
 
-            const slotOf = (map, id, edge) => {
-                const links = (map.get(id) || []).slice().sort(
+            /*
+             * Якоря одного узла. links отсортированы по высоте
+             * противоположного конца, чтобы линии сходились к
+             * блоку без пересечений у его граней.
+             */
+            const buildAnchors = (rect, links, side) => {
+                const total = links.length;
+                const anchors = [];
+
+                if (total <= SIDE_MAX) {
+                    for (let i = 0; i < total; i++) {
+                        anchors.push({
+                            x: side === 'left'
+                                ? rect.left : rect.right,
+                            y: rect.middle
+                                + (i - (total - 1) / 2) * SLOT_STEP,
+                            side: 'edge'
+                        });
+                    }
+
+                    return anchors;
+                }
+
+                /*
+                 * Много связей: верхняя и нижняя грани получают
+                 * хотя бы по одному слоту, остальные (до SIDE_MAX)
+                 * остаются на боковой грани. Ссылки отсортированы
+                 * по высоте цели: верхние цели идут через верх,
+                 * нижние — через низ, средние — через бок.
+                 */
+                const edgeCount = Math.min(SIDE_MAX, total - 2);
+                const rest = total - edgeCount;
+                const topCount = Math.ceil(rest / 2);
+                const bottomCount = rest - topCount;
+
+                for (let i = 0; i < topCount; i++) {
+                    anchors.push({
+                        x: rect.left
+                            + rect.width * (i + 1) / (topCount + 1),
+                        y: rect.top,
+                        side: 'top'
+                    });
+                }
+
+                for (let i = 0; i < edgeCount; i++) {
+                    anchors.push({
+                        x: side === 'left'
+                            ? rect.left : rect.right,
+                        y: rect.middle
+                            + (i - (edgeCount - 1) / 2) * SLOT_STEP,
+                        side: 'edge'
+                    });
+                }
+
+                for (let i = 0; i < bottomCount; i++) {
+                    anchors.push({
+                        x: rect.left
+                            + rect.width * (i + 1) / (bottomCount + 1),
+                        y: rect.bottom,
+                        side: 'bottom'
+                    });
+                }
+
+                return anchors;
+            };
+
+            const outAnchors = new Map();
+            const inAnchors = new Map();
+
+            nodes.forEach((item, id) => {
+                const outLinks = (outgoing.get(id) || []).slice().sort(
                     (a, b) => a.opposite.middle - b.opposite.middle
                 );
 
-                let index = links.findIndex(link => link.edge === edge);
+                outAnchors.set(id, {
+                    links: outLinks,
+                    anchors: buildAnchors(item, outLinks, 'right')
+                });
+
+                const inLinks = (incoming.get(id) || []).slice().sort(
+                    (a, b) => a.opposite.middle - b.opposite.middle
+                );
+
+                inAnchors.set(id, {
+                    links: inLinks,
+                    anchors: buildAnchors(item, inLinks, 'left')
+                });
+            });
+
+            const anchorFor = (store, id, edge) => {
+                const entry = store.get(id);
+
+                if (!entry || !entry.anchors.length) {
+                    return null;
+                }
+
+                let index = entry.links.findIndex(
+                    link => link.edge === edge
+                );
 
                 if (index < 0) {
                     index = 0;
                 }
 
-                return { index: index, total: links.length };
-            };
-
-            const slotY = (rect, index, total) => {
-                const y = rect.middle
-                    + (index - (total - 1) / 2) * SLOT_STEP;
-
-                return Math.min(Math.max(y, rect.top + 8), rect.bottom - 8);
+                return entry.anchors[index];
             };
 
             /*
-             * 5. Plan every link: which gap holds its vertical part.
-             * A link to the neighboring column uses one channel in
-             * the gap right after its source column; a link jumping
-             * over columns uses two channels, one per crossed gap.
+             * 5. Маршрут каждого ребра.
+             *
+             * Приоритет — прямая линия без изломов: сначала
+             * горизонталь, когда концам равна высота, затем
+             * диагональ, если она не идёт по телам блоков.
+             * Только когда прямая занята, включается
+             * ортогональный обход через свободный коридор.
              */
+            const segmentClear = (x1, y1, x2, y2) => {
+                const steps = 24;
+
+                for (let i = 2; i < steps - 1; i++) {
+                    const t = i / steps;
+                    const x = x1 + (x2 - x1) * t;
+                    const y = y1 + (y2 - y1) * t;
+
+                    if (blocked(x - 1, x + 1, y)) {
+                        return false;
+                    }
+                }
+
+                return true;
+            };
+
+            /*
+             * Соседние колонки: между блоками нет промежуточной
+             * колонки, поэтому обходу хватает одного канала.
+             */
+            const isNeighboring = (from, to) => {
+                if (to.left <= from.right + 2) {
+                    return false;
+                }
+
+                return !items.some(item =>
+                    item.left > from.right + 2
+                    && item.right < to.left - 2
+                );
+            };
+
+            /*
+             * Пересечение двух отрезков: знаковое тестирование
+             * через векторное произведение. Нужно только для
+             * прямых линий (ортогональные обходы идут по своим
+             * коридорам и не пересекаются).
+             */
+            const cross = (ox, oy, ax, ay, bx, by) =>
+                (ax - ox) * (by - oy) - (ay - oy) * (bx - ox);
+
+            const segmentsIntersect = (a, b) => {
+                const d1 = cross(b.x1, b.y1, b.x2, b.y2, a.x1, a.y1);
+                const d2 = cross(b.x1, b.y1, b.x2, b.y2, a.x2, a.y2);
+                const d3 = cross(a.x1, a.y1, a.x2, a.y2, b.x1, b.y1);
+                const d4 = cross(a.x1, a.y1, a.x2, a.y2, b.x2, b.y2);
+
+                return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0))
+                    && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0));
+            };
+
             const plans = [];
 
             edges.forEach(pair => {
@@ -1882,82 +2083,124 @@
                     return;
                 }
 
-                const out = slotOf(outgoing, String(pair[0]), edgeKey(pair));
-                const inn = slotOf(incoming, String(pair[1]), edgeKey(pair));
+                const key = edgeKey(pair);
+                const a = anchorFor(outAnchors, String(pair[0]), key);
+                const b = anchorFor(inAnchors, String(pair[1]), key);
 
-                const y1 = slotY(from, out.index, out.total);
-                const y2 = slotY(to, inn.index, inn.total);
+                if (!a || !b) {
+                    return;
+                }
 
+                const x1 = a.x;
+                const y1 = a.y;
+                const x2 = b.x;
+                const y2 = b.y;
+
+                const plan = {
+                    x1: x1,
+                    x2: x2,
+                    y1: y1,
+                    y2: y2,
+                    mode: 'diagonal'
+                };
+
+                /*
+                 * Прямая линия без изломов: одна прямая от
+                 * выхода к входу, если она не пересекает
+                 * тела блоков. Так связи между соседними
+                 * колонками и короткие связи через одну
+                 * колонку остаются прямыми.
+                 */
+                if (x2 > x1 + 2
+                    && segmentClear(x1, y1, x2, y2)) {
+                    plan.mode = Math.abs(y1 - y2) < 2
+                        ? 'horizontal' : 'diagonal';
+
+                    plans.push(plan);
+                    return;
+                }
+
+                /*
+                 * Дальние колонки: прямая через несколько
+                 * колонок пересекала бы линии и шла через
+                 * пол-схемы, поэтому обход строится по
+                 * свободным коридорам между колонками.
+                 */
                 const gapLeft = columnRight(from);
                 const gapRight = nextColumnLeft(from);
 
                 if (!Number.isFinite(gapRight)) {
+                    plans.push(plan);
                     return;
                 }
 
-                const firstKey = 'a' + Math.round(gapLeft);
-                const firstBase = (gapLeft + gapRight) / 2;
+                const secondGapLeft = prevColumnRight(to);
+                const secondGapRight = columnLeft(to);
+
+                if (!Number.isFinite(secondGapLeft)) {
+                    plans.push(plan);
+                    return;
+                }
+
+                plan.mode = 'orthogonal';
 
                 /*
-                 * Target sits in the very next column when its left
-                 * border matches the border the first gap ends at.
+                 * Выход с верхней/нижней грани сначала
+                 * отводится наружу по вертикали, вход на
+                 * верхнюю/нижнюю грань — так же снаружи.
                  */
-                const neighboring =
-                    columnLeft(to) >= gapRight - 1
-                    && !items.some(item =>
-                        item.left > from.right + 2 && item.right < to.left - 2);
+                plan.sy = a.side === 'top' ? y1 - STUB
+                    : a.side === 'bottom' ? y1 + STUB
+                        : y1;
+                plan.ty = b.side === 'top' ? y2 - STUB
+                    : b.side === 'bottom' ? y2 + STUB
+                        : y2;
+                plan.tx = b.side === 'edge' ? x2 - 1 : x2;
 
-                const plan = {
-                    x1: from.right,
-                    x2: to.left,
-                    y1: y1,
-                    y2: y2,
-                    direct: Math.abs(y1 - y2) < 1.5 && !blocked(from.right, to.left, y1),
-                    channels: [{
-                        key: firstKey,
-                        base: firstBase,
+                plan.channels = [
+                    {
+                        key: 'a' + Math.round(gapLeft),
+                        base: (gapLeft + gapRight) / 2,
                         lo: gapLeft + GAP_MARGIN,
                         hi: gapRight - GAP_MARGIN,
-                        x: firstBase
-                    }],
-                    second: null
-                };
-
-                if (!neighboring) {
-                    const secondGapLeft = prevColumnRight(to);
-                    const secondGapRight = columnLeft(to);
-
-                    if (Number.isFinite(secondGapLeft)) {
-                        plan.second = {
-                            key: 'b' + Math.round(secondGapRight),
-                            base: (secondGapLeft + secondGapRight) / 2,
-                            lo: secondGapLeft + GAP_MARGIN,
-                            hi: secondGapRight - GAP_MARGIN,
-                            x: (secondGapLeft + secondGapRight) / 2
-                        };
-
-                        plan.channels.push(plan.second);
-                    } else {
-                        plan.neighboringFallback = true;
+                        x: (gapLeft + gapRight) / 2
                     }
+                ];
+
+                if (!isNeighboring(from, to)) {
+                    plan.channels.push({
+                        key: 'b' + Math.round(secondGapRight),
+                        base: (secondGapLeft + secondGapRight) / 2,
+                        lo: secondGapLeft + GAP_MARGIN,
+                        hi: secondGapRight - GAP_MARGIN,
+                        x: (secondGapLeft + secondGapRight) / 2
+                    });
                 }
 
                 plans.push(plan);
             });
 
             /*
-             * 6. Spread channels of links sharing the same gap so
-             * that their vertical parts never overlap.
+             * 6. Разведение каналов: вертикальные части рёбер,
+             * попавшие в один и тот же промежуток между
+             * колонками, ставятся параллельно со смещением,
+             * чтобы их линии не совпадали.
              */
             const byKey = new Map();
 
-            plans.forEach(plan => plan.channels.forEach(channel => {
-                if (!byKey.has(channel.key)) {
-                    byKey.set(channel.key, []);
+            plans.forEach(plan => {
+                if (!plan.channels) {
+                    return;
                 }
 
-                byKey.get(channel.key).push(channel);
-            }));
+                plan.channels.forEach(channel => {
+                    if (!byKey.has(channel.key)) {
+                        byKey.set(channel.key, []);
+                    }
+
+                    byKey.get(channel.key).push(channel);
+                });
+            });
 
             byKey.forEach(channels => {
                 const total = channels.length;
@@ -1973,34 +2216,103 @@
             });
 
             /*
-             * 7. Draw: every path ends exactly in its target slot.
+             * 7. Разкраска пересечений.
+             *
+             * Прямые линии (horizontal/diagonal) пересекаются
+             * между собой в свободном пространстве. Каждое
+             * пересечение добавляет обоим рёбрам цвет из
+             * палитры; цвет = сумма оттенков пересекающихся
+             * линий, поэтому пересечение читается как отдельный
+             * цвет, а не как «просто ещё одна линия».
              */
-            plans.forEach(plan => {
+            const CROSS_COLORS = [
+                '#e11d48', '#2563eb', '#059669', '#d97706',
+                '#7c3aed', '#0891b2', '#db2777', '#65a30d'
+            ];
+
+            const lineSegments = [];
+
+            plans.forEach((plan, index) => {
+                if (plan.mode === 'horizontal'
+                    || plan.mode === 'diagonal') {
+                    lineSegments.push({
+                        index: index,
+                        x1: plan.x1,
+                        y1: plan.y1,
+                        x2: plan.x2 - 1,
+                        y2: plan.y2
+                    });
+                }
+            });
+
+            const crossCount = new Map();
+
+            for (let i = 0; i < lineSegments.length; i++) {
+                for (let j = i + 1; j < lineSegments.length; j++) {
+                    const a = lineSegments[i];
+                    const b = lineSegments[j];
+
+                    if (!segmentsIntersect(a, b)) {
+                        continue;
+                    }
+
+                    crossCount.set(a.index,
+                        (crossCount.get(a.index) || 0) + 1);
+                    crossCount.set(b.index,
+                        (crossCount.get(b.index) || 0) + 1);
+                }
+            }
+
+            const crossColor = (index) => {
+                const count = crossCount.get(index) || 0;
+
+                if (!count) {
+                    return null;
+                }
+
+                return CROSS_COLORS[(count - 1) % CROSS_COLORS.length];
+            };
+
+            /*
+             * 8. Отрисовка.
+             */
+            plans.forEach((plan, planIndex) => {
                 const path = document.createElementNS(SVG_NS, 'path');
                 let d;
 
-                if (plan.direct) {
+                if (plan.mode === 'horizontal') {
                     d = 'M ' + plan.x1 + ' ' + plan.y1
                         + ' H ' + (plan.x2 - 1);
-                } else if (plan.second) {
-                    const first = plan.channels[0].x;
-                    const second = plan.second.x;
-                    const midY = freeY(first, second, (plan.y1 + plan.y2) / 2);
+                } else if (plan.mode === 'orthogonal') {
+                    const firstX = plan.channels[0].x;
+                    const secondX = plan.channels.length > 1
+                        ? plan.channels[1].x : firstX;
+                    const midY = freeY(
+                        Math.min(firstX, secondX),
+                        Math.max(firstX, secondX),
+                        (plan.sy + plan.ty) / 2
+                    );
 
-                    d = 'M ' + plan.x1 + ' ' + plan.y1
-                        + ' H ' + first
-                        + ' V ' + midY
-                        + ' H ' + second
-                        + ' V ' + plan.y2
-                        + ' H ' + (plan.x2 - 1);
+                    d = 'M ' + plan.x1 + ' ' + plan.y1;
+
+                    if (plan.sy !== plan.y1) {
+                        d += ' V ' + plan.sy;
+                    }
+
+                    d += ' H ' + firstX
+                        + ' V ' + midY;
+
+                    if (secondX !== firstX) {
+                        d += ' H ' + secondX;
+                    }
+
+                    d += ' V ' + plan.ty
+                        + ' H ' + plan.tx;
+
+                    if (plan.ty !== plan.y2) {
+                        d += ' V ' + plan.y2;
+                    }
                 } else {
-                    /*
-                     * Neighboring columns without a shared height:
-                     * a single straight line, so the arrow never
-                     * bends on a direct connection. The gap between
-                     * the columns is empty, so the line cannot cut
-                     * through a node body.
-                     */
                     d = 'M ' + plan.x1 + ' ' + plan.y1
                         + ' L ' + (plan.x2 - 1) + ' ' + plan.y2;
                 }
@@ -2008,6 +2320,47 @@
                 path.setAttribute('class', 'tp-link');
                 path.setAttribute('d', d);
                 path.setAttribute('marker-end', 'url(#tp-arrow-head)');
+
+                const color = crossColor(planIndex);
+
+                if (color) {
+                    path.style.stroke = color;
+                    path.style.markerEnd =
+                        'url(#tp-arrow-head-' + planIndex + ')';
+
+                    /*
+                     * Своя стрелка под цвет пересечения:
+                     * marker наследует цвет path, поэтому
+                     * дублируется в defs с тем же fill.
+                     */
+                    let defs = svg.querySelector('defs');
+
+                    if (!defs) {
+                        defs = document.createElementNS(SVG_NS, 'defs');
+                        svg.prepend(defs);
+                    }
+
+                    const marker = document.createElementNS(SVG_NS, 'marker');
+
+                    marker.setAttribute('id',
+                        'tp-arrow-head-' + planIndex);
+                    marker.setAttribute('viewBox', '0 0 10 10');
+                    marker.setAttribute('refX', '9');
+                    marker.setAttribute('refY', '5');
+                    marker.setAttribute('markerWidth', '7');
+                    marker.setAttribute('markerHeight', '7');
+                    marker.setAttribute('orient',
+                        'auto-start-reverse');
+
+                    const head =
+                        document.createElementNS(SVG_NS, 'path');
+
+                    head.setAttribute('d', 'M 0 0 L 10 5 L 0 10 z');
+                    head.setAttribute('fill', color);
+
+                    marker.append(head);
+                    defs.append(marker);
+                }
 
                 svg.append(path);
             });

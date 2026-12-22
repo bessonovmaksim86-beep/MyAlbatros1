@@ -83,3 +83,6 @@ onec-agent/run.log
 ### Дампы сбоев: JVM (нехватка памяти) и падений утилит Git Bash ###
 hs_err_pid*.log
 *.stackdump
+
+### replay-логи JVM (HSDB replay) ###
+replay_pid*.log

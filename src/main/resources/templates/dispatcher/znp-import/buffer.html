@@ -161,13 +161,17 @@
                                 <th>Номер в 1С</th>
                                 <th>Родитель</th>
                                 <th>Изделие и характеристика</th>
+                                <th>Совпадение</th>
                                 <th>Количество</th>
                                 <th>Входящие</th>
                                 <th>Действия</th>
                             </tr>
                             </thead>
                             <tbody>
-                            <tr th:each="node : ${sections.hierarchy}">
+                            <tr th:each="node, stat : ${sections.hierarchy}"
+                                th:classappend="(${node.exactMatch()} ? ' znp-row--matched' : '')
+                                        + (${stat.index > 0 and node.depth() == 0}
+                                           ? ' znp-tree-gap' : '')">
                                 <td th:style="|padding-left:${12 + node.depth() * 22}px|">
                                     <th:block th:if="${node.depth() > 0}">
                                         <span class="tree-indent">└─ </span>
@@ -193,6 +197,21 @@
                                     <small th:if="${node.view().designationHint() != null and !#strings.isEmpty(node.view().designationHint())}"
                                            th:text="${node.view().designationHint()}"
                                            class="field-hint">468369.012-01-КС</small>
+                                </td>
+                                <td class="znp-match">
+                                    <!--
+                                        ТП с подходящими группами комплектования:
+                                        «есть» — совпала часть строк блока,
+                                        код ТП — совпали все строки включая
+                                        верхнюю, и блок подсвечен зелёным.
+                                    -->
+                                    <span th:if="${node.exactMatch()}"
+                                          class="status done"
+                                          th:text="${node.processCode()}">ТП-046</span>
+                                    <span th:if="${!node.exactMatch() and node.processMatched()}"
+                                          class="status work">есть</span>
+                                    <span th:if="${!node.processMatched()}"
+                                          class="field-hint">—</span>
                                 </td>
                                 <td th:text="${node.view().formattedQuantity()}">5</td>
                                 <td>

@@ -17,13 +17,17 @@ import ru.company.production.repository.ProductionOrderRepository;
 import ru.company.production.repository.ProductSerialRepository;
 import ru.company.production.repository.SerialProductionOrderRepository;
 import ru.company.production.repository.ZnpImportRowRepository;
+import ru.company.production.service.ZnpKittingGroupMatcher.KittingGroup;
 
 import java.math.BigDecimal;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.when;
 
@@ -257,6 +261,201 @@ class ZnpImportServiceSectionsTest {
 
             assertEquals(5, sections.total(),
                     "каждая строка попадает ровно в один блок");
+        }
+    }
+
+    @Nested
+    @DisplayName("совпадение блока с ТП")
+    class TechProcessMatch {
+
+        /** Группа комплектования с названием изделия для сверки. */
+        private KittingGroup group(int slot, String itemName) {
+            return new KittingGroup(
+                    slot,
+                    null,
+                    itemName,
+                    100L + slot,
+                    "Операция " + slot,
+                    List.of(100L + slot),
+                    List.of("Операция " + slot)
+            );
+        }
+
+        /** Сверка названий так же, как в матчере: по вхождению. */
+        private void stubTitleMatch() {
+            lenient().when(kittingGroupMatcher.matchTitle(
+                            anyString(), anyString()))
+                    .thenAnswer(invocation -> {
+                        String product = invocation.getArgument(0);
+                        String title = invocation.getArgument(1);
+                        String left = product.toLowerCase().trim();
+                        String right = title.toLowerCase().trim();
+                        return !left.isEmpty() && !right.isEmpty()
+                                && (left.contains(right)
+                                    || right.contains(left));
+                    });
+        }
+
+        @Test
+        @DisplayName("все строки блока совпали — код ТП и точное совпадение")
+        void exactMatchShowsProcessCode() {
+            ZnpImportRow head = row(1L, "00000009198",
+                    "Измеритель температуры многоканальный ДТМ3 Исполнение 0");
+            ZnpImportRow sensor = row(2L, "00000009199",
+                    "Измеритель температуры многоточечный ДТМ3-10");
+            sensor.setChangeLabel("1-16,00-0-16-00-1-0-0-0-100-3-I");
+            sensor.setParentRow(head);
+            ZnpImportRow cell = row(3L, "00000009200",
+                    "Элемент чувствительный в сборе(гибкий  без инд. Exd), HART");
+            cell.setParentRow(sensor);
+            ZnpImportRow termo = row(4L, "00000009201", "Термоэлемент");
+            termo.setParentRow(cell);
+            ZnpImportRow plate = row(5L, "00000009202",
+                    "Элемент чувствительный в сборе (Пайка проводов к плате)");
+            plate.setParentRow(termo);
+
+            when(importRowRepository.findByStatusOrdered(ZnpImportStatus.PENDING))
+                    .thenReturn(List.of(head, sensor, cell, termo, plate));
+
+            when(productMatcher.match(any(), any(), any()))
+                    .thenAnswer(invocation -> {
+                        String label = invocation.getArgument(0);
+                        if (label != null && label.contains("ДТМ3 Исполнение")) {
+                            return new ZnpImportProductMatcher.ProductMatch(
+                                    1569L, 3004, "3004 — Система ДТМ3",
+                                    ProductType.SYSTEM, null, "ДТМ3",
+                                    List.of(), null);
+                        }
+                        if (label != null && label.contains("ДТМ3-10")) {
+                            return new ZnpImportProductMatcher.ProductMatch(
+                                    1081L, 1081, "1081 — 10-X-X",
+                                    ProductType.SENSOR, 1L, "ДТМ3-10",
+                                    List.of(), null);
+                        }
+                        return none();
+                    });
+
+            when(kittingGroupMatcher.groupsOf(1081L)).thenReturn(List.of(
+                    group(1, "Измеритель температуры многоточечный ДТМ3-10"),
+                    group(2, "Элемент чувствительный в сборе(гибкий  без инд. Exd), HART"),
+                    group(3, "Термоэлемент"),
+                    group(4, "Элемент чувствительный в сборе (Пайка проводов к плате)")
+            ));
+            when(kittingGroupMatcher.processCodeOf(1081L)).thenReturn("ТП-046");
+            stubTitleMatch();
+
+            ZnpImportService.ImportSections sections = service.sections();
+
+            assertEquals(5, sections.hierarchy().size());
+            for (ZnpImportService.HierarchyNode node : sections.hierarchy()) {
+                assertTrue(node.processMatched(),
+                        "ТП с подходящими группами найден");
+                assertTrue(node.exactMatch(),
+                        "совпали все строки блока, включая верхнюю");
+                assertEquals("ТП-046", node.processCode(),
+                        "показан код точно совпавшего ТП");
+            }
+        }
+
+        @Test
+        @DisplayName("совпала часть строк — отметка «есть» без кода ТП")
+        void partialMatchShowsYes() {
+            ZnpImportRow head = row(1L, "00000009073",
+                    "Измеритель уровня многофункциональный  ДУУ4МА");
+            ZnpImportRow sensor = row(2L, "00000009074",
+                    "Датчик уровня ультразвуковой ДУУ2М-12-1");
+            sensor.setChangeLabel("12,20-0,15-ОМ1,5**-2");
+            sensor.setParentRow(head);
+            ZnpImportRow kit = row(3L, "00000009075",
+                    "Комплект УДСФ-В-150-1,6-1");
+            kit.setParentRow(sensor);
+            ZnpImportRow element = row(4L, "00000009076",
+                    "Элемент чувствительный в сборе");
+            element.setChangeLabel("Изм.23");
+            element.setParentRow(kit);
+
+            when(importRowRepository.findByStatusOrdered(ZnpImportStatus.PENDING))
+                    .thenReturn(List.of(head, sensor, kit, element));
+
+            when(productMatcher.match(any(), any(), any()))
+                    .thenAnswer(invocation -> {
+                        String label = invocation.getArgument(0);
+                        if (label != null && label.contains("ДУУ4МА")) {
+                            return new ZnpImportProductMatcher.ProductMatch(
+                                    1580L, 3015, "3015 — Система ДУУ4МА",
+                                    ProductType.SYSTEM, null, "ДУУ4МА",
+                                    List.of(), null);
+                        }
+                        if (label != null && label.contains("ДУУ2М-12-1")) {
+                            return new ZnpImportProductMatcher.ProductMatch(
+                                    1236L, 1236, "1236 — 12-1",
+                                    ProductType.SENSOR, 2L, "ДУУ2М-12-1",
+                                    List.of(), null);
+                        }
+                        return none();
+                    });
+
+            when(kittingGroupMatcher.groupsOf(1236L)).thenReturn(List.of(
+                    group(1, "Элемент чувствительный в сборе"),
+                    group(2, "Датчик уровня ультразвуковой ДУУ2М-04-1")
+            ));
+            when(kittingGroupMatcher.processCodeOf(1236L)).thenReturn("ТП-021");
+            stubTitleMatch();
+
+            ZnpImportService.ImportSections sections = service.sections();
+
+            assertEquals(4, sections.hierarchy().size());
+            for (ZnpImportService.HierarchyNode node : sections.hierarchy()) {
+                assertTrue(node.processMatched(),
+                        "ТП с подходящими группами найден");
+                assertFalse(node.exactMatch(),
+                        "совпали не все строки блока");
+                assertNull(node.processCode(),
+                        "код ТП показывается только при точном совпадении");
+            }
+        }
+
+        @Test
+        @DisplayName("групп ТП нет — совпадения нет")
+        void noGroupsNoMatch() {
+            ZnpImportRow head = row(1L, "00000009073",
+                    "Измеритель уровня многофункциональный  ДУУ4МА");
+            ZnpImportRow sensor = row(2L, "00000009074",
+                    "Датчик уровня ультразвуковой ДУУ2М-12-1");
+            sensor.setParentRow(head);
+
+            when(importRowRepository.findByStatusOrdered(ZnpImportStatus.PENDING))
+                    .thenReturn(List.of(head, sensor));
+
+            when(productMatcher.match(any(), any(), any()))
+                    .thenAnswer(invocation -> {
+                        String label = invocation.getArgument(0);
+                        if (label != null && label.contains("ДУУ4МА")) {
+                            return new ZnpImportProductMatcher.ProductMatch(
+                                    1580L, 3015, "3015 — Система ДУУ4МА",
+                                    ProductType.SYSTEM, null, "ДУУ4МА",
+                                    List.of(), null);
+                        }
+                        if (label != null && label.contains("ДУУ2М-12-1")) {
+                            return new ZnpImportProductMatcher.ProductMatch(
+                                    1236L, 1236, "1236 — 12-1",
+                                    ProductType.SENSOR, 2L, "ДУУ2М-12-1",
+                                    List.of(), null);
+                        }
+                        return none();
+                    });
+
+            when(kittingGroupMatcher.groupsOf(1236L)).thenReturn(List.of());
+            when(kittingGroupMatcher.groupsOf(1580L)).thenReturn(List.of());
+
+            ZnpImportService.ImportSections sections = service.sections();
+
+            assertEquals(2, sections.hierarchy().size());
+            for (ZnpImportService.HierarchyNode node : sections.hierarchy()) {
+                assertFalse(node.processMatched());
+                assertFalse(node.exactMatch());
+                assertNull(node.processCode());
+            }
         }
     }
 }

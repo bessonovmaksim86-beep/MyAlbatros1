@@ -20,7 +20,8 @@ public enum OperationTypeCode {
     KITTING_DEFECT_UNITS("Комплектование бракованных единиц"),
     CONTROL("Контрольная"),
     RECEIVING("Приёмка на склад"),
-    DEVICE_RECEIPT("Получение прибора для системы");
+    DEVICE_RECEIPT("Получение прибора для системы"),
+    KITTING_DEVICE("Комплектование прибора для системы");
 
     private final String displayName;
 
@@ -65,6 +66,26 @@ public enum OperationTypeCode {
                 .concat(
                         kittingCodes().stream(),
                         java.util.stream.Stream.of(DEVICE_RECEIPT)
+                )
+                .toList();
+    }
+
+    /**
+     * Виды операций, которые занимают слот группы комплектования.
+     *
+     * От {@link #kittingCodes()} отличается одним
+     * {@link #KITTING_DEVICE}: комплектование прибора под систему
+     * привязано к группе «Система» маршрута, и без слота группу
+     * негде отметить. В {@link #kittingCodes()} вид не входит:
+     * номер ЗНП ведётся по группам маршрута датчика, а парная
+     * операция у прибора — «Получение прибора для системы», а не
+     * «Получение комплектации».
+     */
+    public static List<OperationTypeCode> groupSlotCodes() {
+        return java.util.stream.Stream
+                .concat(
+                        kittingCodes().stream(),
+                        java.util.stream.Stream.of(KITTING_DEVICE)
                 )
                 .toList();
     }

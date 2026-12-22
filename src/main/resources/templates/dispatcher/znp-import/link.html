@@ -734,20 +734,16 @@
                                         система
                                     </td>
 
-                                    <!-- Система: группы нет -->
+                                    <!--
+                                        Система берёт только группу
+                                        «Система» (отметка технолога):
+                                        её изделие сверяется с головным
+                                        названием ЗНП, в который входит
+                                        прибор. Прочим строкам — все
+                                        сопоставленные группы датчика.
+                                    -->
                                     <td>
-                                        <small th:if="${tlg.isSystem()}"
-                                               class="field-hint">
-                                            —
-                                        </small>
-
-                                        <!--
-                                            Сопоставленная группа комплектования:
-                                            изделие выгрузки совпало с названием
-                                            группы или изделием для ЗНП
-                                        -->
-                                        <span th:unless="${tlg.isSystem()}"
-                                              th:if="${not #lists.isEmpty(tlg.groups())}">
+                                        <span th:if="${not #lists.isEmpty(tlg.groups())}">
 
                                             <span th:each="group, groupStat : ${tlg.groups()}">
                                                 № <span th:text="${group.slot()}">1</span>
@@ -761,6 +757,13 @@
                                             </span>
 
                                         </span>
+
+                                        <!-- Система без отметки «Система»: групп нет -->
+                                        <small th:if="${tlg.isSystem()
+                                                       and #lists.isEmpty(tlg.groups())}"
+                                               class="field-hint">
+                                            —
+                                        </small>
 
                                         <!-- Изделие не совпало ни с одной группой -->
                                         <span th:unless="${tlg.isSystem()

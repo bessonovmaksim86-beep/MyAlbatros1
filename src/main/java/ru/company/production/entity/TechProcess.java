@@ -112,6 +112,16 @@ public class TechProcess {
     @Column(name = "main_sensor_group_slot")
     private Integer mainSensorGroupSlot;
 
+    /*
+     * Слот группы, отмеченной «Система» (радиокнопка «Система»).
+     * Одна на весь маршрут. Группа хранит название изделия
+     * системы, и по нему сверяют головное название ЗНП, в
+     * который входит прибор: система берётся из строки дерева
+     * выгрузки, а не из групп комплектования датчика.
+     */
+    @Column(name = "main_system_group_slot")
+    private Integer mainSystemGroupSlot;
+
     @Version
     private Long version;
 

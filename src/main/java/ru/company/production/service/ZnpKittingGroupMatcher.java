@@ -123,11 +123,15 @@ public class ZnpKittingGroupMatcher {
          * базового: если технолог создал ТП с операциями, но не
          * назначил его базовым, операции всё равно должны находиться
          * при разборе дерева выгрузки.
+         *
+         * Перечень — groupSlotCodes(): в группу «Система» входит
+         * «Комплектование прибора для системы», и без него группа
+         * осталась бы без операций.
          */
         for (TechProcessOperation node : nodeRepository
                 .findAnyActiveProcessKittingByClassifier(
                         classifierId,
-                        OperationTypeCode.kittingCodes()
+                        OperationTypeCode.groupSlotCodes()
                                 .stream()
                                 .map(Enum::name)
                                 .toList()
@@ -179,6 +183,37 @@ public class ZnpKittingGroupMatcher {
     }
 
     /**
+     * Код техпроцесса, чьи группы комплектования найдены для изделия.
+     *
+     * Нужен очереди буфера ЗНП: диспетчер видит, какой ТП точно
+     * совпал с блоком выгрузки. Запрос упорядочен «базовый маршрут
+     * вперёд, затем по слоту», поэтому первая группа принадлежит
+     * тому же маршруту, что и группы из {@link #groupsOf}.
+     *
+     * @param classifierId изделие классификатора
+     * @return код ТП или null, если у изделия нет активного маршрута
+     *         с группами
+     */
+    @Transactional(readOnly = true)
+    public String processCodeOf(Long classifierId) {
+
+        if (classifierId == null) {
+            return null;
+        }
+
+        List<TechProcessKittingGroup> groups =
+                groupRepository.findAnyActiveByClassifier(classifierId);
+
+        if (groups.isEmpty()) {
+            return null;
+        }
+
+        return groups.get(0).getTechProcess() == null
+                ? null
+                : groups.get(0).getTechProcess().getCode();
+    }
+
+    /**
      * Группа, которой принадлежит операция маршрута; null, если
      * операция не стоит ни в одном слоте.
      *
@@ -219,6 +254,28 @@ public class ZnpKittingGroupMatcher {
         return classifierLinkRepository
                 .findBasicForClassifier(classifierId)
                 .map(link -> link.getTechProcess().getMainSensorGroupSlot())
+                .orElse(null);
+    }
+
+    /**
+     * Слот группы, отмеченной «Система», у базового маршрута
+     * изделия; null, если отметки нет.
+     *
+     * Отметка одна на весь маршрут. Группа хранит название
+     * изделия системы, и по нему сверяют головное название ЗНП,
+     * в который входит прибор: система берётся из строки дерева
+     * выгрузки, а не из групп комплектования датчика.
+     */
+    @Transactional(readOnly = true)
+    public Integer mainSystemGroupSlot(Long classifierId) {
+
+        if (classifierId == null) {
+            return null;
+        }
+
+        return classifierLinkRepository
+                .findBasicForClassifier(classifierId)
+                .map(link -> link.getTechProcess().getMainSystemGroupSlot())
                 .orElse(null);
     }
 

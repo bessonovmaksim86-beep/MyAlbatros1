@@ -523,6 +523,35 @@ public class ZnpImportService {
     }
 
     /**
+     * Строка блока иерархии вместе с итогом сверки блока с ТП.
+     *
+     * Диспетчеру важно видеть не только дерево, но и то, нашёлся ли
+     * под него техпроцесс с подходящими группами комплектования:
+     * строка без ТП привязывается вслепую, а строка с точно
+     * совпавшим ТП — уже размечена и её блок можно выделить.
+     *
+     * Итог считается на блок целиком (головной заказ со всеми
+     * входящими) и повторяется в каждой его строке: таблица плоская,
+     * и при прокрутке длинного дерева значение не должно теряться.
+     *
+     * @param view           строка буфера
+     * @param depth          глубина в дереве (0 — головной заказ)
+     * @param processMatched найден ТП, чьи группы совпали хотя бы с
+     *                       одной строкой блока
+     * @param exactMatch     совпали все строки блока, включая верхнюю
+     * @param processCode    код точно совпавшего ТП; null, если
+     *                       точного совпадения нет
+     */
+    public record HierarchyNode(
+            ZnpImportRowView view,
+            int depth,
+            boolean processMatched,
+            boolean exactMatch,
+            String processCode
+    ) {
+    }
+
+    /**
      * Очередь, разложенная на четыре блока обработки.
      *
      * Диспетчер работает с выгрузкой не построчно, а по родам заказов:
@@ -536,7 +565,8 @@ public class ZnpImportService {
      * который выбрал диспетчер: вид — следствие рода, а не наоборот.
      *
      * @param hierarchy    деревья: головной заказ и его входящие,
-     *                     порядок — DFS, уровень в {@code depth}
+     *                     порядок — DFS, уровень в {@code depth},
+     *                     плюс итог сверки блока с ТП
      * @param subassemblies одиночные заказы изделия из подсборок —
      *                     оформляются групповым ЗНП
      * @param devices      одиночные заказы, чьё изделие нашлось среди
@@ -545,7 +575,7 @@ public class ZnpImportService {
      *                     решение остаётся за диспетчером
      */
     public record ImportSections(
-            List<QueueNode> hierarchy,
+            List<HierarchyNode> hierarchy,
             List<ZnpImportRowView> subassemblies,
             List<DeviceRow> devices,
             List<ZnpImportRowView> unsorted
@@ -625,7 +655,7 @@ public class ZnpImportService {
     @Transactional(readOnly = true)
     public ImportSections sections() {
 
-        List<QueueNode> hierarchy = new ArrayList<>();
+        List<HierarchyNode> hierarchy = new ArrayList<>();
         List<ZnpImportRowView> subassemblies = new ArrayList<>();
         List<DeviceRow> devices = new ArrayList<>();
         List<ZnpImportRowView> unsorted = new ArrayList<>();
@@ -639,12 +669,37 @@ public class ZnpImportService {
         Map<String, ZnpImportProductMatcher.ProductMatch> matches =
                 new HashMap<>();
 
+        /*
+         * Группы комплектования тоже читаются из базы: блок на каждый
+         * классификатор один, поэтому кеш по классификатору держит
+         * один запрос на дерево, а не на каждую строку.
+         */
+        Map<Long, List<ZnpKittingGroupMatcher.KittingGroup>> groupsCache =
+                new HashMap<>();
+        Map<Long, String> processCodes = new HashMap<>();
+
+        /*
+         * Блок иерархии накапливается по дереву: очередь приходит
+         * DFS-порядком, и следующий головной заказ (depth == 0)
+         * закрывает предыдущий блок.
+         */
+        List<QueueNode> block = new ArrayList<>();
+
         for (QueueNode node : pendingQueue()) {
 
             ZnpImportRowView view = node.view();
 
-            if (node.depth() > 0 || view.hasChildren()) {
-                hierarchy.add(node);
+            boolean treeRow = node.depth() > 0 || view.hasChildren();
+
+            if (node.depth() == 0 && !block.isEmpty()) {
+                fillHierarchyBlock(
+                        block, hierarchy, matches, groupsCache, processCodes
+                );
+                block = new ArrayList<>();
+            }
+
+            if (treeRow) {
+                block.add(node);
                 continue;
             }
 
@@ -654,14 +709,7 @@ public class ZnpImportService {
             }
 
             ZnpImportProductMatcher.ProductMatch match =
-                    matches.computeIfAbsent(
-                            matchKey(view),
-                            key -> productMatcher.match(
-                                    view.productLabel(),
-                                    view.changeLabel(),
-                                    view.extraLabel()
-                            )
-                    );
+                    matchOf(view, matches);
 
             if (match.matched()
                     && match.productType() == ProductType.DEVICE) {
@@ -674,7 +722,258 @@ public class ZnpImportService {
             unsorted.add(view);
         }
 
+        if (!block.isEmpty()) {
+            fillHierarchyBlock(
+                    block, hierarchy, matches, groupsCache, processCodes
+            );
+        }
+
         return new ImportSections(hierarchy, subassemblies, devices, unsorted);
+    }
+
+    /**
+     * Итог сверки одного дерева: ТП, чьи группы комплектования
+     * совпадают с изделиями и характеристиками строк блока.
+     *
+     * ТП ищется так же, как при привязке: по датчику дерева, а если
+     * датчика нет — по головному изделию; у датчика без групп —
+     * по классификатору системы. Строчки блока:
+     *
+     *   * верхняя строка считается совпавшей, если её изделие
+     *     распознано в классификаторе (система групп не берёт);
+     *   * система ниже верха — тоже совпавшая по распознанию;
+     *   * прочие строки — совпали, если их изделие с характеристикой
+     *     подошло к названию или изделию для ЗНП какой-то группы.
+     *
+     * «Есть» ставится, когда группы нашлись и совпала хотя бы одна
+     * строка; код ТП показывается только когда совпали все строки
+     * блока вместе с верхней — такой блок уже можно заносить без
+     * ручной разметки групп.
+     */
+    private record TreeMatch(
+            boolean processMatched,
+            boolean exactMatch,
+            String processCode
+    ) {
+    }
+
+    /** Считает итог сверки блока и раздаёт его строкам иерархии. */
+    private void fillHierarchyBlock(
+            List<QueueNode> block,
+            List<HierarchyNode> hierarchy,
+            Map<String, ZnpImportProductMatcher.ProductMatch> matches,
+            Map<Long, List<ZnpKittingGroupMatcher.KittingGroup>> groupsCache,
+            Map<Long, String> processCodes
+    ) {
+
+        TreeMatch treeMatch = treeMatch(block, matches, groupsCache,
+                processCodes);
+
+        for (QueueNode node : block) {
+            hierarchy.add(new HierarchyNode(
+                    node.view(),
+                    node.depth(),
+                    treeMatch.processMatched(),
+                    treeMatch.exactMatch(),
+                    treeMatch.processCode()
+            ));
+        }
+    }
+
+    /**
+     * Сверяет блок с ТП: группы комплектования и признак точного
+     * совпадения всех строк.
+     */
+    private TreeMatch treeMatch(
+            List<QueueNode> block,
+            Map<String, ZnpImportProductMatcher.ProductMatch> matches,
+            Map<Long, List<ZnpKittingGroupMatcher.KittingGroup>> groupsCache,
+            Map<Long, String> processCodes
+    ) {
+
+        List<ZnpImportProductMatcher.ProductMatch> blockMatches =
+                new ArrayList<>(block.size());
+
+        for (QueueNode node : block) {
+            blockMatches.add(matchOf(node.view(), matches));
+        }
+
+        ZnpImportProductMatcher.ProductMatch target =
+                kittingTargetMatch(blockMatches);
+
+        if (target == null || !target.matched()) {
+            return new TreeMatch(false, false, null);
+        }
+
+        Long classifierId = target.classifierId();
+
+        List<ZnpKittingGroupMatcher.KittingGroup> groups =
+                groupsCache.computeIfAbsent(
+                        classifierId,
+                        key -> kittingGroupMatcher.groupsOf(key)
+                );
+
+        if (groups.isEmpty()) {
+            Long systemClassId = systemClassifierIdMatch(blockMatches, target);
+
+            if (systemClassId != null) {
+                classifierId = systemClassId;
+
+                groups = groupsCache.computeIfAbsent(
+                        systemClassId,
+                        key -> kittingGroupMatcher.groupsOf(key)
+                );
+            }
+        }
+
+        if (groups.isEmpty()) {
+            return new TreeMatch(false, false, null);
+        }
+
+        String processCode = processCodes.computeIfAbsent(
+                classifierId,
+                key -> kittingGroupMatcher.processCodeOf(key)
+        );
+
+        boolean anyGroupMatched = false;
+        boolean allMatched = true;
+
+        for (int index = 0; index < block.size(); index++) {
+
+            QueueNode node = block.get(index);
+            ZnpImportProductMatcher.ProductMatch match =
+                    blockMatches.get(index);
+
+            boolean groupMatched = matchesAnyGroup(node.view(), groups);
+
+            if (groupMatched) {
+                anyGroupMatched = true;
+            }
+
+            boolean rowMatched;
+
+            if (node.depth() == 0
+                    || (match != null
+                        && match.matched()
+                        && match.productType() == ProductType.SYSTEM)) {
+
+                /*
+                 * Верхнюю строку и системы сверяют с классификатором:
+                 * система групп комплектования не берёт, поэтому её
+                 * совпадением считается распознанное изделие.
+                 */
+                rowMatched = (match != null && match.matched())
+                        || groupMatched;
+            } else {
+                rowMatched = groupMatched;
+            }
+
+            allMatched &= rowMatched;
+        }
+
+        boolean processMatched = anyGroupMatched;
+        boolean exactMatch = processMatched && allMatched
+                && processCode != null;
+
+        return new TreeMatch(
+                processMatched,
+                exactMatch,
+                exactMatch ? processCode : null
+        );
+    }
+
+    /**
+     * Совпало ли изделие строки с какой-либо группой комплектования.
+     *
+     * Сверяют подпись «изделие · характеристика» с названием группы и
+     * её изделием для ЗНП: технолог описывает группу по наименованию
+     * ЗНП из выгрузки.
+     */
+    private boolean matchesAnyGroup(
+            ZnpImportRowView view,
+            List<ZnpKittingGroupMatcher.KittingGroup> groups
+    ) {
+
+        if (groups.isEmpty()) {
+            return false;
+        }
+
+        String display = view.productDisplay();
+
+        for (ZnpKittingGroupMatcher.KittingGroup group : groups) {
+
+            String title = group.matchTitle();
+
+            if (title == null || title.isBlank()) {
+                continue;
+            }
+
+            if (kittingGroupMatcher.matchTitle(display, title)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** Изделие строки по кешу блока. */
+    private ZnpImportProductMatcher.ProductMatch matchOf(
+            ZnpImportRowView view,
+            Map<String, ZnpImportProductMatcher.ProductMatch> matches
+    ) {
+        return matches.computeIfAbsent(
+                matchKey(view),
+                key -> productMatcher.match(
+                        view.productLabel(),
+                        view.changeLabel(),
+                        view.extraLabel()
+                )
+        );
+    }
+
+    /**
+     * Целевое изделие дерева: первая распознанная строка-датчик, а
+     * если датчика нет — головная строка.
+     */
+    private static ZnpImportProductMatcher.ProductMatch kittingTargetMatch(
+            List<ZnpImportProductMatcher.ProductMatch> matches
+    ) {
+
+        for (ZnpImportProductMatcher.ProductMatch match : matches) {
+
+            if (match != null
+                    && match.matched()
+                    && match.productType() == ProductType.SENSOR) {
+                return match;
+            }
+        }
+
+        return matches.isEmpty() ? null : matches.get(0);
+    }
+
+    /**
+     * Классификатор системы блока, если у целевого изделия нет групп.
+     *
+     * ТП может быть привязан к системе, а не к датчику, поэтому
+     * группы ищут и там. Система с тем же классификатором, что и
+     * целевое изделие, не считается отдельной системой.
+     */
+    private static Long systemClassifierIdMatch(
+            List<ZnpImportProductMatcher.ProductMatch> matches,
+            ZnpImportProductMatcher.ProductMatch target
+    ) {
+
+        for (ZnpImportProductMatcher.ProductMatch match : matches) {
+
+            if (match != null
+                    && match.matched()
+                    && match.productType() == ProductType.SYSTEM
+                    && !match.classifierId().equals(target.classifierId())) {
+                return match.classifierId();
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -772,9 +1071,11 @@ public class ZnpImportService {
     /**
      * Группы комплектования для каждой строки дерева.
      *
-     * Для системы — пустой список групп.
-     * Для остальных строк — все группы комплектования датчика,
-     * с флагом: сопоставлена ли группа с изделием выгрузки этой строки.
+     * Для системы — группа «Система» (если отметка есть): её
+     * изделие сверяется с головным названием ЗНП, в который входит
+     * прибор. Для остальных строк — все группы комплектования
+     * датчика, с флагом: сопоставлена ли группа с изделием выгрузки
+     * этой строки.
      */
     @Transactional(readOnly = true)
     public List<TreeLineGroups> treeLineGroups(
@@ -798,6 +1099,37 @@ public class ZnpImportService {
                         sensor.getProductClassifier().getId()
                 );
 
+        /*
+         * Отметка «Система»: слот группы, чьё изделие — система
+         * дерева. Ищется у датчика, а если отметки у него нет —
+         * у классификатора системы: маршрут «на систему» может
+         * быть привязан к самому классу системы.
+         */
+        Integer systemSlot = systemGroupSlot(tree, sensor);
+
+        /*
+         * Группы для сверки системы: если отметка найдена у
+         * датчика, но самой группы в его маршруте нет, пробуем
+         * маршруты классификатора системы.
+         */
+        List<ZnpKittingGroupMatcher.KittingGroup> systemGroups = groups;
+
+        if (systemSlot != null
+                && systemGroups.stream()
+                        .noneMatch(group -> group.slot() == systemSlot)) {
+
+            ZnpImportProductMatcher.ProductMatch target =
+                    kittingTarget(tree);
+
+            Long systemClassId = target == null
+                    ? null
+                    : systemClassifierId(tree, target);
+
+            if (systemClassId != null) {
+                systemGroups = kittingGroupMatcher.groupsOf(systemClassId);
+            }
+        }
+
         /* Разбор дерева — для получения depth, role, productDisplay */
         List<TreeRow> treeRows = treeBreakdown(rowId);
 
@@ -809,7 +1141,38 @@ public class ZnpImportService {
 
             List<GroupSlotMatch> groupMatches = new ArrayList<>();
 
-            if (!isSystem) {
+            if (isSystem) {
+
+                /*
+                 * Система берёт только группу «Система»: её
+                 * изделие сверяется с головным названием ЗНП,
+                 * в который входит прибор. Прочие группы датчика
+                 * системе не принадлежат.
+                 */
+                if (systemSlot != null) {
+                    for (ZnpKittingGroupMatcher.KittingGroup group
+                            : systemGroups) {
+
+                        if (group.slot() != systemSlot) {
+                            continue;
+                        }
+
+                        boolean matched = row.productDisplay() != null
+                                && kittingGroupMatcher.matchTitle(
+                                        row.productDisplay(),
+                                        group.matchTitle()
+                                );
+
+                        groupMatches.add(new GroupSlotMatch(
+                                group.slot(),
+                                group.name(),
+                                matched,
+                                group.operationLabels()
+                        ));
+                    }
+                }
+
+            } else {
                 String productLabel = row.productDisplay();
 
                 for (ZnpKittingGroupMatcher.KittingGroup group : groups) {
@@ -2865,6 +3228,46 @@ public class ZnpImportService {
         return kittingGroupMatcher.mainSensorGroupSlot(
                 target.classifierId()
         );
+    }
+
+    /**
+     * Слот группы «Система» для дерева строк.
+     *
+     * Отметка ищется у базового маршрута изделия, к которому
+     * привязано дерево (датчик), а если её там нет — у
+     * классификатора системы: маршрут «на систему» может быть
+     * привязан к самому классу системы.
+     *
+     * @return слот группы «Система» или null, если отметки нет
+     */
+    private Integer systemGroupSlot(
+            List<ZnpImportRow> tree,
+            ProductSerial sensor
+    ) {
+
+        if (sensor == null || sensor.getProductClassifier() == null) {
+            return null;
+        }
+
+        Integer slot = kittingGroupMatcher.mainSystemGroupSlot(
+                sensor.getProductClassifier().getId()
+        );
+
+        if (slot != null) {
+            return slot;
+        }
+
+        ZnpImportProductMatcher.ProductMatch target = kittingTarget(tree);
+
+        if (target == null || !target.matched()) {
+            return null;
+        }
+
+        Long systemClassId = systemClassifierId(tree, target);
+
+        return systemClassId == null
+                ? null
+                : kittingGroupMatcher.mainSystemGroupSlot(systemClassId);
     }
 
     /**
