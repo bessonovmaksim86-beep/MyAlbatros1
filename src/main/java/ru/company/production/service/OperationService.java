@@ -2,6 +2,7 @@ package ru.company.production.service;
 
 import jakarta.persistence.EntityNotFoundException;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.company.production.dto.OperationForm;
@@ -103,7 +104,7 @@ public class OperationService {
                 normalizedName
         );
 
-        return operationRepository.save(operation);
+        return saveOperation(operation);
     }
 
     @Transactional
@@ -128,7 +129,27 @@ public class OperationService {
                 normalizedName
         );
 
-        return operationRepository.save(operation);
+        return saveOperation(operation);
+    }
+
+    /*
+     * Сохранение с немедленной записью в базу.
+     *
+     * Проверка дубликатов идёт отдельным запросом, поэтому при
+     * одновременном сохранении двух технологов ограничение базы
+     * может сработать уже на записи. Без saveAndFlush исключение
+     * вылетело бы на коммите транзакции — за пределами обработки
+     * контроллера — и пользователь увидел бы страницу ошибки.
+     */
+    private Operation saveOperation(Operation operation) {
+        try {
+            return operationRepository.saveAndFlush(operation);
+        } catch (DataIntegrityViolationException exception) {
+            throw new IllegalArgumentException(
+                    "Операция с выбранными параметрами уже существует",
+                    exception
+            );
+        }
     }
 
     @Transactional

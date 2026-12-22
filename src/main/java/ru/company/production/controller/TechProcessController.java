@@ -3,6 +3,7 @@ package ru.company.production.controller;
 import jakarta.persistence.EntityNotFoundException;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.validation.BindingResult;
@@ -287,6 +288,16 @@ public class TechProcessController {
                         "techprocess.save",
                         exception.getMessage()
                 );
+            } catch (DataIntegrityViolationException exception) {
+                /*
+                 * Ограничение базы на записи: параллельное сохранение
+                 * не должно доводить технолога до страницы ошибки.
+                 */
+                errors.reject(
+                        "techprocess.save",
+                        "Не удалось сохранить техпроцесс. "
+                                + "Проверьте уникальность кода и состав маршрута."
+                );
             }
         }
 
@@ -383,6 +394,12 @@ public class TechProcessController {
                 errors.reject(
                         "techprocess.save",
                         exception.getMessage()
+                );
+            } catch (DataIntegrityViolationException exception) {
+                errors.reject(
+                        "techprocess.save",
+                        "Не удалось сохранить техпроцесс. "
+                                + "Проверьте уникальность кода и состав маршрута."
                 );
             }
         }

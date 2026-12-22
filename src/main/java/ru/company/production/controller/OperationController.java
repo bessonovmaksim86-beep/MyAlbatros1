@@ -222,6 +222,16 @@ public class OperationController {
                         "operation.create.error",
                         exception.getMessage()
                 );
+            } catch (DataIntegrityViolationException exception) {
+                /*
+                 * Ограничение базы срабатывает на записи, а не на
+                 * проверке: параллельное сохранение той же операции
+                 * не должно доводить пользователя до страницы ошибки.
+                 */
+                bindingResult.reject(
+                        "operation.create.error",
+                        "Операция с выбранными параметрами уже существует"
+                );
             }
         }
 
@@ -381,6 +391,11 @@ public class OperationController {
                 bindingResult.reject(
                         "operation.update.error",
                         exception.getMessage()
+                );
+            } catch (DataIntegrityViolationException exception) {
+                bindingResult.reject(
+                        "operation.update.error",
+                        "Операция с выбранными параметрами уже существует"
                 );
             }
         }

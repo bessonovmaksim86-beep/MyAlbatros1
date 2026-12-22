@@ -3,6 +3,7 @@ package ru.company.production.service;
 import jakarta.persistence.EntityNotFoundException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.company.production.dto.TechProcessListItemDto;
@@ -549,7 +550,23 @@ public class TechProcessService {
 
         process.clearOperations();
         process.clearKittingGroups();
-        techProcessRepository.flush();
+
+        /*
+         * Запись сменяемых строк маршрута до сборки новых: иначе
+         * уникальный ключ «маршрут — операция» сработал бы на
+         * вставке повторной строки. Запись вынесена под обработку:
+         * ограничение базы здесь вылетает до отправки формы
+         * обратно, а не на коммите транзакции.
+         */
+        try {
+            techProcessRepository.flush();
+        } catch (DataIntegrityViolationException exception) {
+            throw new IllegalArgumentException(
+                    "Не удалось сохранить техпроцесс. "
+                            + "Проверьте уникальность кода и состав маршрута.",
+                    exception
+            );
+        }
 
         apply(form, process);
 
@@ -1639,7 +1656,7 @@ public class TechProcessService {
             for (TechProcessForm.KittingGroupForm row
                     : form.getKittingGroups()) {
 
-                if (row.getSlot() == null) {
+                if (row == null || row.getSlot() == null) {
                     continue;
                 }
 
@@ -2546,6 +2563,17 @@ public class TechProcessService {
             throw new IllegalArgumentException(
                     "Не удалось сохранить техпроцесс. "
                             + "Проверьте уникальность кода и состав маршрута.",
+                    exception
+            );
+        } catch (ObjectOptimisticLockingFailureException exception) {
+            /*
+             * Проверка версии в update проходит до сборки маршрута,
+             * поэтому параллельная правка того же техпроцесса
+             * всплывает именно здесь.
+             */
+            throw new IllegalStateException(
+                    "Запись уже изменена другим пользователем. "
+                            + "Обновите страницу и повторите операцию.",
                     exception
             );
         }
