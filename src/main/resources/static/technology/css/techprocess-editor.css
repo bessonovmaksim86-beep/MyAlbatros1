@@ -1,0 +1,507 @@
+/*
+ * Визуальный редактор схемы техпроцесса.
+ *
+ * Полотно (.tpe-canvas) — прокручиваемая область, на которой
+ * расставлены блоки операций (.tpe-node) и проведены стрелки
+ * (.tpe-links). Фигуры блоков повторяют формы графа просмотра
+ * (techprocess.css), но живут в собственном файле: редактору нужны
+ * собственные размеры, курсоры и подсветка выбора.
+ */
+
+.tp-editor-page {
+    --tpe-node-w: 196px;
+    --tpe-node-h: 84px;
+}
+
+/*
+ * Атрибут hidden обязан побеждать: у модальной карточки, строки
+ * параметра и полей .form-control задан display, который иначе
+ * перекрывает браузерное правило [hidden] { display: none }.
+ * Без этого карточка «Добавить операцию» открыта сразу и не
+ * закрывается по крестику.
+ */
+.tp-editor-page [hidden] {
+    display: none !important;
+}
+
+/* ---------- Полотно ---------- */
+
+.tp-editor-canvas-wrap {
+    position: relative;
+    border: 1px solid rgba(16, 47, 75, .14);
+    border-radius: 14px;
+    background:
+        linear-gradient(rgba(16, 47, 75, .045) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(16, 47, 75, .045) 1px, transparent 1px);
+    background-size: 24px 24px;
+    background-color: #fbfdff;
+    overflow: auto;
+    height: calc(100vh - 260px);
+    min-height: 420px;
+}
+
+.tpe-canvas {
+    position: relative;
+    min-width: 1600px;
+    min-height: 1000px;
+}
+
+.tpe-links {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+    pointer-events: none;
+}
+
+/* Линии кликабельны, но не мешают перетаскиванию блоков */
+.tpe-link-hit {
+    fill: none;
+    stroke: transparent;
+    stroke-width: 14;
+    pointer-events: stroke;
+    cursor: pointer;
+}
+
+.tpe-link-line {
+    fill: none;
+    stroke-width: 2;
+    pointer-events: none;
+}
+
+.tpe-link.is-selected .tpe-link-line {
+    stroke-width: 3;
+}
+
+.tpe-link-head {
+    pointer-events: none;
+}
+
+/* Ручки излома: видны у выбранной связи */
+.tpe-handle {
+    fill: #ffffff;
+    stroke: #2563eb;
+    stroke-width: 2;
+    cursor: grab;
+    pointer-events: all;
+}
+
+.tpe-handle:active {
+    cursor: grabbing;
+}
+
+/* ---------- Блок операции ---------- */
+
+.tpe-node {
+    position: absolute;
+    width: var(--tpe-node-w);
+    height: var(--tpe-node-h);
+    cursor: grab;
+    user-select: none;
+    touch-action: none;
+}
+
+.tpe-node.is-dragging {
+    cursor: grabbing;
+    z-index: 5;
+}
+
+.tpe-node.is-link-source {
+    outline: 2px dashed #2563eb;
+    outline-offset: 4px;
+}
+
+.tpe-node.is-selected {
+    z-index: 4;
+}
+
+.tpe-node-border {
+    position: relative;
+    display: flex;
+    width: 100%;
+    height: 100%;
+    border-radius: 12px;
+    box-sizing: border-box;
+    box-shadow: 0 6px 16px rgba(16, 47, 75, .10);
+}
+
+.tpe-node-shape {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    justify-content: center;
+    gap: 2px;
+    box-sizing: border-box;
+    min-width: 0;
+    border-radius: 10px;
+    padding: 8px 26px;
+    text-align: center;
+    overflow: hidden;
+}
+
+.tpe-node-name {
+    color: var(--tp-text, #102f4b);
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 1.25;
+}
+
+.tpe-node-meta {
+    color: var(--tp-muted, #5b7186);
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 1.2;
+}
+
+/* Крестик удаления блока */
+.tpe-node-remove {
+    position: absolute;
+    top: -8px;
+    right: -8px;
+    z-index: 6;
+    width: 20px;
+    height: 20px;
+    border: none;
+    border-radius: 50%;
+    background: #dc2626;
+    color: #fff;
+    font-size: 13px;
+    line-height: 20px;
+    cursor: pointer;
+    display: none;
+}
+
+.tpe-node.is-selected .tpe-node-remove {
+    display: block;
+}
+
+/* ---------- Фигуры по типу операции ---------- */
+
+.tpe-shape-rect .tpe-node-border,
+.tpe-shape-oval .tpe-node-border,
+.tpe-shape-stadium .tpe-node-border {
+    background: currentColor;
+}
+
+.tpe-shape-rect .tpe-node-border .tpe-node-shape {
+    margin: 2px;
+    padding: 8px 14px;
+}
+
+.tpe-shape-oval .tpe-node-border {
+    border-radius: 999px;
+}
+
+.tpe-shape-oval .tpe-node-border .tpe-node-shape {
+    margin: 2px;
+    border-radius: 999px;
+    padding: 8px 18px;
+}
+
+.tpe-shape-stadium .tpe-node-border {
+    border-radius: 999px;
+}
+
+.tpe-shape-stadium .tpe-node-border .tpe-node-shape {
+    margin: 2px;
+    border-radius: 999px;
+    padding: 8px 18px;
+}
+
+.tpe-shape-parallelogram .tpe-node-border {
+    clip-path: polygon(18px 0, 100% 0, calc(100% - 18px) 100%, 0 100%);
+    background: currentColor;
+}
+
+.tpe-shape-parallelogram .tpe-node-border .tpe-node-shape {
+    margin: 2px;
+    border-radius: 4px;
+    padding: 8px 22px;
+}
+
+.tpe-shape-hexagon .tpe-node-border {
+    clip-path: polygon(
+        18px 0, calc(100% - 18px) 0, 100% 50%,
+        calc(100% - 18px) 100%, 18px 100%, 0 50%
+    );
+    background: currentColor;
+}
+
+.tpe-shape-hexagon .tpe-node-border .tpe-node-shape {
+    margin: 2px;
+    border-radius: 4px;
+    padding: 8px 24px;
+}
+
+.tpe-shape-pentagon .tpe-node-border {
+    clip-path: polygon(
+        50% 0, 100% 34%, calc(100% - 14px) 100%,
+        14px 100%, 0 34%
+    );
+    background: currentColor;
+}
+
+.tpe-shape-pentagon .tpe-node-border .tpe-node-shape {
+    margin: 2px;
+    border-radius: 4px;
+    padding: 18px 22px 10px;
+}
+
+.tpe-shape-octagon .tpe-node-border {
+    clip-path: polygon(
+        20px 0, calc(100% - 20px) 0, 100% 20px, 100% calc(100% - 20px),
+        calc(100% - 20px) 100%, 20px 100%, 0 calc(100% - 20px), 0 20px
+    );
+    background: currentColor;
+}
+
+.tpe-shape-octagon .tpe-node-border .tpe-node-shape {
+    margin: 2px;
+    border-radius: 4px;
+    padding: 10px 16px;
+}
+
+/* ---------- Цвета типов операций ---------- */
+
+.tpe-type-PRODUCTION { color: #2563eb; }
+.tpe-type-PRODUCTION .tpe-node-shape { background: #e9f0ff; }
+
+.tpe-type-TRANSFER { color: #0891b2; }
+.tpe-type-TRANSFER .tpe-node-shape { background: #e2f6fb; }
+
+.tpe-type-KIT_RECEIPT { color: #059669; }
+.tpe-type-KIT_RECEIPT .tpe-node-shape { background: #e5f7ef; }
+
+.tpe-type-KITTING,
+.tpe-type-KITTING_CELL,
+.tpe-type-KITTING_SUBASSEMBLY,
+.tpe-type-KITTING_ZNP,
+.tpe-type-KITTING_DEFECT_CELLS,
+.tpe-type-KITTING_DEFECT_UNITS,
+.tpe-type-KITTING_DEVICE { color: #db2777; }
+
+.tpe-type-KITTING .tpe-node-shape,
+.tpe-type-KITTING_CELL .tpe-node-shape,
+.tpe-type-KITTING_SUBASSEMBLY .tpe-node-shape,
+.tpe-type-KITTING_ZNP .tpe-node-shape,
+.tpe-type-KITTING_DEFECT_CELLS .tpe-node-shape,
+.tpe-type-KITTING_DEFECT_UNITS .tpe-node-shape,
+.tpe-type-KITTING_DEVICE .tpe-node-shape { background: #fce8f1; }
+
+.tpe-type-CONTROL { color: #dc2626; }
+.tpe-type-CONTROL .tpe-node-shape { background: #fdecec; }
+
+.tpe-type-RECEIVING { color: #0d9488; }
+.tpe-type-RECEIVING .tpe-node-shape { background: #e0f5f3; }
+
+.tpe-type-DEVICE_RECEIPT { color: #d97706; }
+.tpe-type-DEVICE_RECEIPT .tpe-node-shape { background: #fdf1df; }
+
+/* ---------- Панель инструментов ---------- */
+
+.tpe-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 12px;
+}
+
+.tpe-toolbar .btn {
+    white-space: nowrap;
+}
+
+.tpe-colors {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 8px;
+    border: 1px solid rgba(16, 47, 75, .14);
+    border-radius: 10px;
+    background: #fff;
+}
+
+.tpe-colors small {
+    color: var(--tp-muted, #5b7186);
+    font-size: 11px;
+    margin-right: 2px;
+}
+
+.tpe-color {
+    width: 20px;
+    height: 20px;
+    border: 2px solid transparent;
+    border-radius: 50%;
+    cursor: pointer;
+    padding: 0;
+}
+
+.tpe-color.is-active {
+    border-color: #102f4b;
+    box-shadow: 0 0 0 2px #fff inset;
+}
+
+.tpe-hint {
+    color: var(--tp-muted, #5b7186);
+    font-size: 12px;
+}
+
+.tpe-canvas.is-linking {
+    cursor: crosshair;
+}
+
+/* ---------- Модальное окно операции ---------- */
+
+.tpe-modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    background: rgba(16, 47, 75, .35);
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    padding: 40px 16px;
+    overflow: auto;
+}
+
+.tpe-modal {
+    width: min(760px, 100%);
+    background: #fff;
+    border-radius: 14px;
+    box-shadow: 0 24px 60px rgba(16, 47, 75, .25);
+    padding: 18px 20px;
+}
+
+.tpe-modal-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 12px;
+}
+
+.tpe-modal-head h3 {
+    margin: 0;
+    font-size: 17px;
+}
+
+.tpe-modal-close {
+    border: none;
+    background: transparent;
+    font-size: 20px;
+    cursor: pointer;
+    color: var(--tp-muted, #5b7186);
+}
+
+.tpe-tabs {
+    display: flex;
+    gap: 6px;
+    margin-bottom: 14px;
+    border-bottom: 1px solid rgba(16, 47, 75, .12);
+}
+
+.tpe-tab {
+    border: none;
+    background: transparent;
+    padding: 8px 14px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--tp-muted, #5b7186);
+    cursor: pointer;
+    border-bottom: 2px solid transparent;
+}
+
+.tpe-tab.is-active {
+    color: #2563eb;
+    border-bottom-color: #2563eb;
+}
+
+.tpe-modal-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 14px;
+}
+
+.tpe-modal-grid .tpe-span-2 {
+    grid-column: span 2;
+}
+
+.tpe-modal label {
+    display: block;
+    font-size: 12px;
+    font-weight: 600;
+    margin-bottom: 4px;
+    color: #102f4b;
+}
+
+.tpe-modal .form-control {
+    width: 100%;
+}
+
+.tpe-checks {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 14px;
+    max-height: 130px;
+    overflow: auto;
+    padding: 8px;
+    border: 1px solid rgba(16, 47, 75, .14);
+    border-radius: 8px;
+}
+
+.tpe-checks label {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-weight: 500;
+    margin: 0;
+    font-size: 12px;
+}
+
+.tpe-param-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+    margin-bottom: 6px;
+}
+
+.tpe-param-row .form-control {
+    width: auto;
+    flex: 1 1 150px;
+    min-width: 120px;
+}
+
+.tpe-param-row .tpe-param-mandatory {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 11px;
+    font-weight: 500;
+    white-space: nowrap;
+}
+
+.tpe-modal-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 16px;
+}
+
+.tpe-modal-error {
+    color: #dc2626;
+    font-size: 12px;
+    margin-top: 8px;
+}
+
+.tpe-empty-canvas {
+    position: absolute;
+    top: 40px;
+    left: 50%;
+    transform: translateX(-50%);
+    color: var(--tp-muted, #5b7186);
+    font-size: 13px;
+    pointer-events: none;
+}

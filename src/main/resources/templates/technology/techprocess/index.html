@@ -211,6 +211,14 @@
                                     Изменить
                                 </a>
 
+                                <a class="btn primary compact"
+                                   th:href="@{
+                                       /technology/techprocess/{id}/editor(
+                                           id=${process.id}
+                                       )}">
+                                    Схема
+                                </a>
+
                                 <a class="btn danger compact"
                                    th:href="@{
                                        /technology/techprocess/delete/{id}(

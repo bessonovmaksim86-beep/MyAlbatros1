@@ -16,6 +16,7 @@ import java.util.Locale;
         TechnologyClassifierController.class,
         OperationController.class,
         TechProcessController.class,
+        TechProcessEditorController.class,
         WorkPlaceController.class,
         ControlParamController.class
 })

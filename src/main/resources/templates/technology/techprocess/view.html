@@ -54,6 +54,14 @@
 
                 <div class="tp-actions">
 
+                    <a class="btn primary"
+                       th:href="@{
+                           /technology/techprocess/{id}/editor(
+                               id=${graph.processId}
+                           )}">
+                        Редактировать схему
+                    </a>
+
                     <a class="btn secondary"
                        th:href="@{
                            /technology/techprocess/update/{id}(

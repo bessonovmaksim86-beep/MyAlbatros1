@@ -1,0 +1,613 @@
+<!DOCTYPE html>
+<html lang="ru"
+      xmlns:th="http://www.thymeleaf.org">
+
+<head>
+    <meta charset="UTF-8">
+
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1">
+
+    <title>Схема техпроцесса</title>
+
+    <link rel="stylesheet"
+          th:href="@{/technology/css/technology.css}">
+
+    <link rel="stylesheet"
+          th:href="@{/technology/css/common.css}">
+
+    <link rel="stylesheet"
+          th:href="@{/technology/css/techprocess.css}">
+
+    <link rel="stylesheet"
+          th:href="@{/technology/css/techprocess-editor.css}">
+</head>
+
+<body>
+
+<div class="app-shell">
+
+    <aside th:replace="~{technology/fragments/layout
+            :: sidebar('techprocess')}">
+    </aside>
+
+    <main class="main">
+
+        <header th:replace="~{technology/fragments/layout
+                :: topbar}">
+        </header>
+
+        <div class="page-content techprocess-page tp-editor-page"
+             data-tp-editor
+             th:attr="
+                 data-csrf-header='X-CSRF-TOKEN',
+                 data-csrf-token=${_csrf != null ? _csrf.token : ''},
+                 data-base-url=@{/technology/techprocess},
+                 data-create-url=@{/technology/techprocess/create/editor/save},
+                 data-operation-url=@{/technology/techprocess/editor/operation},
+                 data-text-hours='ч',
+                 data-text-day='в день',
+                 data-text-node-remove='Удалить операцию',
+                 data-text-confirm-node='Удалить операцию со схемы?',
+                 data-text-confirm-edge='Удалить связь?',
+                 data-text-link-mode='Выберите блок, из которого выходит стрелка',
+                 data-text-link-target='Теперь выберите блок, в который входит стрелка',
+                 data-text-error-save='Не удалось сохранить схему',
+                 data-text-operation-required='Выберите операцию',
+                 data-text-name-required='Укажите наименование операции',
+                 data-text-type-required='Выберите тип операции',
+                 data-text-role-required='Выберите тип исполнителя',
+                 data-text-service-required='Выберите службу',
+                 data-text-workplace-required='Выберите хотя бы одно рабочее место',
+                 data-text-kitting-required='Выберите группу комплектования',
+                 data-text-group='Группа №',
+                 data-text-saved='Схема сохранена',
+                 data-text-created='Техпроцесс создан',
+                 data-text-saving='Сохранение…',
+                 data-text-add-title='Добавить операцию',
+                 data-text-edit-title='Операция на схеме',
+                 data-text-add-submit='Добавить',
+                 data-text-edit-submit='Сохранить',
+                 data-text-param-none='Нет контролируемых параметров',
+                 data-text-invalid='Заполните обязательные поля',
+                 data-text-cannot-delete-linked='Сначала удалите связи этой операции'
+             ">
+
+            <div class="tp-head">
+
+                <div>
+                    <h1 th:text="${
+                        editorMode == 'create'
+                            ? 'Создание техпроцесса'
+                            : 'Схема техпроцесса'
+                    }">
+                        Схема техпроцесса
+                    </h1>
+
+                    <p data-tpe-subtitle></p>
+                </div>
+
+                <div class="tp-actions">
+
+                    <a class="btn secondary"
+                       th:href="@{/technology/techprocess}">
+                        К списку
+                    </a>
+
+                </div>
+
+            </div>
+
+            <div class="alert danger"
+                 data-tpe-message
+                 hidden>
+            </div>
+
+            <div class="tpe-toolbar">
+
+                <button type="button"
+                        class="btn primary compact"
+                        data-tpe-add>
+                    Добавить операцию
+                </button>
+
+                <button type="button"
+                        class="btn secondary compact"
+                        data-tpe-link>
+                    Добавить связь
+                </button>
+
+                <button type="button"
+                        class="btn secondary compact"
+                        data-tpe-delete>
+                    Удалить выбранное
+                </button>
+
+                <div class="tpe-colors"
+                     data-tpe-colors>
+
+                    <small>Цвет линий</small>
+
+                    <button type="button"
+                            class="tpe-color is-active"
+                            data-tpe-color="#2563eb"
+                            style="background:#2563eb"
+                            title="Синий">
+                    </button>
+
+                    <button type="button"
+                            class="tpe-color"
+                            data-tpe-color="#0891b2"
+                            style="background:#0891b2"
+                            title="Голубой">
+                    </button>
+
+                    <button type="button"
+                            class="tpe-color"
+                            data-tpe-color="#059669"
+                            style="background:#059669"
+                            title="Зелёный">
+                    </button>
+
+                    <button type="button"
+                            class="tpe-color"
+                            data-tpe-color="#d97706"
+                            style="background:#d97706"
+                            title="Оранжевый">
+                    </button>
+
+                    <button type="button"
+                            class="tpe-color"
+                            data-tpe-color="#dc2626"
+                            style="background:#dc2626"
+                            title="Красный">
+                    </button>
+
+                    <button type="button"
+                            class="tpe-color"
+                            data-tpe-color="#64748b"
+                            style="background:#64748b"
+                            title="Серый">
+                    </button>
+
+                </div>
+
+                <span class="tpe-hint" data-tpe-hint></span>
+
+                <button type="button"
+                        class="btn primary compact"
+                        data-tpe-save>
+                    Сохранить схему
+                </button>
+
+            </div>
+
+            <div class="tp-editor-canvas-wrap">
+
+                <div class="tpe-canvas" data-tpe-canvas>
+
+                    <svg class="tpe-links" data-tpe-svg>
+                        <g data-tpe-edges></g>
+                        <g data-tpe-handles></g>
+                    </svg>
+
+                    <div class="tpe-empty-canvas" data-tpe-empty>
+                        Нажмите «Добавить операцию», чтобы поставить
+                        первый блок на схему
+                    </div>
+
+                </div>
+
+            </div>
+
+            <!-- Модальное окно добавления / изменения операции -->
+            <div class="tpe-modal-backdrop"
+                 data-tpe-modal
+                 hidden>
+
+                <div class="tpe-modal"
+                     role="dialog"
+                     aria-modal="true">
+
+                    <div class="tpe-modal-head">
+
+                        <h3 data-tpe-modal-title>Добавить операцию</h3>
+
+                        <button type="button"
+                                class="tpe-modal-close"
+                                data-tpe-modal-close
+                                aria-label="Закрыть">
+                            ×
+                        </button>
+
+                    </div>
+
+                    <div class="tpe-tabs"
+                         data-tpe-tabs>
+
+                        <button type="button"
+                                class="tpe-tab is-active"
+                                data-tpe-tab="existing">
+                            Действующая операция
+                        </button>
+
+                        <button type="button"
+                                class="tpe-tab"
+                                data-tpe-tab="new">
+                            Новая операция
+                        </button>
+
+                    </div>
+
+                    <div data-tpe-pane="existing">
+
+                        <div class="tpe-modal-grid">
+
+                            <div class="form-group">
+                                <label>Подразделение</label>
+
+                                <select class="form-control"
+                                        data-tpe-filter-unit>
+
+                                    <option value="">
+                                        Все подразделения
+                                    </option>
+
+                                </select>
+                            </div>
+
+                            <div class="form-group">
+                                <label>Тип операции</label>
+
+                                <select class="form-control"
+                                        data-tpe-filter-type>
+
+                                    <option value="">
+                                        Все типы
+                                    </option>
+
+                                </select>
+                            </div>
+
+                            <div class="form-group tpe-span-2">
+                                <label>
+                                    Операция
+                                    <span class="required">*</span>
+                                </label>
+
+                                <select class="form-control"
+                                        data-tpe-operation>
+
+                                    <option value="">
+                                        Выберите операцию
+                                    </option>
+
+                                </select>
+                            </div>
+
+                        </div>
+
+                    </div>
+
+                    <div data-tpe-pane="new"
+                         hidden>
+
+                        <div class="tpe-modal-grid">
+
+                            <div class="form-group tpe-span-2">
+                                <label>
+                                    Наименование операции
+                                    <span class="required">*</span>
+                                </label>
+
+                                <input type="text"
+                                       class="form-control"
+                                       maxlength="255"
+                                       autocomplete="off"
+                                       data-tpe-new-name>
+                            </div>
+
+                            <div class="form-group">
+                                <label>
+                                    Тип операции
+                                    <span class="required">*</span>
+                                </label>
+
+                                <select class="form-control"
+                                        data-tpe-new-type>
+
+                                    <option value="">
+                                        Выберите тип операции
+                                    </option>
+
+                                </select>
+                            </div>
+
+                            <div class="form-group">
+                                <label>
+                                    Тип исполнителя
+                                    <span class="required">*</span>
+                                </label>
+
+                                <select class="form-control"
+                                        data-tpe-new-role>
+
+                                    <option value="">
+                                        Выберите тип исполнителя
+                                    </option>
+
+                                </select>
+                            </div>
+
+                            <div class="form-group">
+                                <label>
+                                    Служба
+                                    <span class="required">*</span>
+                                </label>
+
+                                <select class="form-control"
+                                        data-tpe-new-service>
+
+                                    <option value="">
+                                        Выберите службу
+                                    </option>
+
+                                </select>
+                            </div>
+
+                            <div class="form-group">
+                                <label>Подразделение</label>
+
+                                <select class="form-control"
+                                        data-tpe-new-unit>
+
+                                    <option value="">
+                                        Не указано
+                                    </option>
+
+                                </select>
+                            </div>
+
+                            <div class="form-group tpe-span-2">
+                                <label>Примечание</label>
+
+                                <textarea class="form-control"
+                                          rows="2"
+                                          maxlength="2000"
+                                          data-tpe-new-note>
+                                </textarea>
+                            </div>
+
+                        </div>
+
+                    </div>
+
+                    <hr>
+
+                    <div class="tpe-modal-grid">
+
+                        <div class="form-group">
+                            <label>
+                                Трудоёмкость, ч
+                                <span class="required">*</span>
+                            </label>
+
+                            <input type="number"
+                                   class="form-control"
+                                   min="0.001"
+                                   step="0.001"
+                                   value="1"
+                                   data-tpe-labor>
+                        </div>
+
+                        <div class="form-group">
+                            <label>
+                                Машиновремя, ч
+                                <span class="required">*</span>
+                            </label>
+
+                            <input type="number"
+                                   class="form-control"
+                                   min="0.001"
+                                   step="0.001"
+                                   value="1"
+                                   data-tpe-machine>
+                        </div>
+
+                        <div class="form-group">
+                            <label>
+                                Макс. в день
+                                <span class="required">*</span>
+                            </label>
+
+                            <input type="number"
+                                   class="form-control"
+                                   min="1"
+                                   step="1"
+                                   value="8"
+                                   data-tpe-limit>
+                        </div>
+
+                        <div class="form-group"
+                             data-tpe-kitting-box
+                             hidden>
+
+                            <label>
+                                Группа комплектования
+                                <span class="required">*</span>
+                            </label>
+
+                            <select class="form-control"
+                                    data-tpe-kitting-slot>
+
+                                <option value="">
+                                    Выберите группу
+                                </option>
+
+                            </select>
+                        </div>
+
+                        <div class="form-group"
+                             data-tpe-kitting-box
+                             hidden>
+
+                            <label>Название группы</label>
+
+                            <input type="text"
+                                   class="form-control"
+                                   maxlength="255"
+                                   data-tpe-kitting-name>
+                        </div>
+
+                        <div class="form-group"
+                             data-tpe-kitting-box
+                             hidden>
+
+                            <label>Название изделия (для ЗНП)</label>
+
+                            <input type="text"
+                                   class="form-control"
+                                   maxlength="255"
+                                   data-tpe-kitting-item>
+                        </div>
+
+                        <div class="form-group tpe-span-2">
+                            <label>
+                                Рабочие места
+                                <span class="required">*</span>
+                            </label>
+
+                            <div class="tpe-checks"
+                                 data-tpe-workplaces>
+                            </div>
+                        </div>
+
+                        <div class="form-group tpe-span-2">
+                            <label>Контролируемые параметры</label>
+
+                            <div data-tpe-params></div>
+
+                            <button type="button"
+                                    class="btn secondary compact"
+                                    data-tpe-add-param>
+                                Добавить параметр
+                            </button>
+                        </div>
+
+                        <div class="form-group tpe-span-2">
+                            <label>Описание операции</label>
+
+                            <textarea class="form-control"
+                                      rows="2"
+                                      maxlength="2000"
+                                      data-tpe-op-note>
+                            </textarea>
+                        </div>
+
+                    </div>
+
+                    <div class="tpe-modal-error"
+                         data-tpe-modal-error
+                         hidden>
+                    </div>
+
+                    <div class="tpe-modal-actions">
+
+                        <button type="button"
+                                class="btn secondary"
+                                data-tpe-modal-cancel>
+                            Отмена
+                        </button>
+
+                        <button type="button"
+                                class="btn primary"
+                                data-tpe-modal-submit>
+                            Добавить
+                        </button>
+
+                    </div>
+
+                </div>
+
+            </div>
+
+            <!-- Заготовка строки контролируемого параметра -->
+            <template data-tpe-param-template>
+
+                <div class="tpe-param-row"
+                     data-tpe-param-row>
+
+                    <select class="form-control"
+                            data-tpe-param-kind>
+
+                        <option value="">
+                            Выберите параметр
+                        </option>
+
+                    </select>
+
+                    <select class="form-control"
+                            data-tpe-param-value
+                            hidden>
+
+                        <option value="">
+                            Выберите значение
+                        </option>
+
+                    </select>
+
+                    <input type="text"
+                           class="form-control"
+                           maxlength="255"
+                           data-tpe-param-text
+                           hidden>
+
+                    <input type="text"
+                           class="form-control"
+                           maxlength="1024"
+                           data-tpe-param-folder
+                           hidden>
+
+                    <input type="number"
+                           class="form-control"
+                           min="1"
+                           step="1"
+                           data-tpe-param-count
+                           hidden>
+
+                    <label class="tpe-param-mandatory">
+                        <input type="checkbox"
+                               data-tpe-param-mandatory>
+                        <span>Обязательное</span>
+                    </label>
+
+                    <button type="button"
+                            class="tp-param-remove"
+                            data-tpe-param-remove
+                            aria-label="Убрать параметр">
+                        ×
+                    </button>
+
+                </div>
+
+            </template>
+
+        </div>
+
+    </main>
+
+</div>
+
+<script type="application/json"
+        id="tp-editor-data"
+        th:utext="${editorData}">
+</script>
+
+<th:block th:replace="~{technology/fragments/layout
+        :: commonScripts}">
+</th:block>
+
+<script th:src="@{/technology/js/techprocess-editor.js}"></script>
+
+</body>
+</html>

@@ -70,6 +70,14 @@ public class TechProcess {
     @Column(length = 2000)
     private String note;
 
+    /*
+     * Визуальная схема маршрута: координаты блоков, маршруты
+     * стрелок и их цвета (JSON, см. V132). На планирование не
+     * влияет — только редактор схемы.
+     */
+    @Column(name = "layout_json", columnDefinition = "TEXT")
+    private String layoutJson;
+
     @Column(nullable = false)
     private boolean active = true;
 

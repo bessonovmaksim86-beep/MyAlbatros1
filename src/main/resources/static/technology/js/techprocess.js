@@ -1315,6 +1315,22 @@
 
             event.preventDefault();
 
+            /*
+             * Новый техпроцесс собирается на визуальной схеме:
+             * после выбора изделия открывается редактор блок-схемы.
+             * Создание «на основе» существующего маршрута пока идёт
+             * через прежнюю форму со списком операций.
+             */
+            if (window.TP_CREATE_EDITOR_URL && !window.TP_SOURCE_ID) {
+                location.assign(
+                    window.TP_CREATE_EDITOR_URL
+                    + '?classifierId='
+                    + encodeURIComponent(classifierPicker.value)
+                );
+
+                return;
+            }
+
             const base = window.TP_CREATE_NEW_URL
                 || '/technology/techprocess/create/new';
 

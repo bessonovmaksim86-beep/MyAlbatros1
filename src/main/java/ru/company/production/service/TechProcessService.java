@@ -389,6 +389,7 @@ public class TechProcessService {
         form.setProductClassifierId(
                 process.getProductClassifier().getId()
         );
+        form.setLayoutJson(process.getLayoutJson());
 
         for (TechProcessOperation node : process.getOperations()) {
             TechProcessForm.TechProcessOperationForm row =
@@ -1414,6 +1415,15 @@ public class TechProcessService {
         process.setProductClassifier(classifier);
         process.setNote(trim(form.getNote()));
         process.setActive(true);
+
+        /*
+         * Схему редактора сохраняем, только когда она пришла:
+         * старая форма конструктора маршрута поле не передаёт и
+         * не должна затирать уже нарисованную схему.
+         */
+        if (form.getLayoutJson() != null) {
+            process.setLayoutJson(form.getLayoutJson());
+        }
 
         /*
          * Основное изделие всегда считается применённым.
