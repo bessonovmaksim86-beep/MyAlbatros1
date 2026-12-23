@@ -525,11 +525,7 @@
 
                                             <div class="tp-matrix__track">
                                                 <div class="tp-matrix__fill"
-                                                     th:classappend="${op.overdue}
-                                                         ? 'is-danger'
-                                                         : ${op.completed}
-                                                         ? 'is-ok'
-                                                         : ''"
+                                                     th:classappend="${op.overdue ? 'is-danger' : (op.completed ? 'is-ok' : '')}"
                                                      th:style="'width:' + ${op.progressPercent} + '%'">
                                                 </div>
                                             </div>

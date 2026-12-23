@@ -204,8 +204,56 @@ class OrderPassportMarkupTest {
     }
 
     @Test
-    @DisplayName("карточка заказа: кнопка «Взять в работу» гаснет у поставленного в план")
-    void planButtonDisabledForPlannedOrder() {
+    @DisplayName("карточка заказа: после плана гаснет предпросмотр, «Взять в работу» доступна")
+    void plannedOrderHidesPreviewButKeepsTakeToWork() {
+
+        CustomerOrder order = new CustomerOrder();
+
+        order.setNumber("ЗП-2026-014");
+        order.setCustomer(customer("ООО «Заказчик»"));
+        order.setOrderDate(LocalDate.of(2026, 3, 2));
+        order.setDueDate(LocalDate.of(2026, 6, 30));
+        order.setStatus(CustomerOrderStatus.NEW);
+        order.setOrderType(CustomerOrderType.PRODUCTION);
+
+        Map<String, Object> variables = customerVariables(
+                order,
+                List.of(
+                        customerItem(
+                                1,
+                                1212,
+                                "ДУУ2М-100",
+                                new BigDecimal("10"),
+                                new BigDecimal("4"),
+                                CustomerOrderItemStatus.NEW,
+                                "Датчик давления"
+                        )
+                ),
+                new LinkedHashMap<>()
+        );
+
+        variables.put("planConfirmed", true);
+        variables.put("planButtonDisabled", false);
+        variables.put("planButtonHint", null);
+
+        String html = render("dispatcher/order/view", variables);
+
+        assertTrue(html.contains("Взять в работу"),
+                "кнопка «Взять в работу» пропала у поставленного в план заказа");
+
+        assertFalse(html.contains("schedule-preview"),
+                "предпросмотр плана не скрыт после внесения плана");
+
+        assertFalse(html.contains("disabled"),
+                "«Взять в работу» заблокирована у поставленного в план заказа");
+
+        assertFalse(html.contains(">Планировать заказ<"),
+                "старая подпись кнопки осталась");
+    }
+
+    @Test
+    @DisplayName("карточка заказа: «Взять в работу» гаснет у взятого в работу заказа")
+    void planButtonDisabledForInWorkOrder() {
 
         CustomerOrder order = new CustomerOrder();
 
@@ -232,8 +280,9 @@ class OrderPassportMarkupTest {
                 new LinkedHashMap<>()
         );
 
+        variables.put("planConfirmed", true);
         variables.put("planButtonDisabled", true);
-        variables.put("planButtonHint", "Заказ уже поставлен в план");
+        variables.put("planButtonHint", "Заказ уже взят в работу");
 
         String html = render("dispatcher/order/view", variables);
 
@@ -241,13 +290,13 @@ class OrderPassportMarkupTest {
                 "кнопка переименована не была: " + html);
 
         assertTrue(html.contains("disabled"),
-                "кнопка не заблокирована у поставленного в план заказа");
+                "кнопка не заблокирована у взятого в работу заказа");
 
-        assertTrue(html.contains("Заказ уже поставлен в план"),
+        assertTrue(html.contains("Заказ уже взят в работу"),
                 "причина блокировки не показана");
 
-        assertFalse(html.contains(">Планировать заказ<"),
-                "старая подпись кнопки осталась");
+        assertFalse(html.contains("schedule-preview"),
+                "предпросмотр плана не скрыт после внесения плана");
     }
 
     @Test
