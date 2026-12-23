@@ -1515,7 +1515,7 @@
         };
     }
 
-    function saveSchema() {
+    function saveSchema(createNew) {
         showMessage('', false);
 
         if (nodes.size === 0) {
@@ -1524,6 +1524,8 @@
         }
 
         const payload = buildPayload();
+        payload.createNew = Boolean(createNew);
+
         const url = data.mode === 'create'
             ? T.createUrl
             : BASE + '/' + data.processId + '/editor/save';
@@ -1534,17 +1536,65 @@
 
         apiPost(url, payload)
             .then(body => {
+                /*
+                 * Маршрут занят заказами, а состав или связи изменены:
+                 * сервер предлагает сохранить изменения как новый
+                 * техпроцесс. Спрашиваем технолога и при согласии
+                 * повторяем отправку с флагом createNew.
+                 */
+                if (body.needNewProcess && !payload.createNew) {
+                    saveButton.disabled = false;
+                    saveButton.textContent = previousLabel;
+
+                    const question = body.message
+                        || T.textNeedNewProcess
+                        || '';
+
+                    if (window.confirm(question)) {
+                        saveSchema(true);
+                    }
+
+                    return;
+                }
+
                 if (!body.ok) {
                     throw new Error(body.message || T.textErrorSave || '');
                 }
 
                 if (data.mode === 'create') {
-                    window.location.assign(BASE);
-                } else {
-                    window.location.assign(
-                        BASE + '/' + data.processId + '/view'
-                    );
+                    const created = body.data || {};
+
+                    if (created.processId) {
+                        window.location.assign(
+                            BASE + '/' + created.processId + '/view'
+                        );
+                    } else {
+                        window.location.assign(BASE);
+                    }
+
+                    return;
                 }
+
+                const info = body.data || {};
+
+                if (info.stayOnPage) {
+                    /*
+                     * Визуальная правка: остаёмся на схеме и
+                     * показываем подтверждение — перерисовывать
+                     * страницу незачем.
+                     */
+                    showMessage(body.message || T.textSaved || '', false);
+                    return;
+                }
+
+                /*
+                 * Изменение по сути или сохранение нового ТП:
+                 * переходим на страницу маршрута. Если создан новый —
+                 * его номер пришёл в body.data.processId.
+                 */
+                window.location.assign(
+                    BASE + '/' + (info.processId || data.processId) + '/view'
+                );
             })
             .catch(error => {
                 showMessage(error.message || T.textErrorSave || '', true);
@@ -1621,6 +1671,15 @@
             resetModal();
             modal.hidden = false;
         });
+
+        /*
+         * Маршрут занят действующим или выполненным заказом: сразу
+         * показываем, что по существу его менять нельзя, но
+         * переставлять блоки и стрелки можно.
+         */
+        if (data.usageNotice) {
+            showMessage(data.usageNotice, true);
+        }
 
         linkButton.addEventListener('click', () => toggleLinkMode());
 

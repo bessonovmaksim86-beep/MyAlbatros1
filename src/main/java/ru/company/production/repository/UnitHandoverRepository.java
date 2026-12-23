@@ -124,13 +124,28 @@ public interface UnitHandoverRepository
             @Param("serialIds") java.util.Collection<Long> serialIds);
 
     /**
-     * Идентификаторов позиций, уже подтверждённых получателями: реестр склада снимает их с полок.
+     * Идентификаторов позиций, ушедших со склада по подтверждённой передаче:
+     * реестр склада снимает их с полок.
+     *
+     * Подтверждение передачи исключает позицию из наличия, только пока оно
+     * новее последней приёмки складом ({@code serial.acceptedAt}). Ячейка,
+     * прошедшая групповой техпроцесс, возвращается на склад приёмкой по ЗНП:
+     * отметка приёмки обновляется, а старая передача в цех остаётся
+     * {@code accepted = true} навсегда. Без сравнения дат такая ячейка
+     * навсегда пропадала из реестра наличия, хотя фактически лежала на полке.
+     *
+     * Передача без даты подтверждения (старые строки) считается уходом со
+     * склада, как и раньше; позиция без приёмки складом тоже исключается.
      */
     @Query("""
             select distinct handover.serial.id
             from UnitHandover handover
+            join handover.serial serial
             where handover.serial.id in :serialIds
               and handover.accepted = true
+              and (serial.acceptedAt is null
+                   or handover.acceptedAt is null
+                   or handover.acceptedAt > serial.acceptedAt)
             """)
     List<Long> findAcceptedSerialIds(
             @Param("serialIds") java.util.Collection<Long> serialIds);

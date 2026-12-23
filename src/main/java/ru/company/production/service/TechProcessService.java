@@ -645,6 +645,63 @@ public class TechProcessService {
     }
 
     /**
+     * Визуальная правка схемы: меняются только координаты блоков,
+     * маршруты и цвета стрелок. Состав операций, нормы и связи не
+     * трогаются, поэтому такую правку можно применять и к маршруту,
+     * занятому заказами: она ничего не меняет в том, что по нему
+     * выпускали.
+     */
+    @Transactional
+    public void updateLayout(Long id, String layoutJson) {
+        TechProcess process = techProcessRepository
+                .findById(id)
+                .orElseThrow(() -> new EntityNotFoundException(
+                        "Техпроцесс с идентификатором "
+                                + id
+                                + " не найден"
+                ));
+
+        process.setLayoutJson(layoutJson);
+        techProcessRepository.save(process);
+    }
+
+    /**
+     * Занятость маршрута документами, из-за которой его состав уже
+     * нельзя менять: по нему выпускали или выпускают продукцию.
+     *
+     * В отличие от {@link #describeUsage(Long)} отменённые заказы и
+     * заявки не считаются: они маршрут не используют. Завершённые
+     * (выполненные) — считаются наравне с текущими: их история
+     * ссылается на состав маршрута, и переписывать его задним числом
+     * нельзя.
+     *
+     * @return подпись занятости либо {@code null}, если маршрут
+     *         свободен и его состав можно править
+     */
+    @Transactional(readOnly = true)
+    public String describeLiveUsage(Long id) {
+        if (id == null) {
+            return null;
+        }
+
+        if (productionOrderRepository.countLiveUsageByTechProcess(id) > 0) {
+            return "назначен действующим или выполненным заказам "
+                    + "производства (ЗП или ЗНП)";
+        }
+
+        if (repairOrderRepository.countLiveUsageByTechProcess(id) > 0) {
+            return "назначен действующим или выполненным заявкам "
+                    + "на ремонт";
+        }
+
+        if (scheduleRowRepository.countByTechProcessId(id) > 0) {
+            return "стоит в плане производства строками операций";
+        }
+
+        return null;
+    }
+
+    /**
      * Применяет существующий техпроцесс к другому изделию:
      * маршрут (операции, нормы, зависимости, рабочие места) не
      * дублируется, к техпроцессу просто добавляется ещё одно изделие.

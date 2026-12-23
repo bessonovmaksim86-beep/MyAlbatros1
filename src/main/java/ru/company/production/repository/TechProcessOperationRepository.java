@@ -139,6 +139,33 @@ public interface TechProcessOperationRepository
     );
 
     /**
+     * Комплектовочные операции одного маршрута в порядке позиций.
+     *
+     * Слот группы — номер внутри маршрута, поэтому операции обязан
+     * читать тот же маршрут, что и его группы: слоты двух маршрутов
+     * не значат одного и того же, и группа одного маршрута не имеет
+     * права получить операцию другого.
+     */
+    @EntityGraph(attributePaths = {
+            "operation",
+            "operation.operationName",
+            "operation.operationType"
+    })
+    @Query("""
+            select node
+            from TechProcessOperation node
+            join node.operation operation
+            join operation.operationType operationType
+            where node.techProcess.id = :processId
+              and operationType.code in :typeCodes
+            order by node.position asc
+            """)
+    List<TechProcessOperation> findKittingByProcess(
+            @Param("processId") Long processId,
+            @Param("typeCodes") Collection<String> typeCodes
+    );
+
+    /**
      * Комплектовочные операции указанного подразделения в перечне
      * маршрутов.
      *

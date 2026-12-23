@@ -68,6 +68,32 @@ public interface OrderScheduleRowRepository
     List<OrderScheduleRow> findByOrderId(@Param("orderId") Long orderId);
 
     /**
+     * Строки плана заказа для диаграммы Ганта: операции с подразделением
+     * и наименованием, в порядке маршрута.
+     *
+     * Fetch обязателен: карточка заказа строится вне транзакции, а
+     * диаграмма читает операцию и подразделение строки.
+     */
+    @EntityGraph(attributePaths = {
+            "operation",
+            "operation.operationName",
+            "organizationUnit"
+    })
+    @Query("""
+            select row
+            from OrderScheduleRow row
+            where row.customerOrder.id = :orderId
+              and row.status = :status
+            order by row.itemPosition asc,
+                     row.instanceIndex asc,
+                     row.seq asc
+            """)
+    List<OrderScheduleRow> findPlanRowsByOrderId(
+            @Param("orderId") Long orderId,
+            @Param("status") ScheduleRowStatus status
+    );
+
+    /**
      * Внесённые в план строки заказа по конкретной операции.
      *
      * Нужен проверке при взятии ЗНП в работу: «заказ поставлен в
@@ -3106,6 +3132,20 @@ public interface OrderScheduleRowRepository
      * основанием.
      */
     boolean existsByTechProcess_Id(Long techProcessId);
+
+    /**
+     * Сколько строк плана производства ссылается на маршрут.
+     * Строки остаются и после снятия заказа с работы, поэтому
+     * маршрут считается занятым, пока они есть.
+     */
+    @Query("""
+            select count(row)
+            from OrderScheduleRow row
+            where row.techProcess.id = :techProcessId
+            """)
+    long countByTechProcessId(
+            @Param("techProcessId") Long techProcessId
+    );
 
     /*
      * Непроведённые строки приёмки на склад подразделения СГП.

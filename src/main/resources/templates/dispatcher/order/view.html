@@ -95,6 +95,258 @@
             flex: 0 0 auto;
             white-space: nowrap;
         }
+
+        /*
+         * Диаграмма Ганта хода выполнения заказа. Стили локальные:
+         * разметка принадлежит карточке заказа, а не общим таблицам,
+         * и переиспользоваться за её пределами не должна.
+         */
+        .order-gantt__summary {
+            display: flex;
+            flex-direction: column;
+            align-items: flex-end;
+            gap: 6px;
+
+            font-size: 12px;
+            color: #5f6d79;
+        }
+
+        .order-gantt__summary strong {
+            color: #073e75;
+            font-size: 15px;
+        }
+
+        .order-gantt__progress {
+            width: 180px;
+            height: 6px;
+
+            background: #e6edf4;
+            border-radius: 99px;
+            overflow: hidden;
+        }
+
+        .order-gantt__progress-bar {
+            height: 100%;
+
+            background: #198754;
+            border-radius: 99px;
+        }
+
+        .order-gantt__legend {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px 16px;
+
+            margin-bottom: 14px;
+
+            font-size: 11px;
+            color: #5f6d79;
+        }
+
+        .order-gantt__legend-item {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .order-gantt__legend .gantt-bar,
+        .order-gantt__legend .gantt-fact {
+            position: static;
+
+            display: inline-block;
+
+            width: 16px;
+            height: 10px;
+
+            border-radius: 3px;
+        }
+
+        .order-gantt__legend .gantt-fact {
+            height: 4px;
+        }
+
+        .order-gantt__scroll {
+            overflow-x: auto;
+        }
+
+        .order-gantt__table {
+            width: max-content;
+            min-width: 100%;
+
+            border-collapse: separate;
+            border-spacing: 0;
+
+            font-size: 11px;
+        }
+
+        .order-gantt__table th,
+        .order-gantt__table td {
+            padding: 0;
+            border: 0;
+        }
+
+        .order-gantt__label-head,
+        .order-gantt__date-head {
+            position: sticky;
+            left: 0;
+            z-index: 2;
+
+            padding: 8px 10px !important;
+
+            text-align: left;
+            background: #f8fafc;
+        }
+
+        .order-gantt__label-head {
+            min-width: 240px;
+            width: 240px;
+        }
+
+        .order-gantt__date-head {
+            min-width: 86px;
+            width: 86px;
+        }
+
+        .order-gantt__table thead tr:first-child th:nth-child(2) {
+            left: 240px;
+        }
+
+        .order-gantt__table thead tr:first-child th:nth-child(3) {
+            left: 326px;
+        }
+
+        .order-gantt__label {
+            position: sticky;
+            left: 0;
+            z-index: 1;
+
+            padding: 6px 10px !important;
+
+            background: #fff;
+            border-top: 1px solid #e9eef2;
+        }
+
+        .order-gantt__label strong,
+        .order-gantt__label small {
+            display: block;
+        }
+
+        .order-gantt__label small {
+            color: #748494;
+            font-size: 10px;
+        }
+
+        .order-gantt__date {
+            position: sticky;
+            z-index: 1;
+
+            padding: 6px 10px !important;
+
+            color: #27394d;
+            white-space: nowrap;
+
+            background: #fff;
+            border-top: 1px solid #e9eef2;
+        }
+
+        .order-gantt__date:nth-child(2) {
+            left: 240px;
+        }
+
+        .order-gantt__date:nth-child(3) {
+            left: 326px;
+        }
+
+        .order-gantt__day {
+            width: 22px;
+            min-width: 22px;
+
+            padding: 4px 0;
+
+            text-align: center;
+            font-weight: 600;
+        }
+
+        .order-gantt__day.is-weekend {
+            background: #f1f5f9;
+        }
+
+        .order-gantt__day.is-today {
+            color: #ef7d00;
+        }
+
+        .order-gantt__day strong,
+        .order-gantt__day small {
+            display: block;
+            line-height: 1.1;
+        }
+
+        .order-gantt__day small {
+            color: #93a2b0;
+            font-size: 9px;
+        }
+
+        .order-gantt__cell {
+            position: relative;
+
+            width: 22px;
+            min-width: 22px;
+            height: 34px;
+
+            border-top: 1px solid #e9eef2;
+        }
+
+        .order-gantt__cell.is-weekend {
+            background: #f1f5f9;
+        }
+
+        .order-gantt__cell.is-today {
+            background: #fff7ec;
+        }
+
+        .order-gantt__cell:hover {
+            background: #eaf1f7;
+        }
+
+        .gantt-bar {
+            position: absolute;
+            top: 50%;
+            left: 2px;
+            right: 2px;
+
+            height: 12px;
+
+            transform: translateY(-50%);
+            border-radius: 4px;
+        }
+
+        .gantt-bar.is-done {
+            background: #198754;
+        }
+
+        .gantt-bar.is-overdue {
+            background: #c73a43;
+        }
+
+        .gantt-bar.is-today {
+            background: #ef7d00;
+        }
+
+        .gantt-bar.is-planned {
+            background: #0b5798;
+        }
+
+        .gantt-fact {
+            position: absolute;
+            left: 6px;
+            right: 6px;
+            bottom: 4px;
+
+            height: 4px;
+
+            background: #198754;
+            border-radius: 2px;
+        }
     </style>
 </head>
 
@@ -149,6 +401,14 @@
                        th:href="@{/dispatcher/customer-order/{id}/schedule-preview(id=${order.id})}">
                         Предпросмотр плана
                     </a>
+                    <!--
+                        Взять в работу: тот же POST /plan, что и
+                        раньше, только подпись говорит о результате.
+                        Кнопка гаснет, когда заказ уже поставлен в план
+                        или уже взят в работу: повторное нажатие ничего
+                        не меняет, а диспетчер принимает его за сбой.
+                        Причина гаснет вместе с кнопкой — в подсказке.
+                    -->
                     <form method="post"
                           th:if="${order != null}"
                           th:action="@{/dispatcher/customer-order/{id}/plan(id=${order.id})}"
@@ -160,8 +420,10 @@
                                th:value="${_csrf.token}">
 
                         <button class="btn secondary"
-                                type="submit">
-                            Планировать заказ
+                                type="submit"
+                                th:disabled="${planButtonDisabled}"
+                                th:title="${planButtonHint}">
+                            Взять в работу
                         </button>
 
                     </form>
@@ -423,6 +685,199 @@
                             }">
                                 01.01.2026
                             </strong>
+                        </div>
+
+                    </div>
+
+                </section>
+
+                <!--
+                    Диаграмма Ганта хода выполнения заказа. Показывается
+                    только когда план внесён: строки графика в статусе
+                    CONFIRMED — это и есть процесс выполнения заказа,
+                    по дням видно, что уже проведено, что просрочено и
+                    что ещё впереди. До подтверждения плана диаграмме
+                    нечего показать.
+                -->
+                <section class="card gap order-gantt"
+                         th:if="${gantt != null and !gantt.empty()}">
+
+                    <div class="card-head">
+
+                        <div>
+                            <h2>Ход выполнения заказа</h2>
+
+                            <small th:text="${gantt.rangeLabel()}">
+                                01.12.2026 — 31.12.2026
+                            </small>
+                        </div>
+
+                        <div class="order-gantt__summary">
+
+                            <span th:text="${
+                                    'Выполнено ' + gantt.doneCount
+                                    + ' из ' + gantt.totalCount
+                                    + ' операций'
+                            }">
+                                Выполнено 0 из 0 операций
+                            </span>
+
+                            <strong th:text="${gantt.progressPercent + '%'}">
+                                0%
+                            </strong>
+
+                            <div class="order-gantt__progress">
+
+                                <div class="order-gantt__progress-bar"
+                                     th:style="'width:' + ${gantt.progressPercent} + '%'">
+                                </div>
+
+                            </div>
+
+                        </div>
+
+                    </div>
+
+                    <div class="card-body">
+
+                        <div class="order-gantt__legend">
+
+                            <span class="order-gantt__legend-item">
+                                <i class="gantt-bar is-done"></i>
+                                выполнено
+                            </span>
+
+                            <span class="order-gantt__legend-item">
+                                <i class="gantt-bar is-overdue"></i>
+                                просрочено
+                            </span>
+
+                            <span class="order-gantt__legend-item">
+                                <i class="gantt-bar is-today"></i>
+                                на сегодня
+                            </span>
+
+                            <span class="order-gantt__legend-item">
+                                <i class="gantt-bar is-planned"></i>
+                                запланировано
+                            </span>
+
+                            <span class="order-gantt__legend-item">
+                                <i class="gantt-fact"></i>
+                                факт проведён
+                            </span>
+
+                        </div>
+
+                        <div class="order-gantt__scroll">
+
+                            <table class="order-gantt__table">
+
+                                <thead>
+
+                                <tr>
+                                    <th class="order-gantt__label-head"
+                                        rowspan="2">
+                                        Операция
+                                    </th>
+
+                                    <th class="order-gantt__date-head"
+                                        rowspan="2">
+                                        План
+                                    </th>
+
+                                    <th class="order-gantt__date-head"
+                                        rowspan="2">
+                                        Факт
+                                    </th>
+
+                                    <th th:each="month : ${gantt.months()}"
+                                        th:colspan="${month.span()}"
+                                        th:text="${month.label()}">
+                                        Декабрь 2026
+                                    </th>
+                                </tr>
+
+                                <tr>
+                                    <th th:each="day : ${gantt.days()}"
+                                        class="order-gantt__day"
+                                        th:classappend="${
+                                                (day.weekend()
+                                                    ? ' is-weekend' : '')
+                                                + (day.today()
+                                                    ? ' is-today' : '')
+                                        }">
+
+                                        <strong th:text="${day.dayOfMonth()}">
+                                            1
+                                        </strong>
+
+                                        <small th:text="${day.weekday()}">
+                                            Пн
+                                        </small>
+                                    </th>
+                                </tr>
+
+                                </thead>
+
+                                <tbody>
+
+                                <tr th:each="row : ${gantt.rows()}">
+
+                                    <td class="order-gantt__label">
+                                        <strong th:text="${row.title()}">
+                                            Монтаж
+                                        </strong>
+
+                                        <small th:text="${row.subtitle()}">
+                                            Поз. 1 · экз. 1/10 · Цех
+                                        </small>
+                                    </td>
+
+                                    <td class="order-gantt__date"
+                                        th:text="${row.plannedDateText()}">
+                                        01.12.2026
+                                    </td>
+
+                                    <td class="order-gantt__date"
+                                        th:text="${row.completedDateText()}">
+                                        —
+                                    </td>
+
+                                    <td class="order-gantt__cell"
+                                        th:each="day : ${gantt.days()}"
+                                        th:classappend="${
+                                                (day.weekend()
+                                                    ? ' is-weekend' : '')
+                                                + (day.today()
+                                                    ? ' is-today' : '')
+                                        }"
+                                        th:title="${row.tooltip()}">
+
+                                        <span th:if="${day.iso().equals(
+                                                    row.plannedIso()
+                                                )}"
+                                              class="gantt-bar"
+                                              th:classappend="${row.statusClass()}">
+                                        </span>
+
+                                        <span th:if="${row.showFactMarker()
+                                                and day.iso().equals(
+                                                    row.completedIso()
+                                                )}"
+                                              class="gantt-fact"
+                                              th:title="${'Выполнено: '
+                                                    + row.completedDateText()}">
+                                        </span>
+
+                                    </td>
+
+                                </tr>
+
+                                </tbody>
+
+                            </table>
+
                         </div>
 
                     </div>

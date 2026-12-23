@@ -17,6 +17,9 @@
      поэтому работа закрывается одним фактом проведения, без
      проверки ячеек и состава. Номер ЗНП, если строка к нему
      привязана, выводится отдельной колонкой.
+
+     Строка таблицы — одно проведение (одна строка графика), поэтому
+     раскрытие не нужно: кнопка проведения стоит прямо в строке.
      ========================================================= -->
 <th:block th:fragment="list(sectionKey)">
 
@@ -62,7 +65,7 @@
 
     <!--
         Причина отказа — баннером, а не окном: в этом разделе нет поля
-        ввода, и проводить кладовщик может из раскрытия любой строки.
+        ввода, и проводить кладовщик может из любой строки списка.
         Окно отказа придумано для внесения номера, где строка уезжает
         за прокрутку; здесь список плоский и баннер остаётся на виду.
     -->
@@ -98,9 +101,10 @@
             <span class="badge"
                   th:if="${operations != null and !#lists.isEmpty(operations)}">
 
-                Групп:
+                Операций:
 
-                <strong th:text="${#lists.size(operations)}">
+                <strong th:text="${instanceCount != null
+                        ? instanceCount : #lists.size(operations)}">
                     0
                 </strong>
             </span>
@@ -121,334 +125,186 @@
 
             </div>
 
-            <div class="table-wrap"
-                 th:unless="${operations == null or #lists.isEmpty(operations)}">
+            <th:block th:unless="${operations == null or #lists.isEmpty(operations)}">
 
-                <table class="data-table kitting-plain-table">
+                <!--
+                    Поиск по списку: ЗНП, название операции, заказ
+                    покупателя или дата плана. Фильтр клиентский —
+                    строки уже на экране, и перезагрузка ради
+                    сужения списка только мешала бы.
+                -->
+                <div class="ws-filter kitting-plain-filter">
 
-                    <!--
-                        Исполнитель и часы из списка убраны: план
-                        закрепляет работу склада за подразделением,
-                        исполнителя у такой строки нет, а трудоёмкость
-                        здесь не вносится — работа закрывается одним
-                        фактом.
-                    -->
-                    <colgroup>
-                        <col class="col-op">
-                        <col class="col-date">
-                        <col class="col-znp">
-                        <col class="col-orders">
-                        <col class="col-toggle">
-                    </colgroup>
+                    <div class="ws-filter__field">
 
-                    <thead>
+                        <label for="kittingPlainSearch">
+                            Поиск
+                        </label>
 
-                    <tr>
-                        <th>Операция</th>
-                        <th>План</th>
-                        <th>ЗНП</th>
-                        <th>Заказы</th>
-                        <th></th>
-                    </tr>
+                        <input type="text"
+                               id="kittingPlainSearch"
+                               placeholder="ЗНП, операция, заказ или дата"
+                               autocomplete="off">
 
-                    </thead>
+                        <span class="ws-filter__hint">
+                            Фильтр по ЗНП, дате плана, заказу
+                            покупателя или названию операции
+                        </span>
+                    </div>
+                </div>
 
-                    <tbody>
+                <div class="table-wrap">
 
-                    <th:block th:each="operation, stat : ${operations}">
-
-                        <tr class="kitting-plain-row"
-                            th:classappend="${operation.hasBlocked()}
-                                    ? ' is-blocked' : ''"
-                            th:onclick="|togglePlain(${stat.index})|">
-
-                            <td class="cell-op">
-                                <strong th:text="${operation.title()}">
-                                    Комплектование
-                                </strong>
-                            </td>
-
-                            <td th:text="${operation.formattedDate()}">
-                                12.02.2026
-                            </td>
-
-                            <td th:text="${operation.znpLabel()}">
-                                ЗНП-2026-014
-                            </td>
-
-                            <td th:text="${operation.ordersLabel()}">
-                                ЗП-12, ЗП-18
-                            </td>
-
-                            <td class="kitting-plain-toggle">
-
-                                <span class="badge"
-                                      th:text="${operation.rowCount()
-                                              + ' экз.'}">
-                                    3 экз.
-                                </span>
-
-                                <span class="badge badge--success"
-                                      th:if="${operation.allCompleted()}">
-                                    проведена
-                                </span>
-
-                                <small class="kitting-plain-caret"
-                                       th:id="'plain-caret-' + ${stat.index}">
-                                    ▼
-                                </small>
-                            </td>
-
-                        </tr>
+                    <table class="data-table kitting-plain-table">
 
                         <!--
-                            Раскрытие: экземпляры операции. Ключ — индекс
-                            строки списка, а не id операции: один и тот же
-                            идентификатор операции встречается на несколько
-                            дат.
+                            Столбцы: ЗНП, Операция, Заказ покупателя,
+                            План, проведение. Строка — одно проведение,
+                            поэтому раскрытия нет.
                         -->
-                        <tr class="kitting-plain-panel"
-                            th:id="'plain-panel-' + ${stat.index}">
+                        <colgroup>
+                            <col class="col-znp">
+                            <col class="col-op">
+                            <col class="col-orders">
+                            <col class="col-date">
+                            <col class="col-toggle">
+                        </colgroup>
 
-                            <td colspan="5">
+                        <thead>
 
-                                <div class="kitting-plain-panel__inner">
-
-                                    <!--
-                                        Массовое проведение всей строки
-                                        списка: закрывает все экземпляры
-                                        группы, которым кнопка
-                                        «Провести операцию» доступна по
-                                        праву и по маршруту. Состав
-                                        считает сервер по своему же
-                                        списку, поэтому группа
-                                        передаётся своей парой-ключом —
-                                        «операция + дата плана».
-                                        Экземпляры с контролируемыми
-                                        параметрами остаются: их
-                                        закрывает только форма отметки,
-                                        и число таких подписывается
-                                        рядом.
-                                    -->
-                                    <div class="kitting-plain-panel__head">
-
-                                        <strong>Экземпляры операции</strong>
-
-                                        <form th:if="${operation.hasBulkCompletable()}"
-                                              method="post"
-                                              th:action="@{/warehouse/kitting/complete-group}"
-                                              class="inline-form"
-                                              th:attr="data-confirm=${
-                                                  'Провести операцию по всем '
-                                                  + operation.bulkCompletableCount()
-                                                  + ' экземплярам группы?'
-                                              }"
-                                              onsubmit="return confirm(this.getAttribute('data-confirm'));">
-
-                                            <input th:if="${_csrf != null}"
-                                                   type="hidden"
-                                                   th:name="${_csrf.parameterName}"
-                                                   th:value="${_csrf.token}">
-
-                                            <input type="hidden"
-                                                   name="operationId"
-                                                   th:value="${operation.operationId()}">
-
-                                            <input type="hidden"
-                                                   name="plannedDate"
-                                                   th:value="${operation.dateParam()}">
-
-                                            <input type="hidden"
-                                                   name="section"
-                                                   th:value="${sectionKey}">
-
-                                            <button type="submit"
-                                                    class="btn primary compact">
-                                                Провести все
-                                                (<span th:text="${operation.bulkCompletableCount()}">7</span>)
-                                            </button>
-                                        </form>
-
-                                        <small class="kitting-plain-panel__hint"
-                                               th:if="${operation.controlParamCount() > 0}">
-                                            отметки параметров: <span
-                                                th:text="${operation.controlParamCount()}">2</span>
-                                            — проведите по одному
-                                        </small>
-
-                                    </div>
-
-                                    <div class="table-wrap">
-
-                                        <table class="data-table instance-table">
-
-                                            <thead>
-                                            <tr>
-                                                <th>Изделие</th>
-                                                <th>ЗНП</th>
-                                                <th>Заказ</th>
-                                                <th>Статус</th>
-                                                <th></th>
-                                            </tr>
-                                            </thead>
-
-                                            <!--
-                                                Колонка «Изделие» —
-                                                серийный номер выпуска,
-                                                а до выпуска плановая
-                                                подпись «поз. · экз.».
-                                                Номер ЗНП вынесен в
-                                                отдельную колонку: склад
-                                                комплектует по заказам-
-                                                комплектующим, и по
-                                                номеру заказа его можно
-                                                найти в реестре выпуска.
-                                                Пока привязки нет,
-                                                колонка показывает
-                                                прочерк.
-                                            -->
-
-                                            <tbody>
-
-                                            <tr th:each="inst : ${operation.instances}"
-                                                th:classappend="${inst.blocked()}
-                                                        ? ' is-blocked' : ''">
-
-                                                <td class="instance-table__serial"
-                                                    th:text="${inst.productLabel()}">
-                                                    121200022
-                                                </td>
-
-                                                <td th:text="${inst.znpLabel()}">
-                                                    ЗНП-2026-014
-                                                </td>
-
-                                                <td th:text="${inst.orderNumber}">
-                                                    ЗП-12
-                                                </td>
-
-                                                <td>
-
-                                                    <span class="badge badge--success"
-                                                          th:if="${inst.completed()}"
-                                                          th:text="'Проведён ' + ${inst.completedLabel()}">
-                                                        Проведён 12.02.2026 14:05
-                                                    </span>
-
-                                                    <!--
-                                                        Забракованный экземпляр (V90):
-                                                        его ячейка снята с комплектования,
-                                                        изделия в цеху больше нет — вместо
-                                                        статуса и кнопки видна причина.
-                                                    -->
-                                                    <span class="badge badge--danger"
-                                                          th:if="${inst.scrapped()}"
-                                                          th:text="${inst.scrappedLabel()}">
-                                                        Забраковано: трещина корпуса
-                                                    </span>
-
-                                                    <span class="badge badge--attention"
-                                                          th:if="${!inst.scrapped() and !inst.completed() and inst.blocked()}"
-                                                          th:text="${inst.blockedLabel()}">
-                                                        ждёт: Сборка узла
-                                                    </span>
-
-                                                    <span class="badge"
-                                                          th:if="${!inst.scrapped() and !inst.completed() and !inst.blocked()}">
-                                                        В работе
-                                                    </span>
-
-                                                </td>
-
-                                                <td>
-
-                                                    <form th:if="${inst.canComplete()}"
-                                                          method="post"
-                                                          th:action="@{/warehouse/kitting/complete}"
-                                                          class="inline-form">
-
-                                                        <input th:if="${_csrf != null}"
-                                                               type="hidden"
-                                                               th:name="${_csrf.parameterName}"
-                                                               th:value="${_csrf.token}">
-
-                                                        <input type="hidden"
-                                                               name="rowId"
-                                                               th:value="${inst.rowId}">
-
-                                                        <input type="hidden"
-                                                               name="section"
-                                                               th:value="${sectionKey}">
-
-                                                        <button type="submit"
-                                                                class="btn primary compact">
-                                                            Провести операцию
-                                                        </button>
-                                                    </form>
-
-                                                    <span th:unless="${inst.canComplete()}">
-                                                        —
-                                                    </span>
-                                                </td>
-
-                                            </tr>
-
-                                            </tbody>
-                                        </table>
-
-                                    </div>
-
-                                </div>
-
-                            </td>
+                        <tr>
+                            <th>ЗНП</th>
+                            <th>Операция</th>
+                            <th>Заказ покупателя</th>
+                            <th>План</th>
+                            <th></th>
                         </tr>
 
-                    </th:block>
+                        </thead>
 
-                    </tbody>
-                </table>
+                        <tbody>
 
-            </div>
+                        <th:block th:each="operation : ${operations}">
+
+                            <tr th:each="inst : ${operation.instances}"
+                                class="kitting-plain-row"
+                                th:classappend="${inst.blocked()}
+                                        ? ' is-blocked' : ''">
+
+                                <td th:text="${inst.znpLabel()}">
+                                    ЗНП-2026-014
+                                </td>
+
+                                <td class="cell-op">
+                                    <strong th:text="${operation.title()}">
+                                        Комплектование
+                                    </strong>
+                                </td>
+
+                                <td th:text="${inst.orderNumber != null
+                                        and !inst.orderNumber.isBlank()
+                                        ? inst.orderNumber : '—'}">
+                                    ЗП-12
+                                </td>
+
+                                <td th:text="${operation.formattedDate()}">
+                                    12.02.2026
+                                </td>
+
+                                <td class="kitting-plain-action">
+
+                                    <form th:if="${inst.canComplete()}"
+                                          method="post"
+                                          th:action="@{/warehouse/kitting/complete}"
+                                          class="inline-form">
+
+                                        <input th:if="${_csrf != null}"
+                                               type="hidden"
+                                               th:name="${_csrf.parameterName}"
+                                               th:value="${_csrf.token}">
+
+                                        <input type="hidden"
+                                               name="rowId"
+                                               th:value="${inst.rowId}">
+
+                                        <input type="hidden"
+                                               name="section"
+                                               th:value="${sectionKey}">
+
+                                        <button type="submit"
+                                                class="btn primary compact">
+                                            Провести операцию
+                                        </button>
+                                    </form>
+
+                                    <span class="badge badge--success"
+                                          th:if="${inst.completed()}"
+                                          th:text="'Проведён ' + ${inst.completedLabel()}">
+                                        Проведён 12.02.2026 14:05
+                                    </span>
+
+                                    <!--
+                                        Забракованный экземпляр (V90):
+                                        его ячейка снята с комплектования,
+                                        изделия в цеху больше нет — вместо
+                                        статуса и кнопки видна причина.
+                                    -->
+                                    <span class="badge badge--danger"
+                                          th:if="${inst.scrapped()}"
+                                          th:text="${inst.scrappedLabel()}">
+                                        Забраковано: трещина корпуса
+                                    </span>
+
+                                    <span class="badge badge--attention"
+                                          th:if="${!inst.scrapped() and !inst.completed() and inst.blocked()}"
+                                          th:text="${inst.blockedLabel()}">
+                                        ждёт: Сборка узла
+                                    </span>
+
+                                    <span class="badge"
+                                          th:if="${!inst.scrapped() and !inst.completed() and !inst.blocked() and !inst.canComplete()}">
+                                        В работе
+                                    </span>
+
+                                </td>
+
+                            </tr>
+
+                        </th:block>
+
+                        </tbody>
+                    </table>
+
+                </div>
+
+            </th:block>
 
         </div>
     </section>
 
     <!--
-        Скрипты: раскрытие панели и окно отказа.
+        Скрипт поиска: сужает список по подстроке в любой колонке.
     -->
     <script>
-        /*
-         * Раскрытие панели экземпляров — тот же приём, что в
-         * «Мои операции»: ключ — индекс строки списка, а не id
-         * операции, потому что одна операция встречается на
-         * несколько дат.
-         */
-        function togglePlain(index) {
-            var panel = document.getElementById('plain-panel-' + index);
-            var caret = document.getElementById('plain-caret-' + index);
+        document.addEventListener('DOMContentLoaded', function () {
+            var input = document.getElementById('kittingPlainSearch');
 
-            if (!panel) {
+            if (!input) {
                 return;
             }
 
-            var hidden = panel.style.display === 'none';
+            var rows = document.querySelectorAll('.kitting-plain-row');
 
-            panel.style.display = hidden ? '' : 'none';
+            input.addEventListener('input', function () {
+                var query = input.value.trim().toLowerCase();
 
-            if (caret) {
-                caret.textContent = hidden ? '▲' : '▼';
-            }
-        }
+                rows.forEach(function (row) {
+                    var match = query === ''
+                            || row.textContent.toLowerCase().indexOf(query) !== -1;
 
-        document.addEventListener('DOMContentLoaded', function () {
-            /*
-             * Панели свёрнуты по умолчанию.
-             */
-            document
-                .querySelectorAll('.kitting-plain-panel')
-                .forEach(function (panel) {
-                    panel.style.display = 'none';
+                    row.style.display = match ? '' : 'none';
                 });
+            });
         });
     </script>
 

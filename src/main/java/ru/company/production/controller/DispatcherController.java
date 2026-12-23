@@ -21,6 +21,7 @@ import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 import ru.company.production.dto.CustomerForm;
 import ru.company.production.dto.CustomerOrderForm;
 import ru.company.production.dto.GroupZnpKindProposal;
+import ru.company.production.dto.OrderGanttView;
 import ru.company.production.dto.ProductionOrderForm;
 import ru.company.production.dto.TypeCardView;
 import ru.company.production.dto.TypeCards;
@@ -30,6 +31,7 @@ import ru.company.production.entity.CustomerOrder;
 import ru.company.production.entity.CustomerOrderItem;
 import ru.company.production.entity.CustomerOrderStatus;
 import ru.company.production.entity.CustomerOrderType;
+import ru.company.production.entity.OrderScheduleRow;
 import ru.company.production.entity.ProductClassifier;
 import ru.company.production.entity.ProductSerial;
 import ru.company.production.entity.Operation;
@@ -37,11 +39,13 @@ import ru.company.production.entity.ProductType;
 import ru.company.production.entity.ProductionItemStatus;
 import ru.company.production.entity.ProductionOrder;
 import ru.company.production.entity.ProductionOrderStatus;
+import ru.company.production.entity.ScheduleRowStatus;
 import ru.company.production.entity.TechProcessType;
 import ru.company.production.entity.ZnpKind;
 import ru.company.production.repository.ClassifierRouteOptionView;
 import ru.company.production.repository.CustomerOrderItemRepository;
 import ru.company.production.repository.CustomerOrderRepository;
+import ru.company.production.repository.OrderScheduleRowRepository;
 import ru.company.production.repository.ProductSerialRepository;
 import ru.company.production.repository.ProductTypeQuantityProjection;
 import ru.company.production.repository.ProductionOrderItemRepository;
@@ -52,6 +56,7 @@ import ru.company.production.repository.UserRepository;
 import ru.company.production.service.CustomerOrderService;
 import ru.company.production.service.CustomerService;
 import ru.company.production.service.GroupZnpPositionsService;
+import ru.company.production.service.OrderPriorityService;
 import ru.company.production.service.ProductionOrderService;
 import ru.company.production.service.SerialKittingService;
 import ru.company.production.service.OrderSchedulingService;
@@ -97,6 +102,8 @@ public class DispatcherController {
     private final ProductionOrderItemRepository productionOrderItemRepository;
     private final ProductionOrderService productionOrderService;
     private final OrderSchedulingService orderSchedulingService;
+    private final OrderPriorityService orderPriorityService;
+    private final OrderScheduleRowRepository orderScheduleRowRepository;
     private final ChecklistParser checklistParser;
 
     /*
@@ -592,9 +599,49 @@ public class DispatcherController {
 
         model.addAttribute("order", order);
 
+        List<ru.company.production.repository.CustomerOrderItemView> items =
+                customerOrderItemRepository.findItemsByOrderId(id);
+
+        model.addAttribute("items", items);
+
+        /*
+         * Ход выполнения заказа: строки внесённого в план графика
+         * (CONFIRMED). Пока план не подтверждён, диаграмма не
+         * показывается — черновиков в базе не бывает, а неподтверждённый
+         * расчёт живёт только на странице предпросмотра.
+         */
+        List<OrderScheduleRow> planRows = orderScheduleRowRepository
+                .findPlanRowsByOrderId(id, ScheduleRowStatus.CONFIRMED);
+
         model.addAttribute(
-                "items",
-                customerOrderItemRepository.findItemsByOrderId(id)
+                "gantt",
+                OrderGanttView.of(
+                        planRows,
+                        OrderGanttView.totalsOf(items),
+                        LocalDate.now()
+                )
+        );
+
+        /*
+         * Кнопка «Взять в работу» гаснет, когда заказ уже поставлен
+         * в план или уже взят в работу: повторное нажатие ничего не
+         * меняет, а диспетчер принимает его за сбой. Причина гаснет
+         * вместе с кнопкой — в подсказке, чтобы блокировка не
+         * выглядела потерей функциональности.
+         */
+        boolean planned = !planRows.isEmpty();
+        boolean inWork = order.getStatus() != null
+                && order.getStatus() != CustomerOrderStatus.NEW;
+
+        model.addAttribute("planButtonDisabled", planned || inWork);
+
+        model.addAttribute(
+                "planButtonHint",
+                planned
+                        ? "Заказ уже поставлен в план"
+                        : (inWork
+                                ? "Заказ уже взят в работу"
+                                : null)
         );
 
         /*
@@ -698,16 +745,17 @@ public class DispatcherController {
     @GetMapping("/customer-order/{id}/schedule-preview")
     public String schedulePreview(
             @PathVariable("id") Long id,
+            @RequestParam(value = "priorityId", required = false)
+            Long priorityId,
             Model model,
             RedirectAttributes redirectAttributes
     ) {
         model.addAttribute("activePage", "customerOrder");
 
+        OrderSchedulingService.ScheduleResult schedule;
+
         try {
-            model.addAttribute(
-                    "schedule",
-                    orderSchedulingService.preview(id)
-            );
+            schedule = orderSchedulingService.preview(id, priorityId);
         } catch (
                 EntityNotFoundException
                 | IllegalArgumentException
@@ -721,6 +769,11 @@ public class DispatcherController {
             return "redirect:/dispatcher/customer-order/" + id;
         }
 
+        model.addAttribute("schedule", schedule);
+        model.addAttribute(
+                "priorities",
+                orderPriorityService.findForSelection(schedule.priorityId())
+        );
         model.addAttribute("orderId", id);
 
         return "dispatcher/order/schedule-preview";
@@ -729,14 +782,17 @@ public class DispatcherController {
     /**
      * Подтверждение плана: свежий расчёт записывается в план заказа,
      * прежние строки заменяются целиком (см. OrderSchedulingService).
+     * Выбранный в предпросмотре приоритет фиксируется в заказе.
      */
     @PostMapping("/customer-order/{id}/schedule-confirm")
     public String scheduleConfirm(
             @PathVariable("id") Long id,
+            @RequestParam(value = "priorityId", required = false)
+            Long priorityId,
             RedirectAttributes redirectAttributes
     ) {
         try {
-            orderSchedulingService.confirm(id);
+            orderSchedulingService.confirm(id, priorityId);
         } catch (
                 EntityNotFoundException
                 | IllegalArgumentException

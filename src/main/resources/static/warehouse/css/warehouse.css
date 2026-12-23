@@ -1808,22 +1808,27 @@ body {
 /* =============================================================
    Комплектование без заказа: плоский список операций
 
-   Аналогичные znp-классы, но таблица шире — без изделия,
-   с колонками даты и заказов. Исполнитель и часы из списка
-   убраны: план закрепляет работу склада за подразделением,
-   исполнителя у такой строки нет.
+   Столбцы: ЗНП, Операция, Заказ покупателя, План, проведение.
+   Строка таблицы — одно проведение, поэтому раскрытия нет:
+   кнопка проведения стоит прямо в строке.
+   Исполнитель и часы из списка убраны: план закрепляет
+   работу склада за подразделением, исполнителя у такой
+   строки нет.
    ============================================================= */
 .kitting-plain-table {
     table-layout: fixed;
 }
 
-.kitting-plain-table col.col-op     { width: 38%; }
-.kitting-plain-table col.col-date   { width: 12%; }
-.kitting-plain-table col.col-orders { width: 20%; }
-.kitting-plain-table col.col-toggle { width: 30%; }
+.kitting-plain-table col.col-znp    { width: 22%; }
+.kitting-plain-table col.col-op     { width: 30%; }
+.kitting-plain-table col.col-orders { width: 18%; }
+.kitting-plain-table col.col-date   { width: 10%; }
+.kitting-plain-table col.col-toggle { width: 20%; }
 
-.kitting-plain-row {
-    cursor: pointer;
+/* Строка чуть выше обычной: в ней стоит кнопка проведения. */
+.kitting-plain-row > td {
+    padding-top: 14px;
+    padding-bottom: 14px;
 }
 
 .kitting-plain-row:hover {
@@ -1839,54 +1844,14 @@ body {
     background: #fdf3e6;
 }
 
-.kitting-plain-toggle {
+.kitting-plain-action {
     text-align: right;
     white-space: nowrap;
 }
 
-.kitting-plain-caret {
-    margin-left: 8px;
-}
-
-.kitting-plain-panel > td {
-    padding: 0;
-    background: #f6faf8;
-}
-
-.kitting-plain-panel__inner {
-    padding: 14px 16px 16px;
-    border-top: 1px solid rgba(18, 58, 46, 0.12);
-}
-
-/*
- * Шапка раскрытия: подпись и массовое проведение в одну строку.
- * Кнопка стоит справа от подписи — она относится ко всей группе, а не
- * к отдельному экземпляру, и не должна читаться как действие строки.
- */
-.kitting-plain-panel__head {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    flex-wrap: wrap;
-    margin-bottom: 8px;
-}
-
-.kitting-plain-panel__head > strong {
-    font-size: 12px;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-    color: #35514a;
-}
-
-.kitting-plain-panel__hint {
-    color: #6b7f79;
-    font-size: 12px;
-}
-
-@media (max-width: 820px) {
-    .kitting-plain-panel__inner {
-        padding: 12px 10px 14px;
-    }
+.kitting-plain-filter {
+    grid-template-columns: minmax(240px, 420px);
+    margin-bottom: 16px;
 }
 
 /* =============================================================

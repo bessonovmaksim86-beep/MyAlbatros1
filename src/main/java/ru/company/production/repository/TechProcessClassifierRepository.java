@@ -95,6 +95,28 @@ public interface TechProcessClassifierRepository
             @Param("classifierId") Long classifierId
     );
 
+    /**
+     * Все активные маршруты изделия в порядке приоритета: базовый
+     * первым, остальные — по коду.
+     *
+     * Нужен там, где маршрут выбирают не по базовости, а по тому,
+     * чем маршрут настроен (см. ZnpKittingGroupMatcher#routeOf):
+     * отметку «на систему» и базовость снимают вместе, поэтому
+     * изделие остаётся без базового маршрута, а работа по нему
+     * (группы комплектования, операции, отметки) продолжается.
+     */
+    @Query("""
+            select link
+            from TechProcessClassifier link
+            join fetch link.techProcess process
+            where link.classifier.id = :classifierId
+              and process.active = true
+            order by link.basic desc, process.code asc
+            """)
+    List<TechProcessClassifier> findActiveForClassifier(
+            @Param("classifierId") Long classifierId
+    );
+
     /** Маршрут изделия «на систему», если он назначен. */
     @Query("""
             select link

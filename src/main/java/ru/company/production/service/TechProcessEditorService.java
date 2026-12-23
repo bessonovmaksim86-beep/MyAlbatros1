@@ -21,6 +21,7 @@ import ru.company.production.entity.TechProcessOperation;
 import ru.company.production.entity.TechProcessOperationControlParam;
 import ru.company.production.entity.UserRole;
 import ru.company.production.entity.WorkPlace;
+import ru.company.production.repository.ClassifierOptionProjection;
 import ru.company.production.repository.ControlParamRepository;
 import ru.company.production.repository.OperationRepository;
 import ru.company.production.repository.OperationTypeRepository;
@@ -31,10 +32,13 @@ import ru.company.production.repository.TechProcessRepository;
 import ru.company.production.repository.UserRoleRepository;
 import ru.company.production.repository.WorkPlaceRepository;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * Данные и сборка визуального редактора схемы техпроцесса.
@@ -61,6 +65,7 @@ public class TechProcessEditorService {
     private final UserRoleRepository roleUserRepository;
     private final ProductionServiceRepository productionServiceRepository;
     private final OrganizationUnitRepository organizationUnitRepository;
+    private final TechProcessService techProcessService;
     private final ObjectMapper objectMapper;
 
     /**
@@ -99,6 +104,20 @@ public class TechProcessEditorService {
         data.put(
                 "mainSystemGroupSlot",
                 process.getMainSystemGroupSlot()
+        );
+
+        String liveUsage = techProcessService.describeLiveUsage(id);
+
+        data.put("liveUsage", liveUsage);
+        data.put(
+                "usageNotice",
+                liveUsage == null
+                        ? null
+                        : "Техпроцесс " + liveUsage + ". "
+                        + "Изменять состав операций и связи нельзя — "
+                        + "можно только переставлять блоки и стрелки. "
+                        + "Изменение состава можно сохранить как "
+                        + "новый техпроцесс."
         );
 
         List<Map<String, Object>> operations = new ArrayList<>();
@@ -140,10 +159,257 @@ public class TechProcessEditorService {
         );
         data.put("operations", new ArrayList<>());
         data.put("kittingGroups", kittingGroupRows(null));
+        data.put("classifiers", classifierOptions());
 
         fillCatalog(data, classifierId);
 
         return data;
+    }
+
+    /**
+     * Варианты изделия классификатора для выбора на полотне нового
+     * техпроцесса.
+     */
+    private List<Map<String, Object>> classifierOptions() {
+        List<Map<String, Object>> result = new ArrayList<>();
+
+        for (ClassifierOptionProjection option
+                : classifierRepository.findAllOptions()) {
+            Map<String, Object> row = new LinkedHashMap<>();
+
+            row.put("id", option.getId());
+            row.put("code", option.getCode());
+            row.put("name", option.getName());
+            row.put(
+                    "label",
+                    "Код " + option.getCode()
+                            + (option.getName() == null
+                                ? ""
+                                : " — " + option.getName())
+            );
+
+            result.add(row);
+        }
+
+        return result;
+    }
+
+    /**
+     * Ячейки изделия для параметров операции на полотне.
+     */
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> cellOptions(Long classifierId) {
+        List<Map<String, Object>> result = new ArrayList<>();
+
+        if (classifierId == null) {
+            return result;
+        }
+
+        for (ProductClassifier cell
+                : classifierRepository.findCellOptionsByOwner(classifierId)) {
+            Map<String, Object> row = new LinkedHashMap<>();
+
+            row.put("id", cell.getId());
+            row.put("label", cell.getFullDisplayName());
+
+            result.add(row);
+        }
+
+        return result;
+    }
+
+    /**
+     * Отличается ли присланная схема от сохранённого техпроцесса
+     * только визуально: расположением блоков, маршрутом и цветом
+     * стрелок.
+     *
+     * Состав операций (их набор, нормы, рабочие места, параметры,
+     * группы комплектования) и связи между ними (предшественники)
+     * сравниваются полностью: любое их изменение — это уже другая
+     * суть маршрута, а не визуальная поправка.
+     *
+     * @param processId идентификатор техпроцесса
+     * @param incoming  форма, собранная с полотна
+     * @return {@code true}, если изменилась только картинка
+     */
+    @Transactional(readOnly = true)
+    public boolean isVisualOnlyChange(
+            Long processId,
+            TechProcessForm incoming
+    ) {
+        TechProcessForm current = techProcessService.getForm(processId);
+
+        return sameText(current.getCode(), incoming.getCode())
+                && sameText(current.getNote(), incoming.getNote())
+                && Objects.equals(
+                        current.getProductClassifierId(),
+                        incoming.getProductClassifierId()
+                )
+                && Objects.equals(
+                        current.getMainSensorGroupSlot(),
+                        incoming.getMainSensorGroupSlot()
+                )
+                && Objects.equals(
+                        current.getMainSystemGroupSlot(),
+                        incoming.getMainSystemGroupSlot()
+                )
+                && sameKittingGroups(current, incoming)
+                && sameOperations(current, incoming);
+    }
+
+    private boolean sameKittingGroups(
+            TechProcessForm left,
+            TechProcessForm right
+    ) {
+        Map<Integer, String> leftMap = kittingSignature(left);
+        Map<Integer, String> rightMap = kittingSignature(right);
+
+        return leftMap.equals(rightMap);
+    }
+
+    private Map<Integer, String> kittingSignature(TechProcessForm form) {
+        Map<Integer, String> result = new LinkedHashMap<>();
+
+        if (form.getKittingGroups() == null) {
+            return result;
+        }
+
+        for (TechProcessForm.KittingGroupForm group
+                : form.getKittingGroups()) {
+            if (group == null || group.getSlot() == null) {
+                continue;
+            }
+
+            String name = normalize(group.getName());
+            String item = normalize(group.getItemName());
+
+            if (name == null && item == null) {
+                continue;
+            }
+
+            result.put(
+                    group.getSlot(),
+                    (name == null ? "" : name)
+                            + "|"
+                            + (item == null ? "" : item)
+            );
+        }
+
+        return result;
+    }
+
+    private boolean sameOperations(
+            TechProcessForm left,
+            TechProcessForm right
+    ) {
+        Map<Long, String> leftMap = operationsSignature(left);
+        Map<Long, String> rightMap = operationsSignature(right);
+
+        return leftMap.equals(rightMap);
+    }
+
+    /**
+     * Подпись каждой операции маршрута для сравнения: все поля,
+     * влияющие на планирование и выполнение, кроме картинки.
+     */
+    private Map<Long, String> operationsSignature(TechProcessForm form) {
+        Map<Long, String> result = new LinkedHashMap<>();
+
+        if (form.getOperations() == null) {
+            return result;
+        }
+
+        for (TechProcessForm.TechProcessOperationForm row
+                : form.getOperations()) {
+            if (row == null || row.getOperationId() == null) {
+                continue;
+            }
+
+            StringBuilder text = new StringBuilder();
+
+            text.append(row.getOperationId()).append(';');
+            text.append(number(row.getLaborHours())).append(';');
+            text.append(number(row.getMachineHours())).append(';');
+            text.append(row.getDailyLimit()).append(';');
+            text.append(nullToEmpty(normalize(row.getNote()))).append(';');
+            text.append(row.getKittingGroupSlot()).append(';');
+            text.append(sorted(row.getWorkPlaceIds())).append(';');
+            text.append(sorted(row.getPredecessorOperationIds()))
+                    .append(';');
+
+            List<String> params = new ArrayList<>();
+
+            if (row.getControlParams() != null) {
+                for (TechProcessForm.ControlParamRow param
+                        : row.getControlParams()) {
+                    if (param == null || param.getControlParamId() == null) {
+                        continue;
+                    }
+
+                    params.add(
+                            param.getControlParamId()
+                                    + "/" + param.getControlParamValueId()
+                                    + "/" + nullToEmpty(
+                                            normalize(param.getTextValue()))
+                                    + "/" + param.getCellClassifierId()
+                                    + "/" + nullToEmpty(
+                                            normalize(
+                                                    param.getFileFolderPath()))
+                                    + "/" + param.getFileCount()
+                                    + "/" + param.isMandatory()
+                    );
+                }
+            }
+
+            Collections.sort(params);
+            text.append(String.join(",", params));
+
+            result.put(row.getOperationId(), text.toString());
+        }
+
+        return result;
+    }
+
+    private static String sorted(List<Long> values) {
+        if (values == null) {
+            return "";
+        }
+
+        List<Long> copy = new ArrayList<>();
+
+        for (Long value : values) {
+            if (value != null) {
+                copy.add(value);
+            }
+        }
+
+        Collections.sort(copy);
+
+        return copy.toString();
+    }
+
+    private static String number(BigDecimal value) {
+        return value == null
+                ? ""
+                : value.stripTrailingZeros().toPlainString();
+    }
+
+    private static String normalize(String value) {
+        if (value == null) {
+            return null;
+        }
+
+        String trimmed = value.trim();
+
+        return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    private static String nullToEmpty(String value) {
+        return value == null ? "" : value;
+    }
+
+    private static boolean sameText(String left, String right) {
+        return Objects.equals(normalize(left), normalize(right));
     }
 
     /**

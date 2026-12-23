@@ -126,4 +126,18 @@ public interface RepairOrderRepository extends JpaRepository<RepairOrder, Long> 
      * лишится плана работ.
      */
     boolean existsByTechProcess_Id(Long techProcessId);
+
+    /**
+     * Сколько незакрытых заявок на ремонт (ЗР) назначено на маршрут.
+     * Отменённые не считаются: они маршрут не используют.
+     */
+    @Query("""
+            select count(ord)
+            from RepairOrder ord
+            where ord.techProcess.id = :techProcessId
+              and ord.status <> ru.company.production.entity.RepairOrderStatus.CANCELLED
+            """)
+    long countLiveUsageByTechProcess(
+            @Param("techProcessId") Long techProcessId
+    );
 }

@@ -5,6 +5,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import ru.company.production.entity.TechProcessKittingGroup;
 
+import java.util.Collection;
 import java.util.List;
 
 /**
@@ -57,5 +58,37 @@ public interface TechProcessKittingGroupRepository
             """)
     List<TechProcessKittingGroup> findAnyActiveByClassifier(
             @Param("classifierId") Long classifierId
+    );
+
+    /**
+     * Группы одного маршрута в порядке слотов.
+     *
+     * Группы обязан читать тот же маршрут, что и его операции:
+     * слот — номер внутри маршрута, и слоты двух маршрутов не
+     * значат одного и того же.
+     */
+    @Query("""
+            select grp
+            from TechProcessKittingGroup grp
+            where grp.techProcess.id = :processId
+            order by grp.slot asc
+            """)
+    List<TechProcessKittingGroup> findByProcess(
+            @Param("processId") Long processId
+    );
+
+    /**
+     * Группы перечня маршрутов одним запросом — для выбора маршрута
+     * изделия (см. ZnpKittingGroupMatcher#routeOf).
+     */
+    @Query("""
+            select grp
+            from TechProcessKittingGroup grp
+            join fetch grp.techProcess
+            where grp.techProcess.id in :processIds
+            order by grp.techProcess.id asc, grp.slot asc
+            """)
+    List<TechProcessKittingGroup> findByProcesses(
+            @Param("processIds") Collection<Long> processIds
     );
 }

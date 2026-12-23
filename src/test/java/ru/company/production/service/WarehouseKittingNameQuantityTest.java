@@ -206,6 +206,27 @@ class WarehouseKittingNameQuantityTest {
     }
 
     @Test
+    @DisplayName("плановая единица изделия не мешает внести вторую ячейку")
+    void attachesSecondCellWhenPlanCountsDevicesNotCells() {
+
+        stubAttach(1L);
+
+        /*
+         * План серийного ЗНП считает экземпляры изделия: один датчик —
+         * одна строка графика. Но в датчике шестнадцать ячеек, и вторая
+         * ячейка обязана пройти — иначе склад останавливается на первой.
+         */
+        when(scheduleRowRepository.countRowsOfProductionOrderAndOperation(
+                any(), any())).thenReturn(1L);
+
+        WarehouseKittingService.KittingResult result =
+                service.attachCellToZnp(ROW_ID, CELL_NUMBER, executor());
+
+        assertTrue(result.completed(), result.message());
+        verify(serialProductionOrderRepository).save(any());
+    }
+
+    @Test
     @DisplayName("сверх количества из наименования ячейка не вносится")
     void rejectsCellBeyondNameQuantity() {
 

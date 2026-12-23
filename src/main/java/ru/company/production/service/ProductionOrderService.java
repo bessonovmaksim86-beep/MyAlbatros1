@@ -147,6 +147,14 @@ public class ProductionOrderService {
     private final SerialProductionOrderRepository
             serialProductionOrderRepository;
 
+    /*
+     * Выбор маршрута изделия и чтение его групп и операций. Нужен,
+     * чтобы комплектование шло по тому же маршруту, по которому
+     * разобрана выгрузка ЗНП: слот группы — номер внутри маршрута,
+     * и у двух маршрутов одного изделия слоты значат разное.
+     */
+    private final ZnpKittingGroupMatcher kittingGroupMatcher;
+
     private static final String NUMBER_PREFIX = "ЗНП-";
 
     private static final Pattern NUMBERED =
@@ -224,18 +232,24 @@ public class ProductionOrderService {
     /**
      * Комплектовочные операции изделия конкретного серийного номера.
      *
-     * Операции берутся из базового техпроцесса классификатора серийника,
-     * а не из выпуска: именно маршрут изделия-датчика задаёт, в каких
-     * операциях комплектования он участвует. Учитываются ВСЕ
-     * комплектовочные виды — «Комплектовочная» (склад комплектации),
-     * «Комплектование ячеек» и «Комплектование подсборок»: заказ
-     * заводится на каждую такую операцию, и их число задаёт, сколько
-     * ЗНП войдёт в датчик. Если в маршруте есть получение прибора для
-     * системы, оно тоже попадает в список: работу этого вида ведёт
-     * склад готовой продукции, и без заказа она осталась бы без
-     * номера. Пустой список означает, что у серийника нет
-     * изделия или изделие не имеет базового маршрута — диспетчер увидит
-     * пустой выбор и поймёт, что маршрут не настроен.
+     * Операции берутся из маршрута классификатора серийника, а не из
+     * выпуска: именно маршрут изделия-датчика задаёт, в каких операциях
+     * комплектования он участвует. Маршрут выбирает
+     * {@link ZnpKittingGroupMatcher#routeOf} — тот же, по которому
+     * читаются группы комплектования и отметки «Основной датчик» и
+     * «Система»: операция, назначенная заказу, обязана принадлежать
+     * тому же маршруту, что и закрываемая ею группа. Базового
+     * маршрута может и не быть (роль «на систему» снимает базовость),
+     * и тогда берётся активный маршрут с настроенными группами.
+     * Учитываются ВСЕ комплектовочные виды — «Комплектовочная» (склад
+     * комплектации), «Комплектование ячеек» и «Комплектование
+     * подсборок»: заказ заводится на каждую такую операцию, и их число
+     * задаёт, сколько ЗНП войдёт в датчик. Если в маршруте есть
+     * получение прибора для системы, оно тоже попадает в список:
+     * работу этого вида ведёт склад готовой продукции, и без заказа
+     * она осталась бы без номера. Пустой список означает, что у
+     * серийника нет изделия или у изделия нет активного маршрута —
+     * диспетчер увидит пустой выбор и поймёт, что маршрут не настроен.
      */
     @Transactional(readOnly = true)
     public List<Operation> findSerialKittingOperations(Long serialId) {
@@ -251,23 +265,9 @@ public class ProductionOrderService {
             return List.of();
         }
 
-        List<Operation> operations = new ArrayList<>();
-
-        for (TechProcessOperation node
-                : techProcessOperationRepository
-                .findBasicProcessKittingByClassifier(
-                        serial.getProductClassifier().getId(),
-                        OperationTypeCode.serialBoundCodes()
-                                .stream()
-                                .map(Enum::name)
-                                .toList())) {
-
-            if (node.getOperation() != null) {
-                operations.add(node.getOperation());
-            }
-        }
-
-        return operations;
+        return kittingGroupMatcher.operationsOf(
+                serial.getProductClassifier().getId()
+        );
     }
 
     /**
@@ -1632,24 +1632,36 @@ public class ProductionOrderService {
 
         Long classifierId = serial.getProductClassifier().getId();
 
-        List<TechProcessOperation> route =
+        /*
+         * Маршрут тот же, что у комплектования и разбора выгрузки:
+         * базового может не быть (роль «на систему» снимает
+         * базовость), а операции и группы обязаны читаться из одного
+         * маршрута — слот группы является номером внутри маршрута.
+         */
+        TechProcess route = kittingGroupMatcher.routeOf(classifierId);
+
+        if (route == null || route.getId() == null) {
+            return Set.of();
+        }
+
+        List<TechProcessOperation> nodes =
                 techProcessOperationRepository
-                        .findBasicProcessKittingByClassifier(
-                                classifierId,
+                        .findKittingByProcess(
+                                route.getId(),
                                 OperationTypeCode.kittingCodes()
                                         .stream()
                                         .map(Enum::name)
                                         .toList()
                         );
 
-        if (route.isEmpty()) {
+        if (nodes.isEmpty()) {
             return Set.of();
         }
 
         Map<Integer, List<TechProcessOperation>> bySlot =
                 new LinkedHashMap<>();
 
-        for (TechProcessOperation node : route) {
+        for (TechProcessOperation node : nodes) {
 
             if (node.getKittingGroupSlot() == null
                     || node.getOperation() == null
@@ -1670,7 +1682,7 @@ public class ProductionOrderService {
         }
 
         List<TechProcessKittingGroup> groups =
-                kittingGroupRepository.findBasicByClassifier(classifierId);
+                kittingGroupRepository.findByProcess(route.getId());
 
         Map<Integer, TechProcessKittingGroup> groupBySlot =
                 new LinkedHashMap<>();
@@ -1679,11 +1691,7 @@ public class ProductionOrderService {
             groupBySlot.put(group.getSlot(), group);
         }
 
-        Integer mainSlot = techProcessClassifierRepository
-                .findBasicForClassifier(classifierId)
-                .map(link -> link.getTechProcess()
-                        .getMainSensorGroupSlot())
-                .orElse(null);
+        Integer mainSlot = route.getMainSensorGroupSlot();
 
         boolean issued = serial.getIssuedProductionOrder() != null;
 

@@ -206,6 +206,7 @@ class OrderSchedulingServiceDagAndResultTest {
             OrderSchedulingService.ScheduleResult result =
                     new OrderSchedulingService.ScheduleResult(
                             "ЗО-100",
+                            1L,
                             "Высокий",
                             LocalDate.of(2026, 10, 23),
                             LocalDate.of(2026, 11, 15),
@@ -229,6 +230,7 @@ class OrderSchedulingServiceDagAndResultTest {
             OrderSchedulingService.ScheduleResult result =
                     new OrderSchedulingService.ScheduleResult(
                             "ЗО-100",
+                            1L,
                             "Обычный",
                             LocalDate.of(2026, 10, 23),
                             LocalDate.of(2026, 11, 15),
@@ -254,6 +256,7 @@ class OrderSchedulingServiceDagAndResultTest {
             OrderSchedulingService.ScheduleResult result =
                     new OrderSchedulingService.ScheduleResult(
                             "ЗО-100",
+                            1L,
                             "Обычный",
                             LocalDate.of(2026, 10, 23),
                             LocalDate.of(2026, 11, 15),
@@ -283,6 +286,7 @@ class OrderSchedulingServiceDagAndResultTest {
             OrderSchedulingService.ScheduleResult result =
                     new OrderSchedulingService.ScheduleResult(
                             "ЗО-100",
+                            1L,
                             "Высокий",
                             LocalDate.of(2026, 10, 23),
                             LocalDate.of(2026, 11, 15),
@@ -308,6 +312,7 @@ class OrderSchedulingServiceDagAndResultTest {
             OrderSchedulingService.ScheduleResult result =
                     new OrderSchedulingService.ScheduleResult(
                             "ЗО-100",
+                            1L,
                             "Высокий",
                             null,
                             null,

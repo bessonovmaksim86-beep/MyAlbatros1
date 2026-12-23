@@ -3,8 +3,11 @@ package ru.company.production.service;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import ru.company.production.entity.Operation;
 import ru.company.production.entity.OperationName;
 import ru.company.production.entity.OperationTypeCode;
+import ru.company.production.entity.TechProcess;
+import ru.company.production.entity.TechProcessClassifier;
 import ru.company.production.entity.TechProcessKittingGroup;
 import ru.company.production.entity.TechProcessOperation;
 import ru.company.production.repository.TechProcessClassifierRepository;
@@ -93,7 +96,118 @@ public class ZnpKittingGroupMatcher {
     }
 
     /**
-     * Группы базового маршрута изделия с их операциями.
+     * Маршрут изделия, по которому идут комплектование и разбор
+     * выгрузки.
+     *
+     * Базовый маршрут — первый в очереди, но не единственный
+     * возможный: роль «на систему» и базовость снимают вместе
+     * (V112), и изделие, выпускаемое в составе системы, остаётся
+     * без базового маршрута. Тогда маршрут выбирают по настройке:
+     * первым идёт тот, где технолог заполнил названия групп
+     * комплектования (по ним выгрузка сверяется с изделиями), затем
+     * любой с группами, затем первый активный.
+     *
+     * Группы, операции и отметки обязаны читаться из ОДНОГО маршрута:
+     * слот — номер внутри маршрута, и у двух маршрутов одного
+     * изделия слоты значат разное.
+     *
+     * @param classifierId изделие классификатора
+     * @return маршрут или null, если активных маршрутов нет
+     */
+    @Transactional(readOnly = true)
+    public TechProcess routeOf(Long classifierId) {
+
+        if (classifierId == null) {
+            return null;
+        }
+
+        List<TechProcessClassifier> links =
+                classifierLinkRepository.findActiveForClassifier(classifierId);
+
+        if (links.isEmpty()) {
+            return null;
+        }
+
+        List<Long> processIds = new ArrayList<>();
+
+        for (TechProcessClassifier link : links) {
+            TechProcess process = link.getTechProcess();
+
+            if (process != null && process.getId() != null) {
+                processIds.add(process.getId());
+            }
+        }
+
+        Map<Long, List<TechProcessKittingGroup>> groupsByProcess =
+                new LinkedHashMap<>();
+
+        if (!processIds.isEmpty()) {
+            for (TechProcessKittingGroup group
+                    : groupRepository.findByProcesses(processIds)) {
+
+                if (group.getTechProcess() == null
+                        || group.getTechProcess().getId() == null) {
+                    continue;
+                }
+
+                groupsByProcess
+                        .computeIfAbsent(
+                                group.getTechProcess().getId(),
+                                key -> new ArrayList<>()
+                        )
+                        .add(group);
+            }
+        }
+
+        TechProcess withGroups = null;
+        TechProcess first = null;
+
+        for (TechProcessClassifier link : links) {
+
+            TechProcess process = link.getTechProcess();
+
+            if (process == null || process.getId() == null) {
+                continue;
+            }
+
+            if (first == null) {
+                first = process;
+            }
+
+            List<TechProcessKittingGroup> groups =
+                    groupsByProcess.getOrDefault(process.getId(), List.of());
+
+            if (groups.isEmpty()) {
+                continue;
+            }
+
+            if (withGroups == null) {
+                withGroups = process;
+            }
+
+            for (TechProcessKittingGroup group : groups) {
+                if (isFilled(group)) {
+                    return process;
+                }
+            }
+        }
+
+        return withGroups != null ? withGroups : first;
+    }
+
+    /** Заполнено ли у группы название или изделие для ЗНП. */
+    private static boolean isFilled(TechProcessKittingGroup group) {
+
+        return notBlank(group.getItemName()) || notBlank(group.getName());
+    }
+
+    private static boolean notBlank(String value) {
+
+        return value != null && !value.isBlank();
+    }
+
+    /**
+     * Группы маршрута изделия с их операциями.
      *
      * Порядок — по слоту. У группы все её комплектовочные операции,
      * по порядку маршрута: первая идёт подписью группы, остальные —
@@ -106,31 +220,34 @@ public class ZnpKittingGroupMatcher {
             return List.of();
         }
 
-        /*
-         * Загружаем группы из любого активного маршрута изделия,
-         * а не только базового: если технолог создал ТП с группами,
-         * но не назначил его базовым, группы всё равно должны
-         * находиться при разборе дерева выгрузки.
-         */
+        TechProcess route = routeOf(classifierId);
+
+        if (route == null || route.getId() == null) {
+            return List.of();
+        }
+
         List<TechProcessKittingGroup> groups =
-                groupRepository.findAnyActiveByClassifier(classifierId);
+                groupRepository.findByProcess(route.getId());
+
+        if (groups.isEmpty()) {
+            return List.of();
+        }
 
         Map<Integer, List<TechProcessOperation>> bySlot =
                 new LinkedHashMap<>();
 
         /*
-         * Загружаем операции из любого активного маршрута, а не только
-         * базового: если технолог создал ТП с операциями, но не
-         * назначил его базовым, операции всё равно должны находиться
-         * при разборе дерева выгрузки.
+         * Операции читаются из того же маршрута, что и группы:
+         * слот — номер внутри маршрута, и у двух маршрутов одного
+         * изделия слоты значат разное.
          *
          * Перечень — groupSlotCodes(): в группу «Система» входит
          * «Комплектование прибора для системы», и без него группа
          * осталась бы без операций.
          */
         for (TechProcessOperation node : nodeRepository
-                .findAnyActiveProcessKittingByClassifier(
-                        classifierId,
+                .findKittingByProcess(
+                        route.getId(),
                         OperationTypeCode.groupSlotCodes()
                                 .stream()
                                 .map(Enum::name)
@@ -186,9 +303,8 @@ public class ZnpKittingGroupMatcher {
      * Код техпроцесса, чьи группы комплектования найдены для изделия.
      *
      * Нужен очереди буфера ЗНП: диспетчер видит, какой ТП точно
-     * совпал с блоком выгрузки. Запрос упорядочен «базовый маршрут
-     * вперёд, затем по слоту», поэтому первая группа принадлежит
-     * тому же маршруту, что и группы из {@link #groupsOf}.
+     * совпал с блоком выгрузки. Маршрут тот же, что у
+     * {@link #groupsOf}: один выбор на изделие.
      *
      * @param classifierId изделие классификатора
      * @return код ТП или null, если у изделия нет активного маршрута
@@ -201,16 +317,54 @@ public class ZnpKittingGroupMatcher {
             return null;
         }
 
-        List<TechProcessKittingGroup> groups =
-                groupRepository.findAnyActiveByClassifier(classifierId);
+        TechProcess route = routeOf(classifierId);
 
-        if (groups.isEmpty()) {
+        if (route == null || route.getId() == null) {
             return null;
         }
 
-        return groups.get(0).getTechProcess() == null
+        return groupRepository.findByProcess(route.getId()).isEmpty()
                 ? null
-                : groups.get(0).getTechProcess().getCode();
+                : route.getCode();
+    }
+
+    /**
+     * Комплектовочные операции маршрута изделия в порядке маршрута.
+     *
+     * По ним диспетчер поднимает заказы-комплектующие
+     * ({@link OperationTypeCode#serialBoundCodes()} — комплектование
+     * и получение прибора для системы). Маршрут тот же, что у
+     * {@link #groupsOf}: операция, назначенная заказу, обязана
+     * принадлежать тому же маршруту, что и закрываемая ею группа.
+     */
+    @Transactional(readOnly = true)
+    public List<Operation> operationsOf(Long classifierId) {
+
+        if (classifierId == null) {
+            return List.of();
+        }
+
+        TechProcess route = routeOf(classifierId);
+
+        if (route == null || route.getId() == null) {
+            return List.of();
+        }
+
+        List<Operation> operations = new ArrayList<>();
+
+        for (TechProcessOperation node : nodeRepository.findKittingByProcess(
+                route.getId(),
+                OperationTypeCode.serialBoundCodes()
+                        .stream()
+                        .map(Enum::name)
+                        .toList()
+        )) {
+            if (node.getOperation() != null) {
+                operations.add(node.getOperation());
+            }
+        }
+
+        return operations;
     }
 
     /**
@@ -237,8 +391,8 @@ public class ZnpKittingGroupMatcher {
     }
 
     /**
-     * Слот группы, отмеченной «Основной датчик», у базового
-     * маршрута изделия; null, если отметки нет.
+     * Слот группы, отмеченной «Основной датчик», у маршрута
+     * изделия; null, если отметки нет.
      *
      * Отметка одна на весь маршрут: ЗНП этой группы включает
      * головной датчик, поэтому его серийник привязывается к заказу
@@ -251,15 +405,14 @@ public class ZnpKittingGroupMatcher {
             return null;
         }
 
-        return classifierLinkRepository
-                .findBasicForClassifier(classifierId)
-                .map(link -> link.getTechProcess().getMainSensorGroupSlot())
-                .orElse(null);
+        TechProcess route = routeOf(classifierId);
+
+        return route == null ? null : route.getMainSensorGroupSlot();
     }
 
     /**
-     * Слот группы, отмеченной «Система», у базового маршрута
-     * изделия; null, если отметки нет.
+     * Слот группы, отмеченной «Система», у маршрута изделия;
+     * null, если отметки нет.
      *
      * Отметка одна на весь маршрут. Группа хранит название
      * изделия системы, и по нему сверяют головное название ЗНП,
@@ -273,10 +426,9 @@ public class ZnpKittingGroupMatcher {
             return null;
         }
 
-        return classifierLinkRepository
-                .findBasicForClassifier(classifierId)
-                .map(link -> link.getTechProcess().getMainSystemGroupSlot())
-                .orElse(null);
+        TechProcess route = routeOf(classifierId);
+
+        return route == null ? null : route.getMainSystemGroupSlot();
     }
 
     /**

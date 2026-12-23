@@ -102,12 +102,46 @@
                                        readonly>
                             </div>
 
-                            <div class="field">
-                                <label>Приоритет</label>
-                                <input type="text"
-                                       th:value="${schedule.priorityName()}"
-                                       readonly>
-                            </div>
+                            <form class="field schedule-priority-form"
+                                  method="get"
+                                  th:action="@{/dispatcher/customer-order/{id}/schedule-preview(id=${orderId})}">
+
+                                <label for="priorityId">Приоритет</label>
+
+                                <select id="priorityId"
+                                        name="priorityId"
+                                        onchange="this.form.submit()">
+
+                                    <option th:each="priority : ${priorities}"
+                                            th:value="${priority.id}"
+                                            th:selected="${priority.id == schedule.priorityId()}"
+                                            th:text="${priority.name
+                                                    + ' (запуск '
+                                                    + priority.startDays
+                                                    + ' р.д., загрузка '
+                                                    + priority.maxLoadPercent
+                                                    + '%, переходы '
+                                                    + priority.transitionDays
+                                                    + ' р.д.)'}">
+                                        Обычный
+                                    </option>
+
+                                </select>
+
+                                <noscript>
+                                    <button class="btn secondary"
+                                            type="submit">
+                                        Пересчитать
+                                    </button>
+                                </noscript>
+
+                                <small class="field-hint">
+                                    Выбор пересчитывает план без сохранения;
+                                    при внесении плана приоритет закрепится
+                                    за заказом
+                                </small>
+
+                            </form>
 
                             <div class="field">
                                 <label>Дата запуска</label>
@@ -224,6 +258,15 @@
                                    type="hidden"
                                    th:name="${_csrf.parameterName}"
                                    th:value="${_csrf.token}">
+
+                            <!--
+                                Приоритет, выбранный в форме выше:
+                                подтверждение фиксирует его вместе с планом,
+                                иначе расчёт и заказ разошлись бы по правилам.
+                            -->
+                            <input type="hidden"
+                                   name="priorityId"
+                                   th:value="${schedule.priorityId()}">
 
                             <!--
                                 Кнопка активна только когда за каждую

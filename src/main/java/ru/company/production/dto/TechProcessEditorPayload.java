@@ -36,6 +36,14 @@ public class TechProcessEditorPayload {
 
     private Long version;
 
+    /*
+     * Сохранить изменения как новый техпроцесс, а не править
+     * существующий. Редактор выставляет флаг, когда технолог
+     * согласился с предложением: маршрут занят заказами, а состав
+     * или связи изменены.
+     */
+    private boolean createNew;
+
     private List<OperationRow> operations = new ArrayList<>();
 
     private Layout layout = new Layout();

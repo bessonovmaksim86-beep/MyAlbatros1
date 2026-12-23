@@ -22,19 +22,27 @@ import org.thymeleaf.templatemode.TemplateMode;
 import org.thymeleaf.templateresolver.ClassLoaderTemplateResolver;
 import org.thymeleaf.web.servlet.JakartaServletWebApplication;
 
+import ru.company.production.dto.OrderGanttView;
 import ru.company.production.entity.Customer;
 import ru.company.production.entity.CustomerOrder;
 import ru.company.production.entity.CustomerOrderItemStatus;
 import ru.company.production.entity.CustomerOrderStatus;
 import ru.company.production.entity.CustomerOrderType;
 import ru.company.production.entity.MeasurementUnit;
+import ru.company.production.entity.Operation;
+import ru.company.production.entity.OperationName;
+import ru.company.production.entity.OrderScheduleRow;
+import ru.company.production.entity.OrganizationUnit;
 import ru.company.production.entity.ProductionItemStatus;
 import ru.company.production.entity.ProductionOrder;
 import ru.company.production.entity.ProductionOrderStatus;
 import ru.company.production.entity.ProductType;
+import ru.company.production.entity.ScheduleRowStatus;
 import ru.company.production.entity.ZnpKind;
 import ru.company.production.repository.CustomerOrderItemView;
 import ru.company.production.repository.ProductionOrderItemView;
+
+import java.time.LocalDateTime;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -112,6 +120,134 @@ class OrderPassportMarkupTest {
 
         assertFalse(html.contains("Наименование изделия</th>"),
                 "позиции заказа всё ещё выводятся широкой таблицей");
+    }
+
+    @Test
+    @DisplayName("карточка заказа: диаграмма Ганта хода выполнения")
+    void customerOrderShowsGanttOfPlan() {
+
+        CustomerOrder order = new CustomerOrder();
+
+        order.setNumber("ЗП-2026-014");
+        order.setCustomer(customer("ООО «Заказчик»"));
+        order.setOrderDate(LocalDate.of(2026, 3, 2));
+        order.setDueDate(LocalDate.of(2026, 6, 30));
+        order.setStatus(CustomerOrderStatus.IN_WORK);
+        order.setOrderType(CustomerOrderType.PRODUCTION);
+
+        Map<Integer, String> serials = new LinkedHashMap<>();
+        serials.put(1, "121200022");
+
+        Map<String, Object> variables = customerVariables(
+                order,
+                List.of(
+                        customerItem(
+                                1,
+                                1212,
+                                "ДУУ2М-100",
+                                new BigDecimal("10"),
+                                new BigDecimal("4"),
+                                CustomerOrderItemStatus.IN_WORK,
+                                "Датчик давления"
+                        )
+                ),
+                serials
+        );
+
+        variables.put("gantt", OrderGanttView.of(
+                List.of(
+                        planRow(
+                                "Монтаж датчика",
+                                LocalDate.of(2026, 6, 10),
+                                null,
+                                new BigDecimal("4")
+                        ),
+                        planRow(
+                                "Приёмка ОТК",
+                                LocalDate.of(2026, 6, 12),
+                                LocalDate.of(2026, 6, 12),
+                                new BigDecimal("2")
+                        )
+                ),
+                Map.of(1, 10),
+                LocalDate.of(2026, 6, 11)
+        ));
+
+        String html = render("dispatcher/order/view", variables);
+
+        assertTrue(html.contains("order-gantt"),
+                "диаграмма Ганта не отрисована: " + html);
+
+        assertTrue(html.contains("Ход выполнения заказа"),
+                "заголовок диаграммы не показан");
+
+        assertTrue(html.contains("Выполнено 1 из 2 операций"),
+                "прогресс выполнения не показан");
+
+        assertTrue(html.contains("Монтаж датчика"),
+                "операция не попала на диаграмму");
+
+        assertTrue(html.contains("Приёмка ОТК"),
+                "проведённая операция не попала на диаграмму");
+
+        assertTrue(html.contains("Поз. 1 · экз. 1/10"),
+                "подпись экземпляра позиции не показана");
+
+        assertTrue(html.contains("gantt-bar is-done"),
+                "проведённая работа не помечена как выполненная");
+
+        assertTrue(html.contains("gantt-bar is-overdue"),
+                "просроченная работа не помечена как просроченная");
+
+        assertTrue(html.contains("is-today"),
+                "текущий день не выделен на шкале");
+    }
+
+    @Test
+    @DisplayName("карточка заказа: кнопка «Взять в работу» гаснет у поставленного в план")
+    void planButtonDisabledForPlannedOrder() {
+
+        CustomerOrder order = new CustomerOrder();
+
+        order.setNumber("ЗП-2026-014");
+        order.setCustomer(customer("ООО «Заказчик»"));
+        order.setOrderDate(LocalDate.of(2026, 3, 2));
+        order.setDueDate(LocalDate.of(2026, 6, 30));
+        order.setStatus(CustomerOrderStatus.IN_WORK);
+        order.setOrderType(CustomerOrderType.PRODUCTION);
+
+        Map<String, Object> variables = customerVariables(
+                order,
+                List.of(
+                        customerItem(
+                                1,
+                                1212,
+                                "ДУУ2М-100",
+                                new BigDecimal("10"),
+                                new BigDecimal("4"),
+                                CustomerOrderItemStatus.IN_WORK,
+                                "Датчик давления"
+                        )
+                ),
+                new LinkedHashMap<>()
+        );
+
+        variables.put("planButtonDisabled", true);
+        variables.put("planButtonHint", "Заказ уже поставлен в план");
+
+        String html = render("dispatcher/order/view", variables);
+
+        assertTrue(html.contains("Взять в работу"),
+                "кнопка переименована не была: " + html);
+
+        assertTrue(html.contains("disabled"),
+                "кнопка не заблокирована у поставленного в план заказа");
+
+        assertTrue(html.contains("Заказ уже поставлен в план"),
+                "причина блокировки не показана");
+
+        assertFalse(html.contains(">Планировать заказ<"),
+                "старая подпись кнопки осталась");
     }
 
     @Test
@@ -365,6 +501,47 @@ class OrderPassportMarkupTest {
                 return znpNumber;
             }
         };
+    }
+
+    /** Строка плана заказа для диаграммы Ганта. */
+    private static OrderScheduleRow planRow(
+            String operationName,
+            LocalDate plannedDate,
+            LocalDate completedDate,
+            BigDecimal laborHours
+    ) {
+        OperationName name = new OperationName();
+
+        name.setId(1L);
+        name.setName(operationName);
+
+        Operation operation = new Operation();
+
+        operation.setId(1L);
+        operation.setOperationName(name);
+
+        OrganizationUnit unit = new OrganizationUnit();
+
+        unit.setId(1L);
+        unit.setName("Цех №1");
+
+        OrderScheduleRow row = new OrderScheduleRow();
+
+        row.setId(1L);
+        row.setItemPosition(1);
+        row.setInstanceIndex(0);
+        row.setOperation(operation);
+        row.setOrganizationUnit(unit);
+        row.setSeq(1);
+        row.setPlannedDate(plannedDate);
+        row.setLaborHours(laborHours);
+        row.setStatus(ScheduleRowStatus.CONFIRMED);
+
+        if (completedDate != null) {
+            row.setCompletedAt(completedDate.atTime(16, 0));
+        }
+
+        return row;
     }
 
     // ------------------------------------------------------------------

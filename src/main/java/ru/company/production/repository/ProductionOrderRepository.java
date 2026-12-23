@@ -709,4 +709,23 @@ public interface ProductionOrderRepository
     List<ProductionOrder> findGroupDeviceOrdersInWork(
             @Param("status") ProductionOrderStatus status
     );
+
+    /**
+     * Сколько незакрытых заказов производства (ЗП или ЗНП) назначено
+     * на маршрут.
+     *
+     * Отменённые заказы не считаются: они маршрут не используют.
+     * Завершённые (DONE) и частично выполненные — считаются:
+     * изменение состава маршрута сделало бы историю заказа
+     * несоответствующей тому, что по нему реально выпускалось.
+     */
+    @Query("""
+            select count(ord)
+            from ProductionOrder ord
+            where ord.techProcess.id = :techProcessId
+              and ord.status <> ru.company.production.entity.ProductionOrderStatus.CANCELLED
+            """)
+    long countLiveUsageByTechProcess(
+            @Param("techProcessId") Long techProcessId
+    );
 }

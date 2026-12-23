@@ -48,6 +48,7 @@ class ProductionOrderServiceStatusTransitionsTest {
     @Mock private SerialIssueService serialIssueService;
     @Mock private SerialMovementJournalService journal;
     @Mock private OrderSchedulingService orderSchedulingService;
+    @Mock private ZnpKittingGroupMatcher kittingGroupMatcher;
 
     private ProductionOrderService service;
 
@@ -76,7 +77,8 @@ class ProductionOrderServiceStatusTransitionsTest {
                 serialKittingService,
                 serialIssueService,
                 journal,
-                serialProductionOrderRepository
+                serialProductionOrderRepository,
+                kittingGroupMatcher
         );
     }
 
@@ -217,8 +219,10 @@ class ProductionOrderServiceStatusTransitionsTest {
                     .thenReturn(List.of());
             when(serialKittingService.findAttachedSerials(2L))
                     .thenReturn(List.of(sensorSerial));
-            when(techProcessOperationRepository.findBasicProcessKittingByClassifier(
-                    eq(1081L), anyList()))
+            when(kittingGroupMatcher.routeOf(1081L))
+                    .thenReturn(createRoute(21L));
+            when(techProcessOperationRepository.findKittingByProcess(
+                    eq(21L), anyList()))
                     .thenReturn(List.of(
                             createKittingNode(500L, 1),
                             createKittingNode(501L, 2)
@@ -266,8 +270,10 @@ class ProductionOrderServiceStatusTransitionsTest {
              * Две группы маршрута, в каждой — по операции, и обе
              * закрыты: номер ЗНП есть у каждой группы.
              */
-            when(techProcessOperationRepository.findBasicProcessKittingByClassifier(
-                    eq(1081L), anyList()))
+            when(kittingGroupMatcher.routeOf(1081L))
+                    .thenReturn(createRoute(21L));
+            when(techProcessOperationRepository.findKittingByProcess(
+                    eq(21L), anyList()))
                     .thenReturn(List.of(
                             createKittingNode(500L, 1),
                             createKittingNode(501L, 2)
@@ -717,6 +723,15 @@ class ProductionOrderServiceStatusTransitionsTest {
         serial.setProductClassifier(classifier);
 
         return serial;
+    }
+
+    /** Маршрут изделия, по которому идут группы и операции комплектования. */
+    private TechProcess createRoute(Long id) {
+
+        TechProcess route = new TechProcess();
+        route.setId(id);
+
+        return route;
     }
 
     /** Узел базового маршрута: комплектовочная операция изделия. */

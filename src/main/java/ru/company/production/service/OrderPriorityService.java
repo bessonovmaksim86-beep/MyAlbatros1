@@ -52,6 +52,32 @@ public class OrderPriorityService {
         return orderPriorityRepository.findByActiveTrueOrderByIdAsc();
     }
 
+    /**
+     * Приоритеты для выбора в календарном плане: действующие плюс
+     * текущий приоритет заказа, даже если он уже в архиве.
+     *
+     * Архивное правило из списка не исчезает, пока заказ на него
+     * ссылается: иначе в форме предпросмотра нечем было бы показать,
+     * по каким правилам заказ считался раньше.
+     */
+    @Transactional(readOnly = true)
+    public List<OrderPriority> findForSelection(Long currentPriorityId) {
+        List<OrderPriority> result = new ArrayList<>(
+                orderPriorityRepository.findByActiveTrueOrderByIdAsc()
+        );
+
+        if (currentPriorityId == null
+                || result.stream().anyMatch(priority ->
+                        currentPriorityId.equals(priority.getId()))) {
+            return result;
+        }
+
+        orderPriorityRepository.findById(currentPriorityId)
+                .ifPresent(result::add);
+
+        return result;
+    }
+
     @Transactional(readOnly = true)
     public long countActive() {
         return orderPriorityRepository.findByActiveTrueOrderByIdAsc().size();

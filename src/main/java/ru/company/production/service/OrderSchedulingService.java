@@ -127,7 +127,20 @@ public class OrderSchedulingService {
      */
     @Transactional(readOnly = true)
     public ScheduleResult preview(Long orderId) {
-        return calculate(orderId);
+        return preview(orderId, null);
+    }
+
+    /**
+     * Предварительный график с расчётом по выбранному приоритету.
+     *
+     * Приоритет из формы предпросмотра не меняет заказ: диспетчер
+     * сначала смотрит даты и только подтверждением плана фиксирует
+     * выбранное правило. {@code priorityId == null} — расчёт по
+     * текущему приоритету заказа.
+     */
+    @Transactional(readOnly = true)
+    public ScheduleResult preview(Long orderId, Long priorityId) {
+        return calculate(orderId, priorityId);
     }
 
     /**
@@ -147,7 +160,19 @@ public class OrderSchedulingService {
      */
     @Transactional
     public ScheduleResult confirm(Long orderId) {
-        ScheduleResult result = calculate(orderId);
+        return confirm(orderId, null);
+    }
+
+    /**
+     * Подтверждение плана с выбранным в предпросмотре приоритетом.
+     *
+     * Приоритет фиксируется вместе с планом: иначе диспетчер считал бы
+     * график по одному правилу, а в заказ попал бы план по другому.
+     * {@code priorityId == null} — оставить текущий приоритет заказа.
+     */
+    @Transactional
+    public ScheduleResult confirm(Long orderId, Long priorityId) {
+        ScheduleResult result = calculate(orderId, priorityId);
 
         /*
          * План вносится только целиком: одна операция без закреплённого
@@ -160,6 +185,21 @@ public class OrderSchedulingService {
             throw new IllegalStateException(result.unassignedHint());
         }
 
+        CustomerOrder order = customerOrderRepository
+                .findById(orderId)
+                .orElseThrow(() -> new EntityNotFoundException(
+                        "Заказ покупателя не найден"
+                ));
+
+        OrderPriority chosen = resolvePriority(order, priorityId);
+
+        if (chosen != null
+                && (order.getPriority() == null
+                    || !chosen.getId().equals(order.getPriority().getId()))) {
+            order.setPriority(chosen);
+            customerOrderRepository.save(order);
+        }
+
         scheduleRowRepository.deleteByOrderIdAndStatus(
                 orderId,
                 ScheduleRowStatus.DRAFT
@@ -168,9 +208,6 @@ public class OrderSchedulingService {
                 orderId,
                 ScheduleRowStatus.CONFIRMED
         );
-
-        CustomerOrder order =
-                customerOrderRepository.getReferenceById(orderId);
 
         for (PlannedRow row : result.plannedRows()) {
             scheduleRowRepository.save(row.toEntity(order));
@@ -491,6 +528,41 @@ public class OrderSchedulingService {
     }
 
     /*
+     * Приоритет расчёта заказа покупателя с учётом выбора в
+     * предпросмотре календарного плана.
+     *
+     * Пустой идентификатор — текущий приоритет заказа. Выбранный
+     * приоритет обязан быть действующим: архивное правило не должно
+     * попадать в расчёт только потому, что его помнят по старому
+     * заказу. Текущий приоритет заказа проверок не проходит — заказ
+     * с архивным правилом всё равно обязан пересчитываться и
+     * закрываться.
+     */
+    private OrderPriority resolvePriority(
+            CustomerOrder order,
+            Long priorityId
+    ) {
+        OrderPriority current = order.getPriority();
+
+        if (priorityId == null
+                || (current != null
+                    && priorityId.equals(current.getId()))) {
+            return current;
+        }
+
+        OrderPriority chosen = orderPriorityService.get(priorityId);
+
+        if (!chosen.isActive()) {
+            throw new IllegalStateException(
+                    "Приоритет «" + chosen.getName()
+                            + "» снят с использования, выберите другой"
+            );
+        }
+
+        return chosen;
+    }
+
+    /*
      * Приоритет расчёта заказа на производство.
      *
      * Форма группового ЗНП приоритет не спрашивает, поэтому порядок
@@ -593,6 +665,7 @@ public class OrderSchedulingService {
 
         return new ScheduleResult(
                 order.getNumber(),
+                priority.getId(),
                 priority.getName(),
                 planned.isEmpty() ? LocalDate.now() : planned.get(0).plannedDate,
                 order.getDueDate(),
@@ -634,14 +707,14 @@ public class OrderSchedulingService {
      * Основной расчёт. Ничего не пишет: confirm забирает plannedRows
      * и сохраняет их сам.
      */
-    private ScheduleResult calculate(Long orderId) {
+    private ScheduleResult calculate(Long orderId, Long priorityId) {
         CustomerOrder order = customerOrderRepository
                 .findFullById(orderId)
                 .orElseThrow(() -> new EntityNotFoundException(
                         "Заказ покупателя не найден"
                 ));
 
-        OrderPriority priority = order.getPriority();
+        OrderPriority priority = resolvePriority(order, priorityId);
 
         if (priority == null) {
             throw new IllegalStateException(
@@ -872,6 +945,7 @@ public class OrderSchedulingService {
 
         return new ScheduleResult(
                 order.getNumber(),
+                priority.getId(),
                 priority.getName(),
                 startDate,
                 order.getDueDate(),
@@ -1842,6 +1916,7 @@ public class OrderSchedulingService {
      */
     public record ScheduleResult(
             String orderNumber,
+            Long priorityId,
             String priorityName,
             LocalDate startDate,
             LocalDate dueDate,
