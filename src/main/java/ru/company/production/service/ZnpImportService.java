@@ -4072,14 +4072,39 @@ public class ZnpImportService {
             Operation operation,
             AppUser author
     ) {
-        String number = znpOrderNumber(node.getOrderNumber());
+        String number = znpOrderNumber(node.getOrderNumber());     
 
-        if (productionOrderRepository.existsByNumber(number)) {
+        if (productionOrderRepository.existsByNumber(number)) {    
             Optional<ProductionOrder> existing =
                     productionOrderRepository.findByNumber(number);
 
             if (existing.isPresent()) {
-                return existing.get();
+                ProductionOrder found = existing.get();
+
+                /*
+                 * Снятый с работы заказ возвращается в работу: удаление
+                 * мягкое (active = false), а строка выгрузки после него
+                 * снова лежит в буфере необработанной. Заводить второй
+                 * заказ с тем же номером нельзя — номер уникален по
+                 * смыслу, поэтому тот же заказ оживает с новой
+                 * привязкой.
+                 */
+                if (!found.isActive()) {
+                    found.setActive(true);
+                    found.setStatus(ProductionOrderStatus.NEW);
+                    found.setParentProductionOrder(parent);
+                    found.setCustomerOrder(customerOrder);
+                    found.setProductionOperation(operation);
+                    found.setDueDate(parent != null
+                            ? parent.getDueDate()
+                            : customerOrder.getDueDate());
+                    found.setNote("Занесён из выгрузки 1С, партия "
+                            + node.getBatchKey());
+
+                    return productionOrderRepository.save(found);
+                }
+
+                return found;
             }
         }
 

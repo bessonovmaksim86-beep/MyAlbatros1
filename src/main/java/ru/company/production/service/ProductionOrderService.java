@@ -25,6 +25,8 @@ import ru.company.production.entity.SerialProductionOrder;
 import ru.company.production.entity.TechProcess;
 import ru.company.production.entity.TechProcessKittingGroup;
 import ru.company.production.entity.TechProcessOperation;
+import ru.company.production.entity.ZnpImportRow;
+import ru.company.production.entity.ZnpImportStatus;
 import ru.company.production.entity.ZnpKind;
 import ru.company.production.repository.ClassifierRouteOptionView;
 import ru.company.production.repository.CustomerOrderRepository;
@@ -40,6 +42,7 @@ import ru.company.production.repository.TechProcessClassifierRepository;
 import ru.company.production.repository.TechProcessKittingGroupRepository;
 import ru.company.production.repository.TechProcessRepository;
 import ru.company.production.repository.TechProcessOperationRepository;
+import ru.company.production.repository.ZnpImportRowRepository;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -146,6 +149,13 @@ public class ProductionOrderService {
      */
     private final SerialProductionOrderRepository
             serialProductionOrderRepository;
+
+    /*
+     * Строки буфера импорта ЗНП: удаление заказа возвращает свою
+     * строку выгрузки в очередь необработанных, чтобы диспетчер мог
+     * привязать заказ заново.
+     */
+    private final ZnpImportRowRepository znpImportRowRepository;
 
     /*
      * Выбор маршрута изделия и чтение его групп и операций. Нужен,
@@ -1528,12 +1538,33 @@ public class ProductionOrderService {
                     ) > 0;
         }
 
-        Long operationId = order.getProductionOperation() == null
-                ? null
-                : order.getProductionOperation().getId();
+        /*
+         * Заказ на комплектование закрывает группу операций ЦЕЛИКОМ: в
+         * маршруте на одну группу может стоять несколько комплектовочных
+         * операций, и склад видит работу по каждой из них (см.
+         * WarehouseKittingService). Поэтому перечень операций берётся из
+         * связи «серийник + операция → заказ» — она и есть фактическая
+         * привязка ЗНП к комплектованию, — а не из одного поля
+         * production_operation_id: у заказа из выгрузки 1С оно может быть
+         * пустым, и требование плана по нему оставило бы заказ
+         * неспланированным навсегда.
+         */
+        List<Long> operationIds = order.getId() == null
+                ? List.of()
+                : serialProductionOrderRepository
+                        .findOperationIdsByProductionOrderId(order.getId());
 
-        if (operationId == null) {
-            return true;
+        if (operationIds.isEmpty()) {
+
+            Long operationId = order.getProductionOperation() == null
+                    ? null
+                    : order.getProductionOperation().getId();
+
+            if (operationId == null) {
+                return true;
+            }
+
+            operationIds = List.of(operationId);
         }
 
         Long customerOrderId = order.getCustomerOrder() == null
@@ -1544,11 +1575,18 @@ public class ProductionOrderService {
             return false;
         }
 
-        return orderScheduleRowRepository.countConfirmedByOrderAndOperation(
-                customerOrderId,
-                operationId,
-                ScheduleRowStatus.CONFIRMED
-        ) > 0;
+        for (Long operationId : operationIds) {
+
+            if (orderScheduleRowRepository.countConfirmedByOrderAndOperation(
+                    customerOrderId,
+                    operationId,
+                    ScheduleRowStatus.CONFIRMED
+            ) == 0) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -2192,7 +2230,100 @@ public class ProductionOrderService {
 
         fresh.setActive(false);
 
-        return productionOrderRepository.save(fresh);
+        ProductionOrder removed = productionOrderRepository.save(fresh);
+
+        /*
+         * Строка выгрузки 1С возвращается в очередь необработанных:
+         * удаление заказа не должно терять выгрузку, из которой он
+         * появился, — диспетчер увидит строку в буфере и привяжет
+         * заказ заново.
+         */
+        returnImportRowToBuffer(id);
+
+        return removed;
+    }
+
+    /**
+     * Удаление заказа вместе со всем поддеревом входящих ЗНП.
+     *
+     * Принцип тот же, что у взятия в работу: отметка вышестоящего
+     * заказа означает действие для всего поддерева. Удаление идёт
+     * снизу вверх — {@link #delete(Long, AppUser)} отказывает заказу
+     * с активными входящими, — а строки выгрузки каждого снятого
+     * заказа возвращаются в буфер.
+     *
+     * @return снятые заказы в порядке удаления (потомки раньше
+     *         родителя)
+     */
+    @Transactional
+    public List<ProductionOrder> deleteSubtree(Long id, AppUser actor) {
+
+        ProductionOrder order = requireActiveOrder(id);
+
+        List<ProductionOrder> subtree = new ArrayList<>();
+        collectActiveSubtree(order, subtree, new HashSet<>());
+
+        List<ProductionOrder> removed = new ArrayList<>();
+
+        for (int index = subtree.size() - 1; index >= 0; index--) {
+
+            ProductionOrder node = subtree.get(index);
+
+            removed.add(delete(node.getId(), actor));
+        }
+
+        return removed;
+    }
+
+    /**
+     * Заказ и все активные входящие в него ЗНП — родитель первым.
+     *
+     * Обход в глубину с защитой от цикла: колонка родителя формально
+     * допускает кольцо (CHECK не выражает рекурсию, см. V21), и
+     * зациклиться на нём значит уйти в бесконечный обход.
+     */
+    private void collectActiveSubtree(
+            ProductionOrder node,
+            List<ProductionOrder> collected,
+            Set<Long> visited
+    ) {
+        if (node.getId() == null || !visited.add(node.getId())) {
+            return;
+        }
+
+        collected.add(node);
+
+        for (ProductionOrder child
+                : productionOrderRepository.findActiveChildren(node.getId())) {
+            collectActiveSubtree(child, collected, visited);
+        }
+    }
+
+    /**
+     * Возвращает строку выгрузки заказа в очередь необработанных.
+     *
+     * Связь с заказом снимается, статус становится «Необработанная»:
+     * строка снова видна в буфере импорта ЗНП, а заказ можно привязать
+     * заново. Заказ, заведённый вручную, строки выгрузки не имеет —
+     * возвращать нечего.
+     */
+    private void returnImportRowToBuffer(Long orderId) {
+
+        List<ZnpImportRow> rows = znpImportRowRepository
+                .findByProductionOrderIdIn(List.of(orderId));
+
+        if (rows.isEmpty()) {
+            return;
+        }
+
+        for (ZnpImportRow row : rows) {
+            row.setProductionOrder(null);
+            row.setStatus(ZnpImportStatus.PENDING);
+            row.setProcessedAt(null);
+            row.setNote(null);
+        }
+
+        znpImportRowRepository.saveAll(rows);
     }
 
     /**

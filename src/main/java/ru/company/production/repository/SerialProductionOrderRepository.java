@@ -119,6 +119,32 @@ public interface SerialProductionOrderRepository
     );
 
     /**
+     * Операции, которые заказ закрывает на складе.
+     *
+     * Связь «серийник + операция → заказ» — единственный источник
+     * истины о том, ЧЕМ заказ комплектует: склад видит работу именно
+     * по ней (см. WarehouseKittingService). Нужен проверке
+     * планирования при взятии в работу: у заказа на комплектование
+     * поле {@code production_operation_id} может быть пустым — заказ
+     * заведён из выгрузки 1С и закрывает группу операций целиком, — и
+     * требование плана по одному полю оставило бы заказ неспланированным
+     * навсегда, заблокировав взятие в работу родителя.
+     *
+     * Скалярный перечень идентификаторов, а не сущности связи:
+     * проверка идёт по идентификаторам операции в графике.
+     */
+    @Query("""
+            select distinct link.operation.id
+            from SerialProductionOrder link
+            where link.productionOrder.id = :productionOrderId
+              and link.operation.id is not null
+            order by link.operation.id
+            """)
+    List<Long> findOperationIdsByProductionOrderId(
+            @Param("productionOrderId") Long productionOrderId
+    );
+
+    /**
      * Внесённые ячейки набора заказов — номера для подписи работ.
      *
      * Нужен «Мои операции» в групповом режиме: там работу подписывает

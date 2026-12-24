@@ -1653,6 +1653,89 @@ public class DispatcherController {
     }
 
     /**
+     * Удаление отмеченных в списке заказов.
+     *
+     * Принцип тот же, что у взятия в работу: отметка вышестоящего
+     * узла означает действие для всего поддерева. Сервис удаляет
+     * заказы снизу вверх, а строки выгрузки 1С каждого удалённого
+     * заказа возвращаются в буфер необработанными.
+     */
+    @PostMapping("/production-order/delete-selected")
+    public String deleteSelectedProduction(
+            @RequestParam(name = "selected", required = false)
+            List<Long> selected,
+            Authentication authentication,
+            RedirectAttributes redirectAttributes
+    ) {
+        if (selected == null || selected.isEmpty()) {
+            redirectAttributes.addFlashAttribute(
+                    "errorMessage",
+                    "Не отмечено ни одного заказа для удаления"
+            );
+
+            return "redirect:/dispatcher/production-order";
+        }
+
+        AppUser actor = authentication == null
+                ? null
+                : userRepository.findByUsernameIgnoreCase(
+                        authentication.getName()
+                ).orElse(null);
+
+        int deleted = 0;
+        List<String> errors = new ArrayList<>();
+
+        for (Long id : selected) {
+
+            if (id == null) {
+                continue;
+            }
+
+            boolean active = productionOrderRepository.findById(id)
+                    .map(ProductionOrder::isActive)
+                    .orElse(false);
+
+            /*
+             * Отмеченный родитель удаляет и вложенные заказы: если
+             * диспетчер отметил и его, и ребёнка, ребёнок уже снят
+             * вместе с родителем — повторно его удалять нечего.
+             */
+            if (!active) {
+                continue;
+            }
+
+            try {
+                deleted += productionOrderService
+                        .deleteSubtree(id, actor)
+                        .size();
+            } catch (
+                    EntityNotFoundException
+                    | IllegalArgumentException
+                    | IllegalStateException exception
+            ) {
+                errors.add(exception.getMessage());
+            }
+        }
+
+        if (deleted > 0) {
+            redirectAttributes.addFlashAttribute(
+                    "successMessage",
+                    "Удалено заказов: " + deleted
+                            + ". Строки выгрузки возвращены в буфер"
+            );
+        }
+
+        if (!errors.isEmpty()) {
+            redirectAttributes.addFlashAttribute(
+                    "errorMessage",
+                    String.join("; ", errors)
+            );
+        }
+
+        return "redirect:/dispatcher/production-order";
+    }
+
+    /**
      * Выполнение заказа на производство.
      */
     @PostMapping("/production-order/{id}/complete")

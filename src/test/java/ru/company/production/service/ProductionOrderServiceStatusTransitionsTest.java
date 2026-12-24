@@ -48,6 +48,7 @@ class ProductionOrderServiceStatusTransitionsTest {
     @Mock private SerialIssueService serialIssueService;
     @Mock private SerialMovementJournalService journal;
     @Mock private OrderSchedulingService orderSchedulingService;
+    @Mock private ZnpImportRowRepository znpImportRowRepository;
     @Mock private ZnpKittingGroupMatcher kittingGroupMatcher;
 
     private ProductionOrderService service;
@@ -78,6 +79,7 @@ class ProductionOrderServiceStatusTransitionsTest {
                 serialIssueService,
                 journal,
                 serialProductionOrderRepository,
+                znpImportRowRepository,
                 kittingGroupMatcher
         );
     }

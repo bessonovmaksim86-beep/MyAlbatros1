@@ -766,11 +766,13 @@ public class AdminDataCleanupService {
         /*
          * Связи сборки и строки выгрузки 1С отвязываются от заказов:
          * их ключи на заказ стоят с RESTRICT (V104, V100), а сами
-         * записи переживают удаляемый заказ.
+         * записи переживают удаляемый заказ. Строки выгрузки при этом
+         * возвращаются в очередь необработанных — удалённый ЗНП снова
+         * виден диспетчеру в буфере импорта.
          */
         itemLinkRepository.detachProductionOrders(orderIds);
 
-        importRowRepository.detachProductionOrders(orderIds);
+        importRowRepository.returnToPending(orderIds);
 
         orderIds.forEach(
                 cellInstrumentBindingRepository::deleteByProductionOrderId);
@@ -940,7 +942,13 @@ public class AdminDataCleanupService {
 
             itemLinkRepository.detachProductionOrders(orderIds);
 
-            importRowRepository.detachProductionOrders(orderIds);
+            /*
+             * Строки выгрузки удалённых заказов возвращаются в очередь
+             * необработанных: заказ покупателя снимает с работы весь
+             * список ЗНП, и диспетчер обязан увидеть их снова в буфере
+             * импорта, а не потерять вместе с заказом.
+             */
+            importRowRepository.returnToPending(orderIds);
 
             /*
              * Все строки маршрута входящих заказов удаляются: ключ

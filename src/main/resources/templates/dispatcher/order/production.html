@@ -443,8 +443,7 @@
                         -->
                         <form method="post"
                               id="planSelectedForm"
-                              th:action="@{/dispatcher/production-order/plan-selected}"
-                              onsubmit="return confirm('Взять отмеченные заказы в работу? Входящие в отмеченные ЗНП также будут переведены в работу.');">
+                              th:action="@{/dispatcher/production-order/plan-selected}">
 
                             <input th:if="${_csrf != null}"
                                    type="hidden"
@@ -456,6 +455,30 @@
                                     id="planSelectedBtn"
                                     disabled>
                                 Взять выбранные в работу
+                            </button>
+                        </form>
+
+                        <!--
+                            Удаление отмеченных заказов. Принцип тот же,
+                            что у взятия в работу: отметка вышестоящего
+                            ЗНП означает действие для всего поддерева.
+                            Удалённый заказ возвращает свою строку
+                            выгрузки 1С в буфер необработанных.
+                        -->
+                        <form method="post"
+                              id="deleteSelectedForm"
+                              th:action="@{/dispatcher/production-order/delete-selected}">
+
+                            <input th:if="${_csrf != null}"
+                                   type="hidden"
+                                   th:name="${_csrf.parameterName}"
+                                   th:value="${_csrf.token}">
+
+                            <button type="submit"
+                                    class="btn danger compact"
+                                    id="deleteSelectedBtn"
+                                    disabled>
+                                Удалить выбранное
                             </button>
                         </form>
 
@@ -502,7 +525,7 @@
                                 <th>Срок</th>
                                 <th>Статус</th>
                                 <th>Действия</th>
-                                <th class="col-check">В работу</th>
+                                <th class="col-check">Отметка</th>
                             </tr>
                             </thead>
 
@@ -716,10 +739,19 @@
                                 <td class="col-check">
 
                                     <!--
-                                        Отметка заказа для взятия в работу.
+                                        Отметка заказа для действия в
+                                        списке: взять в работу или удалить.
                                         Отметка вышестоящего ЗНП отмечает
                                         и всех входящих в него (каскад в
                                         production-tree.js).
+
+                                        Отметка закрытого заказа
+                                        запрещена: его нельзя ни взять в
+                                        работу, ни удалить. Заказ с
+                                        незаполненными ЗНП удалить можно,
+                                        поэтому отметка активна, а
+                                        data-plan-allowed говорит кнопке
+                                        «Взять в работу», брать ли его.
                                     -->
                                     <input th:unless="${node['customer']}"
                                            type="checkbox"
@@ -727,9 +759,13 @@
                                            name="selected"
                                            form="planSelectedForm"
                                            th:value="${node['id']}"
-                                           th:attr="data-node=${node['id']}"
-                                           th:disabled="${!node['planAllowed']}"
-                                           th:title="${node['planBlockReason']}">
+                                           th:attr="data-node=${node['id']},
+                                                    data-plan-allowed=${node['planAllowed']}"
+                                           th:disabled="${node['statusCode'] == 'DONE'
+                                               or node['statusCode'] == 'CANCELLED'}"
+                                           th:title="${node['planAllowed']
+                                               ? 'Отметить заказ'
+                                               : node['planBlockReason']}">
 
                                 </td>
 

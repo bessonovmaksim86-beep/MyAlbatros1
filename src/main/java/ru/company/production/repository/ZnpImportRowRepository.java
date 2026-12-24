@@ -136,4 +136,27 @@ public interface ZnpImportRowRepository extends JpaRepository<ZnpImportRow, Long
     int detachProductionOrders(
             @Param("orderIds") Collection<Long> orderIds
     );
+
+    /**
+     * Возвращает строки выгрузки удалённых заказов в очередь
+     * необработанных.
+     *
+     * Жёсткое удаление заказа (очистка данных) снимает связь строки с
+     * заказом, но строка обязана снова стать доступной диспетчеру:
+     * статус — «Необработанная», отметки обработки очищены. Иначе
+     * выгрузка, из которой заказ появился, навсегда выпала бы из
+     * буфера, и привязать заказ заново было бы нечем.
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("""
+            update ZnpImportRow row
+            set row.productionOrder = null,
+                row.status = ru.company.production.entity.ZnpImportStatus.PENDING,
+                row.processedAt = null,
+                row.note = null
+            where row.productionOrder.id in :orderIds
+            """)
+    int returnToPending(
+            @Param("orderIds") Collection<Long> orderIds
+    );
 }

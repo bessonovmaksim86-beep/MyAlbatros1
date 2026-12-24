@@ -148,20 +148,37 @@
         });
     }
 
-    function updatePlanButton() {
+    function isPlanAllowed(checkbox) {
+        return checkbox.getAttribute('data-plan-allowed') === 'true';
+    }
 
-        const button = document.getElementById('planSelectedBtn');
-
-        if (!button) {
-            return;
-        }
-
-        const anyChecked = Array.prototype.some.call(
+    function checkedBoxes() {
+        return Array.prototype.filter.call(
             document.querySelectorAll('.order-check'),
             (checkbox) => checkbox.checked && !checkbox.disabled
         );
+    }
 
-        button.disabled = !anyChecked;
+    /*
+     * Две кнопки над списком делят одну отметку, но условия у них
+     * разные: в работу берут только разрешённые заказы, а удалить
+     * можно любой незакрытый — в том числе с незаполненными ЗНП.
+     */
+    function updateSelectionButtons() {
+
+        const checked = checkedBoxes();
+
+        const planButton = document.getElementById('planSelectedBtn');
+
+        if (planButton) {
+            planButton.disabled = !checked.some(isPlanAllowed);
+        }
+
+        const deleteButton = document.getElementById('deleteSelectedBtn');
+
+        if (deleteButton) {
+            deleteButton.disabled = checked.length === 0;
+        }
     }
 
     function init() {
@@ -203,9 +220,9 @@
         }
 
         /*
-         * Отметки «В работу»: отметка вышестоящего ЗНП переносится на
-         * всю его ветку. Слушатель один на документ — чекбоксов может
-         * быть сотня, и отдельный обработчик на каждый лишний.
+         * Отметка заказа: переносится на всю ветку. Слушатель один на
+         * документ — чекбоксов может быть сотня, и отдельный
+         * обработчик на каждый лишний.
          */
         document.addEventListener('change', (event) => {
 
@@ -216,10 +233,62 @@
             }
 
             cascadeCheck(rows, checkbox);
-            updatePlanButton();
+            updateSelectionButtons();
         });
 
-        updatePlanButton();
+        updateSelectionButtons();
+
+        /*
+         * Взятие в работу: заказ с незаполненными ЗНП отметить можно
+         * (его можно удалить), но взять — нельзя. Перед отправкой
+         * снимаем такие галочки, иначе сервис вернёт по ним ошибку.
+         */
+        const planForm = document.getElementById('planSelectedForm');
+
+        if (planForm) {
+            planForm.addEventListener('submit', (event) => {
+
+                let any = false;
+
+                checkedBoxes().forEach((checkbox) => {
+                    if (isPlanAllowed(checkbox)) {
+                        any = true;
+                    } else {
+                        checkbox.checked = false;
+                    }
+                });
+
+                if (!any) {
+                    event.preventDefault();
+                    return;
+                }
+
+                if (!confirm('Взять отмеченные заказы в работу? Входящие в отмеченные ЗНП также будут переведены в работу.')) {
+                    event.preventDefault();
+                }
+            });
+        }
+
+        /*
+         * Удаление отмеченного: вышестоящий ЗНП уносит поддерево, а
+         * строки выгрузки удалённых заказов возвращаются в буфер.
+         */
+        const deleteForm = document.getElementById('deleteSelectedForm');
+
+        if (deleteForm) {
+            deleteForm.addEventListener('submit', (event) => {
+
+                const count = checkedBoxes().length;
+
+                if (!confirm(
+                    'Удалить отмеченные заказы (' + count + ')? '
+                    + 'Входящие в отмеченные ЗНП также будут удалены, '
+                    + 'а их строки выгрузки вернутся в буфер необработанных.'
+                )) {
+                    event.preventDefault();
+                }
+            });
+        }
 
         /*
          * Стрелки в строках: делегирование на таблицу, а не слушатель
