@@ -49,7 +49,8 @@ import java.util.Locale;
         WarehouseDeviceZnpAcceptanceController.class,
         WarehouseSgpTransferController.class,
         WarehouseSgpStockController.class,
-        WarehouseSgpIssueController.class
+        WarehouseSgpIssueController.class,
+        WarehouseInventoryController.class
 })
 @RequiredArgsConstructor
 public class WarehouseViewAdvice {

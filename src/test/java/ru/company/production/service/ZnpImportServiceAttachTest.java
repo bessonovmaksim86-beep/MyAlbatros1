@@ -15,6 +15,7 @@ import ru.company.production.entity.CustomerOrder;
 import ru.company.production.entity.CustomerOrderItem;
 import ru.company.production.entity.CustomerOrderStatus;
 import ru.company.production.entity.Operation;
+import ru.company.production.entity.ProductClassifier;
 import ru.company.production.entity.ProductSerial;
 import ru.company.production.entity.ProductType;
 import ru.company.production.entity.ProductionOrder;
@@ -305,6 +306,20 @@ class ZnpImportServiceAttachTest {
                 .when(productionOrderService
                         .findSerialKittingOperations(serial.getId()))
                 .thenReturn(List.of(operations));
+
+        /*
+         * Привязка берёт операции маршрута у матчера групп
+         * (groupRouteOperations): в маршрут входят и операции
+         * групп, включая «Комплектование прибора для системы».
+         */
+        ProductClassifier classifier = new ProductClassifier();
+        classifier.setId(1081L);
+
+        lenient().when(serial.getProductClassifier())
+                .thenReturn(classifier);
+        lenient()
+                .when(kittingGroupMatcher.groupRouteOperations(any()))
+                .thenReturn(List.of(operations));
         when(serialLinkRepository.findCoveredOperationIdsBySerialId(serial.getId()))
                 .thenReturn(java.util.Set.of());
 
@@ -513,6 +528,18 @@ class ZnpImportServiceAttachTest {
                             cells99, solder
                     ));
 
+            ProductClassifier classifier = new ProductClassifier();
+            classifier.setId(1081L);
+
+            lenient().when(serial.getProductClassifier())
+                    .thenReturn(classifier);
+            lenient()
+                    .when(kittingGroupMatcher.groupRouteOperations(any()))
+                    .thenReturn(List.of(
+                            head, cells, element, thermocouple,
+                            cells99, solder
+                    ));
+
             lenient().when(serialLinkRepository
                     .findCoveredOperationIdsBySerialId(serial.getId()))
                     .thenReturn(java.util.Set.of());
@@ -591,6 +618,180 @@ class ZnpImportServiceAttachTest {
         /** Идентификатор операции как Long. */
         private static Long operationId(long id) {
             return id;
+        }
+
+        /**
+         * Кейс ТП-021: у маршрута датчика четыре группы, отметка
+         * «Основной датчик» стоит на второй, «Система» — на первой.
+         *
+         * Заказ системы закрывает группу «Система» операцией
+         * «Комплектование прибора для системы» (KITTING_DEVICE),
+         * заказ датчика — основную группу, комплектующие — оставшиеся
+         * две. Склад видит работу по каждой операции группы: у системы
+         * связь идёт по серийнику системы, у датчика и комплектующих —
+         * по серийнику датчика.
+         */
+        @Test
+        @DisplayName("система получает группу «Система», датчик — основную")
+        void systemGroupGoesToSystemOrder() {
+            ZnpImportRow system = row(1L, "0000009364", BigDecimal.ONE);
+            ZnpImportRow sensor = row(2L, "0000009365", BigDecimal.ONE);
+            ZnpImportRow first = row(3L, "0000009366", BigDecimal.ONE);
+            ZnpImportRow second = row(4L, "0000009367", BigDecimal.ONE);
+
+            system.setProductLabel(
+                    "Измеритель уровня многофункциональный ДУУ4МА");
+            sensor.setProductLabel(
+                    "Датчик уровня ультразвуковой ДУУ2М-12-1");
+            first.setProductLabel("Элемент чувствительный в сборе");
+            second.setProductLabel(
+                    "Элемент чувствительный в сборе "
+                            + "(Сборка законцовки 14мм)");
+
+            sensor.setParentRow(system);
+            first.setParentRow(sensor);
+            second.setParentRow(sensor);
+
+            when(importRowRepository.findById(1L))
+                    .thenReturn(Optional.of(system));
+            when(importRowRepository.findByStatusOrdered(
+                    ZnpImportStatus.PENDING))
+                    .thenReturn(List.of(system, sensor, first, second));
+
+            Operation device = operation(360L);
+            Operation cells21 = operation(144L);
+            Operation material21 = operation(146L);
+            Operation floats = operation(147L);
+            Operation cells20 = operation(143L);
+            Operation material20 = operation(145L);
+            Operation ends = operation(361L);
+
+            ProductClassifier classifier = new ProductClassifier();
+            classifier.setId(1236L);
+
+            lenient().when(serial.getProductClassifier())
+                    .thenReturn(classifier);
+            lenient().when(kittingGroupMatcher.groupRouteOperations(any()))
+                    .thenReturn(List.of(
+                            cells20, cells21, material20, material21,
+                            floats, device, ends
+                    ));
+            lenient().when(serialLinkRepository
+                    .findCoveredOperationIdsBySerialId(any()))
+                    .thenReturn(java.util.Set.of());
+
+            stubbedGroups.add(group(
+                    1, "Система",
+                    "Измеритель уровня многофункциональный ДУУ4МА",
+                    device
+            ));
+            stubbedGroups.add(group(
+                    2, "Датчик",
+                    "Датчик уровня ультразвуковой ДУУ2М-12-1",
+                    cells21, material21, floats
+            ));
+            stubbedGroups.add(group(
+                    3, "Элемент",
+                    "Элемент чувствительный в сборе",
+                    cells20, material20
+            ));
+            stubbedGroups.add(group(
+                    4, "Элемент с законцовкой",
+                    "Элемент чувствительный в сборе "
+                            + "(Сборка законцовки 14мм)",
+                    ends
+            ));
+
+            lenient().when(kittingGroupMatcher.mainSensorGroupSlot(any()))
+                    .thenReturn(2);
+            lenient().when(kittingGroupMatcher.mainSystemGroupSlot(any()))
+                    .thenReturn(1);
+
+            lenient().when(productMatcher.match(any(), any(), any()))
+                    .thenAnswer(invocation -> {
+                        String label = invocation.getArgument(0);
+
+                        if (label.contains("Измеритель уровня")) {
+                            return match(ProductType.SYSTEM);
+                        }
+
+                        if (label.contains("Датчик уровня")) {
+                            return match(ProductType.SENSOR);
+                        }
+
+                        return match(ProductType.CELL);
+                    });
+
+            attach(1L);
+
+            ArgumentCaptor<ProductionOrder> orders =
+                    ArgumentCaptor.forClass(ProductionOrder.class);
+
+            verify(productionOrderRepository, times(4))
+                    .save(orders.capture());
+
+            List<ProductionOrder> saved = orders.getAllValues();
+
+            assertSame(device, saved.get(0).getProductionOperation(),
+                    "заказ системы закрывает группу «Система» "
+                            + "комплектованием прибора");
+            assertSame(cells21, saved.get(1).getProductionOperation(),
+                    "заказ датчика закрывает основную группу");
+            assertSame(cells20, saved.get(2).getProductionOperation(),
+                    "первое комплектующее — группа слота 3");
+            assertSame(ends, saved.get(3).getProductionOperation(),
+                    "второе комплектующее — группа слота 4");
+
+            List<Long> systemSerialIds = List.of(systemSerial.getId());
+            List<Long> sensorSerialIds = List.of(serial.getId());
+
+            verify(serialKittingService).attach(
+                    eq(saved.get(0)), eq(systemSerialIds),
+                    eq(device), any());
+            verify(serialKittingService).attach(
+                    eq(saved.get(1)), eq(sensorSerialIds),
+                    eq(cells21), any());
+            verify(serialKittingService).attach(
+                    eq(saved.get(1)), eq(sensorSerialIds),
+                    eq(material21), any());
+            verify(serialKittingService).attach(
+                    eq(saved.get(1)), eq(sensorSerialIds),
+                    eq(floats), any());
+            verify(serialKittingService).attach(
+                    eq(saved.get(2)), eq(sensorSerialIds),
+                    eq(cells20), any());
+            verify(serialKittingService).attach(
+                    eq(saved.get(2)), eq(sensorSerialIds),
+                    eq(material20), any());
+            verify(serialKittingService).attach(
+                    eq(saved.get(3)), eq(sensorSerialIds),
+                    eq(ends), any());
+        }
+
+        /** Группа маршрута с операциями в порядке маршрута. */
+        private ZnpKittingGroupMatcher.KittingGroup group(
+                int slot,
+                String name,
+                String itemName,
+                Operation... operations
+        ) {
+            List<Long> ids = new java.util.ArrayList<>();
+            List<String> labels = new java.util.ArrayList<>();
+
+            for (Operation operation : operations) {
+                ids.add(operation.getId());
+                labels.add("Операция " + operation.getId());
+            }
+
+            return new ZnpKittingGroupMatcher.KittingGroup(
+                    slot,
+                    name,
+                    itemName,
+                    ids.isEmpty() ? null : ids.get(0),
+                    labels.isEmpty() ? null : labels.get(0),
+                    List.copyOf(ids),
+                    List.copyOf(labels)
+            );
         }
 
         @Test

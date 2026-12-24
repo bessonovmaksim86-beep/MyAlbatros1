@@ -2973,15 +2973,25 @@ public class ZnpImportService {
 
         Integer mainSlot = distributionMainSlot(tree, groups);
 
+        /*
+         * Группа «Система»: её занимает строка системы, а не
+         * комплектующие. Операция этой группы — «Комплектование
+         * прибора для системы» — и есть работа заказа системы.
+         */
+        Integer systemSlot = systemGroupSlot(tree, sensorSerial);
+
         List<Operation> free = kittingOperations(
-                groups, targetSerial.getId()
+                groups, targetSerial
         );
 
         List<ZnpKittingGroupMatcher.KittingGroup> freeGroups =
                 freeKittingGroups(groups, targetSerial.getId());
 
         List<ZnpKittingGroupMatcher.KittingGroup> available =
-                withoutMainGroup(freeGroups, mainSlot);
+                withoutGroup(
+                        withoutMainGroup(freeGroups, mainSlot),
+                        systemSlot
+                );
 
         int demand = kittingDemand(tree);
 
@@ -2990,8 +3000,8 @@ public class ZnpImportService {
                     "Количество не совпадает: по заказу «"
                             + row.getOrderNumber() + "» в дереве "
                             + tree.size() + " ЗНП, из них " + demand
-                            + " занимают группы комплектования (система и "
-                            + "головной датчик групп не занимают), а у датчика «"
+                            + " занимают группы комплектования (головной "
+                            + "датчик и система занимают свои группы), а у датчика «"
                             + targetSerial.getFullNumber() + "» свободно групп: "
                             + available.size()
                             + ". Проверьте состав файла или выберите другой датчик."
@@ -3007,7 +3017,7 @@ public class ZnpImportService {
             ProductionOrder parentNode = resolveParent(node, created);
 
             ZnpKittingGroupMatcher.KittingGroup group =
-                    groupOfRow(node, assigned, groups, mainSlot);
+                    groupOfRow(node, assigned, groups, mainSlot, systemSlot);
 
             List<Operation> operations = groupOperations(group, free);
 
@@ -3159,8 +3169,19 @@ public class ZnpImportService {
 
         ProductType type = match == null ? null : match.productType();
 
-        if (type == ProductType.SYSTEM && systemSerial != null) {
-            issueSerial(systemSerial, order);
+        if (type == ProductType.SYSTEM) {
+            if (systemSerial != null) {
+                issueSerial(systemSerial, order);
+                /*
+                 * Заказ системы закрывает группу «Система» своей
+                 * операцией — «Комплектование прибора для системы»
+                 * (вид KITTING_DEVICE). Связь «серийник + операция →
+                 * заказ» создаётся с серийником системы: склад видит
+                 * работу по ней и подписывает строку графика номером
+                 * ЗНП системы.
+                 */
+                attachOperations(order, systemSerial, operations, author);
+            }
             return;
         }
 
@@ -3797,19 +3818,26 @@ public class ZnpImportService {
      *
      * Нужны как справочник объектов операций: распределение работает
      * слотами, а заказ связывается с операциями группы по их
-     * идентификаторам.
+     * идентификаторам. Берутся операции, которые могут стоять в
+     * слотах групп, — включая «Комплектование прибора для системы»
+     * (вид KITTING_DEVICE) группы «Система»: без него заказ системы
+     * остался бы без операции.
      */
     private List<Operation> kittingOperations(
             List<ZnpKittingGroupMatcher.KittingGroup> groups,
-            Long serialId
+            ProductSerial targetSerial
     ) {
 
-        if (groups.isEmpty() || serialId == null) {
+        if (groups.isEmpty()
+                || targetSerial == null
+                || targetSerial.getId() == null
+                || targetSerial.getProductClassifier() == null) {
             return List.of();
         }
 
-        List<Operation> route =
-                productionOrderService.findSerialKittingOperations(serialId);
+        List<Operation> route = kittingGroupMatcher.groupRouteOperations(
+                targetSerial.getProductClassifier().getId()
+        );
 
         if (route.isEmpty()) {
             return List.of();
@@ -3817,7 +3845,7 @@ public class ZnpImportService {
 
         Set<Long> covered =
                 serialLinkRepository.findCoveredOperationIdsBySerialId(
-                        serialId
+                        targetSerial.getId()
                 );
 
         Set<Long> groupOperationIds = new LinkedHashSet<>();
@@ -3845,7 +3873,22 @@ public class ZnpImportService {
             Integer mainSlot
     ) {
 
-        if (mainSlot == null) {
+        return withoutGroup(groups, mainSlot);
+    }
+
+    /**
+     * Свободные группы без группы указанного слота; null — без
+     * исключений.
+     *
+     * Нужна, чтобы группа «Основной датчик» и группа «Система» не
+     * достались комплектующим: их занимают строки датчика и системы.
+     */
+    private static List<ZnpKittingGroupMatcher.KittingGroup> withoutGroup(
+            List<ZnpKittingGroupMatcher.KittingGroup> groups,
+            Integer slot
+    ) {
+
+        if (slot == null) {
             return groups;
         }
 
@@ -3853,7 +3896,7 @@ public class ZnpImportService {
                 new ArrayList<>();
 
         for (ZnpKittingGroupMatcher.KittingGroup group : groups) {
-            if (group.slot() != mainSlot) {
+            if (group.slot() != slot) {
                 result.add(group);
             }
         }
@@ -3888,13 +3931,17 @@ public class ZnpImportService {
      *
      * Комплектующая строка получает назначенную группу; строка
      * головного датчика — основную группу: её операциями комплектуют
-     * сам датчик.
+     * сам датчик; строка системы — группу «Система» с операцией
+     * «Комплектование прибора для системы» (вид KITTING_DEVICE).
+     * Обе группы — одни на маршрут и занимаются своими строками, а не
+     * распределяются между комплектующими.
      */
     private ZnpKittingGroupMatcher.KittingGroup groupOfRow(
             ZnpImportRow node,
             Map<Long, ZnpKittingGroupMatcher.KittingGroup> assigned,
             List<ZnpKittingGroupMatcher.KittingGroup> groups,
-            Integer mainSlot
+            Integer mainSlot,
+            Integer systemSlot
     ) {
 
         ZnpKittingGroupMatcher.KittingGroup group =
@@ -3904,20 +3951,35 @@ public class ZnpImportService {
             return group;
         }
 
-        if (mainSlot == null) {
+        ZnpImportProductMatcher.ProductMatch match = matchOf(node);
+
+        if (match == null || !match.matched()) {
             return null;
         }
 
-        ZnpImportProductMatcher.ProductMatch match = matchOf(node);
+        if (match.productType() == ProductType.SYSTEM) {
+            return slotGroup(groups, systemSlot);
+        }
 
-        if (match == null
-                || !match.matched()
-                || match.productType() != ProductType.SENSOR) {
+        if (match.productType() == ProductType.SENSOR) {
+            return slotGroup(groups, mainSlot);
+        }
+
+        return null;
+    }
+
+    /** Группа маршрута с указанным слотом; null, если слота нет. */
+    private static ZnpKittingGroupMatcher.KittingGroup slotGroup(
+            List<ZnpKittingGroupMatcher.KittingGroup> groups,
+            Integer slot
+    ) {
+
+        if (slot == null) {
             return null;
         }
 
         for (ZnpKittingGroupMatcher.KittingGroup candidate : groups) {
-            if (candidate.slot() == mainSlot) {
+            if (candidate.slot() == slot) {
                 return candidate;
             }
         }

@@ -220,15 +220,14 @@ public class SerialKittingService {
                     .forEach(wanted::add);
         }
 
-        if (order.getParentProductionOrder() == null) {
-            throw new IllegalStateException(
-                    "Заказ «" + order.getNumber()
-                            + "» не является комплектующим — "
-                            + "датчики привязываются только к нему"
-            );
-        }
-
-        Long parentId = order.getParentProductionOrder().getId();
+        /*
+         * Корневой заказ тоже может закрывать свою операцию — например,
+         * «Комплектование прибора для системы» (вид KITTING_DEVICE)
+         * у заказа системы. Но связывать он вправе только СВОЙ выпуск:
+         * это проверяет принадлежность цепочке ниже. Чужой серийник
+         * к корню не привяжется — заказ не является комплектующим.
+         */
+        boolean root = order.getParentProductionOrder() == null;
 
         List<SerialProductionOrder> current =
                 serialProductionOrderRepository
@@ -313,6 +312,20 @@ public class SerialKittingService {
             Long issuedOrderId = serial.getIssuedProductionOrder() == null
                     ? null
                     : serial.getIssuedProductionOrder().getId();
+
+            /*
+             * Корневой заказ — не комплектующий: он вправе связать
+             * операцию только со своим выпуском, а не с чужим номером.
+             */
+            if (root
+                    && (issuedOrderId == null
+                            || !issuedOrderId.equals(order.getId()))) {
+                throw new IllegalStateException(
+                        "Заказ «" + order.getNumber()
+                                + "» не является комплектующим — "
+                                + "датчики привязываются только к нему"
+                );
+            }
 
             if (!belongsToOrderChain(issuedOrderId, order)) {
                 throw new IllegalArgumentException(

@@ -58,6 +58,10 @@ public record WarehouseSerialSearchRow(
 
         String cellReadyByName,
 
+        LocalDateTime inventoryAt,
+
+        String inventoryByName,
+
         LocalDateTime issuedAt,
 
         List<String> completedOperationNames
@@ -124,6 +128,33 @@ public record WarehouseSerialSearchRow(
         return cellReadyByName == null ? "—" : cellReadyByName;
     }
 
+    /**
+     * Отметка «выдавался предыдущей версией программы»: позиция
+     * внесена при инвентаризации склада (V133).
+     */
+    public boolean isInventorized() {
+        return inventoryAt != null;
+    }
+
+    /**
+     * Стартовая позиция: момент, с которого номер числится на складе.
+     *
+     * Для внесённой инвентаризацией позиции это момент внесения —
+     * у такой ячейки или прибора нет приёмки и оприходования, и
+     * «появление на складе» описывает именно он.
+     */
+    public String getStartPositionLabel() {
+        if (inventoryAt == null) {
+            return "—";
+        }
+
+        String who = inventoryByName == null || inventoryByName.isBlank()
+                ? ""
+                : " · " + inventoryByName.trim();
+
+        return inventoryAt.format(DATE_TIME_FMT) + who;
+    }
+
     /** Дата выпуска. */
     public String getFormattedIssuedAt() {
         return issuedAt == null ? "—" : issuedAt.format(DATE_TIME_FMT);
@@ -172,6 +203,8 @@ public record WarehouseSerialSearchRow(
     public LocalDateTime getInputControlAt() { return inputControlAt; }
     public LocalDateTime getAcceptedAt() { return acceptedAt; }
     public LocalDateTime getCellReadyAt() { return cellReadyAt; }
+    public LocalDateTime getInventoryAt() { return inventoryAt; }
+    public String getInventoryByName() { return inventoryByName; }
     public LocalDateTime getIssuedAt() { return issuedAt; }
     public List<String> getCompletedOperationNames() { return completedOperationNames; }
 }

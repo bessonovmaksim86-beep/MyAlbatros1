@@ -1,0 +1,454 @@
+<!DOCTYPE html>
+<html lang="ru"
+      xmlns:th="http://www.thymeleaf.org">
+
+<head>
+    <meta charset="UTF-8">
+
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1">
+
+    <title th:text="'Инвентаризация склада — ' + ${inventoryKind.title}">
+        Инвентаризация склада — Ячейки
+    </title>
+
+    <link rel="stylesheet"
+          th:href="@{/technology/css/technology.css}">
+
+    <link rel="stylesheet"
+          th:href="@{/technology/css/common.css}">
+
+    <link rel="stylesheet"
+          th:href="@{/warehouse/css/warehouse.css}">
+</head>
+
+<body>
+
+<div class="app-shell">
+
+    <aside th:replace="~{warehouse/fragments/layout
+            :: sidebar(${activePage})}">
+    </aside>
+
+    <main class="main">
+
+        <header th:replace="~{warehouse/fragments/layout
+                :: topbar}">
+        </header>
+
+        <div class="page-content warehouse-page">
+
+            <div class="page-head">
+
+                <div class="page-title">
+
+                    <h1 th:text="${inventoryKind.title}">
+                        Ячейки
+                    </h1>
+
+                    <p>
+                        Внесение позиций, которые были на складе до
+                        запуска текущей программы: их номера выданы
+                        прежним учётом, и вносятся они до стартового
+                        номера ряда — сразу на склад, без входного
+                        контроля и оприходования
+                    </p>
+
+                </div>
+
+                <div class="page-head-actions">
+
+                    <a class="btn secondary"
+                       th:href="@{/warehouse/stock}">
+                        Наличие на складе
+                    </a>
+
+                    <a class="btn secondary"
+                       th:href="@{/warehouse/general}">
+                        Обзор склада
+                    </a>
+
+                </div>
+            </div>
+
+            <div class="alert success"
+                 th:if="${successMessage}"
+                 th:text="${successMessage}">
+            </div>
+
+            <div class="alert danger"
+                 th:if="${errorMessage}"
+                 th:text="${errorMessage}">
+            </div>
+
+            <!-- ============================================================
+                 ВЫБОР ИЗДЕЛИЯ И ГРАНИЦА РЯДА
+
+                 Изделие выбирается GET'ом: выбор возвращается в адресную
+                 строку, и ссылку на «инвентаризацию прибора 5127» можно
+                 передать коллеге. После выбора экран показывает, с какого
+                 номера начинается ряд новой программы и до какого номера
+                 можно вносить: это стартовый номер классификатора из
+                 раздела «Стартовые номера серий».
+                 ============================================================ -->
+            <section class="card">
+
+                <div class="card-head">
+
+                    <div>
+
+                        <h2>Изделие и граница ряда</h2>
+
+                        <small>
+                            Выберите изделие — программа покажет, до
+                            какого номера можно вносить позиции
+                        </small>
+
+                    </div>
+
+                </div>
+
+                <div class="card-body">
+
+                    <form class="ws-filter"
+                          method="get"
+                          th:action="@{/warehouse/inventory/{k}(k=${inventoryKindSegment})}">
+
+                        <div class="ws-filter__field">
+
+                            <label for="invClassifier">
+                                Изделие
+                            </label>
+
+                            <select id="invClassifier"
+                                    name="classifierId"
+                                    onchange="this.form.submit()">
+
+                                <option value=""
+                                        th:selected="${selectedClassifierId == null}">
+                                    — выберите изделие —
+                                </option>
+
+                                <option th:each="c : ${classifiers}"
+                                        th:value="${c.id}"
+                                        th:text="${c.code + ' — ' + c.displayName}"
+                                        th:selected="${selectedClassifierId != null and selectedClassifierId == c.id}">
+                                    5127 — ЯПР56М
+                                </option>
+
+                            </select>
+
+                            <span class="ws-filter__hint"
+                                  th:if="${classifiers == null or #lists.isEmpty(classifiers)}">
+                                В справочнике нет изделий нужного вида:
+                                их заводит технологический отдел
+                            </span>
+
+                        </div>
+
+                    </form>
+
+                    <div class="alert danger"
+                         th:if="${range != null and !range.registerable}">
+
+                        <p>
+                            У изделия «<span th:text="${selectedClassifier.code + ' — ' + selectedClassifier.displayName}">5127 — ЯПР56М</span>»
+                            не задан стартовый номер ряда: новая программа
+                            выдаёт номера с первого, и места для номеров
+                            прежнего учёта нет. Стартовый номер задаёт
+                            администратор в разделе «Стартовые номера
+                            серий», после чего вносить можно будет до
+                            него.
+                        </p>
+
+                    </div>
+
+                    <div class="alert success"
+                         th:if="${range != null and range.registerable}">
+
+                        <p>
+                            Ряд новой программы по изделию
+                            «<span th:text="${selectedClassifier.code + ' — ' + selectedClassifier.displayName}">5127 — ЯПР56М</span>»
+                            начинается с номера
+                            <strong class="mono"
+                                    th:text="${range.startFullNumber}">
+                                512700200
+                            </strong>.
+                            Вносить можно до номера
+                            <strong class="mono"
+                                    th:text="${range.maxFullNumber}">
+                                512700199
+                            </strong>
+                            включительно — то есть до стартового
+                            не доходя.
+                            Уже внесено при инвентаризации:
+                            <strong th:text="${range.alreadyCount}">0</strong>
+                            поз.
+                        </p>
+
+                    </div>
+
+                </div>
+
+            </section>
+
+            <!-- ============================================================
+                 ВНЕСЕНИЕ ПОЗИЦИЙ
+
+                 Номера вводятся по одному (сканер штрих-кодов печатает
+                 номер и Enter) и копятся в буфере. Ошибочный номер
+                 убирается крестиком до сохранения. На склад уходит весь
+                 буфер одной кнопкой «Внести на склад» — без прихода и
+                 входного контроля.
+                 ============================================================ -->
+            <section class="card"
+                     th:if="${selectedClassifier != null and range != null and range.registerable}">
+
+                <div class="card-head">
+
+                    <div>
+
+                        <h2>Внести позиции на склад</h2>
+
+                        <small>
+                            Введите или отсканируйте номер — он попадёт в
+                            буфер. Позиции вносятся сразу на склад: без
+                            прихода по ордеру и без входного контроля
+                        </small>
+
+                    </div>
+
+                    <span class="warehouse-counter">
+
+                        В буфере
+                        <strong id="inventoryBufferCount"
+                                th:text="${inventoryForm.numbers == null
+                                          ? 0 : #lists.size(inventoryForm.numbers)}">
+                            0
+                        </strong>
+
+                    </span>
+
+                </div>
+
+                <div class="card-body">
+
+                    <form method="post"
+                          th:action="@{/warehouse/inventory/{k}/register(k=${inventoryKindSegment})}"
+                          th:object="${inventoryForm}"
+                          id="inventoryForm">
+
+                        <input th:if="${_csrf != null}"
+                               type="hidden"
+                               th:name="${_csrf.parameterName}"
+                               th:value="${_csrf.token}">
+
+                        <input type="hidden"
+                               name="classifierId"
+                               th:value="${selectedClassifierId}">
+
+                        <div class="warehouse-scan-input">
+
+                            <input type="text"
+                                   id="inventoryNumberField"
+                                   autocomplete="off"
+                                   spellcheck="false"
+                                   placeholder="Номер или серия, Enter — в буфер"
+                                   aria-label="Номер вносимой позиции">
+
+                            <button type="button"
+                                    class="btn secondary"
+                                    id="inventoryBufferAdd">
+                                Добавить
+                            </button>
+
+                        </div>
+
+                        <ul class="warehouse-scan-list"
+                            id="inventoryBuffer">
+
+                            <li class="warehouse-scan-list__item"
+                                th:each="number : ${inventoryForm.numbers}">
+
+                                <input type="hidden"
+                                       name="numbers"
+                                       th:value="${number}">
+
+                                <span th:text="${number}">
+                                    512700198
+                                </span>
+
+                                <button type="button"
+                                        class="warehouse-scan-list__remove"
+                                        aria-label="Убрать номер">
+                                    &times;
+                                </button>
+
+                            </li>
+
+                        </ul>
+
+                        <p class="warehouse-scan-empty"
+                           id="inventoryBufferEmpty"
+                           th:hidden="${inventoryForm.numbers != null and !#lists.isEmpty(inventoryForm.numbers)}">
+                            Буфер пуст: введите или отсканируйте номер
+                        </p>
+
+                        <div class="form-grid">
+
+                            <div class="field">
+
+                                <label for="invNote">
+                                    Примечание
+                                </label>
+
+                                <input id="invNote"
+                                       type="text"
+                                       name="note"
+                                       maxlength="2000"
+                                       autocomplete="off"
+                                       th:value="${inventoryForm.note}">
+
+                                <span class="field-error"
+                                      th:if="${#fields.hasErrors('note')}"
+                                      th:errors="*{note}">
+                                </span>
+
+                            </div>
+
+                        </div>
+
+                        <div class="form-actions">
+
+                            <button type="button"
+                                    class="btn secondary"
+                                    id="inventoryBufferClear">
+                                Очистить буфер
+                            </button>
+
+                            <button type="submit"
+                                    class="btn primary">
+                                Внести на склад
+                            </button>
+
+                            <span class="text-muted"
+                                  th:if="${inventoryToSgp}">
+                                Позиции сразу числятся на складе ГП
+                            </span>
+
+                        </div>
+
+                    </form>
+
+                </div>
+
+            </section>
+
+            <!-- ============================================================
+                 ВНЕСЁННЫЕ ПОЗИЦИИ
+                 ============================================================ -->
+            <section class="card">
+
+                <div class="card-head">
+
+                    <div>
+
+                        <h2>Внесённые при инвентаризации</h2>
+
+                        <small th:if="${selectedClassifier != null}">
+                            Позиции изделия
+                            «<span th:text="${selectedClassifier.code + ' — ' + selectedClassifier.displayName}">5127 — ЯПР56М</span>»
+                            — номера предыдущей версии программы
+                        </small>
+
+                        <small th:if="${selectedClassifier == null}">
+                            Все позиции, внесённые при инвентаризации по
+                            этому разделу
+                        </small>
+
+                    </div>
+
+                </div>
+
+                <div class="card-body">
+
+                    <div class="alert danger"
+                         th:if="${rows == null or #lists.isEmpty(rows)}">
+
+                        <p>
+                            Позиций, внесённых при инвентаризации, пока
+                            нет
+                        </p>
+
+                    </div>
+
+                    <div class="table-wrap"
+                         th:unless="${rows == null or #lists.isEmpty(rows)}">
+
+                        <table class="data-table warehouse-batch-table">
+
+                            <thead>
+
+                            <tr>
+                                <th>Номер</th>
+                                <th>Изделие</th>
+                                <th>Внесено на склад</th>
+                                <th>Кто внёс</th>
+                                <th>Примечание</th>
+                            </tr>
+
+                            </thead>
+
+                            <tbody>
+
+                            <tr th:each="row : ${rows}">
+
+                                <td class="warehouse-number-cell">
+                                    <span class="mono"
+                                          th:text="${row.fullNumber}">
+                                        512700198
+                                    </span>
+                                </td>
+
+                                <td th:text="${row.displayName}">
+                                    ЯПР56М
+                                </td>
+
+                                <td th:text="${row.formattedInventoryAt}">
+                                    23.12.2026 10:15
+                                </td>
+
+                                <td th:text="${row.inventoryByName}">
+                                    Иванов И.И.
+                                </td>
+
+                                <td>
+                                    <small th:text="${row.note}">
+                                        Инвентаризация склада
+                                    </small>
+                                </td>
+
+                            </tr>
+
+                            </tbody>
+
+                        </table>
+
+                    </div>
+
+                </div>
+
+            </section>
+
+        </div>
+    </main>
+</div>
+
+<th:block th:replace="~{warehouse/fragments/layout
+        :: commonScripts}">
+</th:block>
+
+<script th:src="@{/warehouse/js/inventory.js}"></script>
+
+</body>
+</html>

@@ -329,6 +329,47 @@ public class ZnpKittingGroupMatcher {
     }
 
     /**
+     * Операции маршрута изделия, которые могут стоять в слотах групп
+     * комплектования, — в порядке маршрута.
+     *
+     * Перечень — {@link OperationTypeCode#groupSlotCodes()}: все
+     * комплектовочные виды и «Комплектование прибора для системы»
+     * ({@link OperationTypeCode#KITTING_DEVICE}), который занимает
+     * слот группы «Система». Нужен разбору выгрузки: заказ строки
+     * системы закрывает группу «Система» своей операцией, и без
+     * этого вида группа осталась бы без операции.
+     */
+    @Transactional(readOnly = true)
+    public List<Operation> groupRouteOperations(Long classifierId) {
+
+        if (classifierId == null) {
+            return List.of();
+        }
+
+        TechProcess route = routeOf(classifierId);
+
+        if (route == null || route.getId() == null) {
+            return List.of();
+        }
+
+        List<Operation> operations = new ArrayList<>();
+
+        for (TechProcessOperation node : nodeRepository.findKittingByProcess(
+                route.getId(),
+                OperationTypeCode.groupSlotCodes()
+                        .stream()
+                        .map(Enum::name)
+                        .toList()
+        )) {
+            if (node.getOperation() != null) {
+                operations.add(node.getOperation());
+            }
+        }
+
+        return operations;
+    }
+
+    /**
      * Комплектовочные операции маршрута изделия в порядке маршрута.
      *
      * По ним диспетчер поднимает заказы-комплектующие

@@ -1014,6 +1014,38 @@ public class SerialMovementJournalService {
         }
     }
 
+    /**
+     * Номера внесены при инвентаризации склада (V133).
+     *
+     * Номер выдан предыдущей версией программы и перенесён на полку
+     * без прихода и приёмки: отдельный тип отличает такую позицию от
+     * оприходованной по ордеру, и паспорт не показывает ей
+     * несуществующий входной контроль.
+     *
+     * Разновидность «ячейка/подсборка» осмысленна только для ячеек:
+     * у прибора её нет, и ставить ему «подсборку» значило бы соврать
+     * в паспорте — тот же приём, что у перемещения на СГП.
+     */
+    @Transactional
+    public void recordInventorized(List<ProductSerial> serials,
+                                   AppUser actor,
+                                   LocalDateTime moment) {
+        for (ProductSerial serial : serials) {
+            SerialMovementEvent event = newEvent(
+                    serial.getFullNumber(), serial.getId(),
+                    SerialMovementType.INVENTORIZED,
+                    moment, actor, null, null, null);
+
+            applySerialState(event, serial);
+
+            if (serial.getProductType() != ProductType.CELL) {
+                event.setCellKind(null);
+            }
+
+            journalRepository.save(event);
+        }
+    }
+
     /** Хронология номера (карточка/отчёт). */
     @Transactional(readOnly = true)
     public List<SerialMovementEvent> historyOf(String fullNumber) {

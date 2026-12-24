@@ -160,6 +160,24 @@ public class SecurityConfig {
                                 "/warehouse/sgp/**"
                         )
                         .hasAnyRole(AccessRoles.SGP_STAFF)
+                        /*
+                         * Инвентаризация склада: раздел «Приборы» открыт
+                         * и складу ГП, и складам полуфабрикатов и
+                         * комплектации. Правило стоит ПЕРЕД общим для
+                         * /warehouse/**: общее пускает только кладовщиков
+                         * полуфабрикатов и комплектации, а приборы на СГП
+                         * вносит и его исполнитель. Корень подменю
+                         * открыт затем же — он отсылает к первому
+                         * доступному разделу. «Ячейки» и «Подсборки» остаются
+                         * под общим правилом: на СГП их не вносят.
+                         */
+                        .requestMatchers(
+                                "/warehouse/inventory",
+                                "/warehouse/inventory/",
+                                "/warehouse/inventory/devices",
+                                "/warehouse/inventory/devices/**"
+                        )
+                        .hasAnyRole(AccessRoles.WAREHOUSE_INVENTORY)
                         .requestMatchers("/warehouse", "/warehouse/**")
                         .hasAnyRole(AccessRoles.WAREHOUSE_EXECUTORS)
                         /*

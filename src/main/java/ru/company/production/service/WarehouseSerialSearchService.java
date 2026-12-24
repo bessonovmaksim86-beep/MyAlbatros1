@@ -228,6 +228,8 @@ public class WarehouseSerialSearchService {
                 v.getAcceptedByName(),
                 v.getCellReadyAt(),
                 v.getCellReadyByName(),
+                v.getInventoryAt(),
+                v.getInventoryByName(),
                 v.getIssuedAt(),
                 opNames
         );

@@ -383,6 +383,28 @@ class SecurityAccessMatrixTest {
             expectDenied(Role.SGP_EXECUTOR.name(), "/warehouse/stock");
             expectDenied(Role.SGP_EXECUTOR.name(), "/warehouse/scrap");
         }
+
+        @Test
+        @DisplayName("инвентаризация склада: ячейки — складам, приборы — и СГП")
+        void inventoryIsOpenedToWarehouseAndSgp() throws Exception {
+            /*
+             * «Ячейки по сборке» вносит инвентаризацией только склад
+             * полуфабрикатов и комплектации. «Приборы» открыты и СГП:
+             * приборы на складе готовой продукции вносятся напрямую,
+             * без перемещения со склада полуфабрикатов.
+             */
+            for (String role : AccessRoles.WAREHOUSE_EXECUTORS) {
+                expectAllowed(role, "/warehouse/inventory/cells");
+                expectAllowed(role, "/warehouse/inventory/subassemblies");
+                expectAllowed(role, "/warehouse/inventory/devices");
+            }
+
+            for (String role : AccessRoles.SGP_STAFF) {
+                expectAllowed(role, "/warehouse/inventory/devices");
+                expectDenied(role, "/warehouse/inventory/cells");
+                expectDenied(role, "/warehouse/inventory/subassemblies");
+            }
+        }
     }
 
     @Nested

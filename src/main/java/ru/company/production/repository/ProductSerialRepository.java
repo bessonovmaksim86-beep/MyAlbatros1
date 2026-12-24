@@ -1311,6 +1311,64 @@ public interface ProductSerialRepository
             @Param("to") java.time.LocalDateTime to
     );
 
+    /*
+     * ============================================================
+     * Инвентаризация склада: позиции, внесённые предыдущей версией
+     * ============================================================
+     *
+     * Перечень вносителен по виду изделия и, необязательно, по
+     * классификатору: экран инвентаризации открывают и по всему
+     * складу, и по конкретному изделию, а фильтр по дате и автору
+     * не нужен — перечень и так короткий.
+     *
+     * Классификатор и автор подтягиваются fetch-join'ом: строка
+     * перечня печатает номер и подпись, а open-in-view выключен.
+     */
+
+    /**
+     * Позиции, внесённые при инвентаризации склада (V133).
+     *
+     * {@code cellReady}: true — только готовые ячейки, false — только
+     * подсборки, null — без различия (приборы). Границу между ячейкой
+     * и подсборкой задаёт отметка готовности cell_ready_at (V75), как
+     * и в реестре наличия.
+     */
+    @Query("""
+            select serial
+            from ProductSerial serial
+            join fetch serial.productClassifier classifier
+            left join fetch serial.inventoryBy
+            where serial.inventoryAt is not null
+              and serial.productType = :productType
+              and (:classifierId is null or classifier.id = :classifierId)
+              and (:cellReady is null
+                   or (:cellReady = true and serial.cellReadyAt is not null)
+                   or (:cellReady = false and serial.cellReadyAt is null))
+            order by classifier.code asc, serial.serial asc
+            """)
+    List<ProductSerial> findInventorized(
+            @Param("productType") ru.company.production.entity.ProductType productType,
+            @Param("classifierId") Long classifierId,
+            @Param("cellReady") Boolean cellReady
+    );
+
+    /** Сколько позиций уже внесено при инвентаризации по изделию. */
+    @Query("""
+            select count(serial.id)
+            from ProductSerial serial
+            where serial.inventoryAt is not null
+              and serial.productType = :productType
+              and serial.productClassifier.id = :classifierId
+              and (:cellReady is null
+                   or (:cellReady = true and serial.cellReadyAt is not null)
+                   or (:cellReady = false and serial.cellReadyAt is null))
+            """)
+    long countInventorized(
+            @Param("productType") ru.company.production.entity.ProductType productType,
+            @Param("classifierId") Long classifierId,
+            @Param("cellReady") Boolean cellReady
+    );
+
     /**
      * Изделия, позиции которых лежат на складе, — опции фильтра.
      *
@@ -1651,6 +1709,7 @@ public interface ProductSerialRepository
                 serial.inputControlAt      as inputControlAt,
                 serial.acceptedAt          as acceptedAt,
                 serial.cellReadyAt         as cellReadyAt,
+                serial.inventoryAt         as inventoryAt,
                 serial.issuedAt            as issuedAt,
                 batch.incomingOrderNumber  as incomingOrderNumber,
                 batch.changeNumber         as changeNumber,
@@ -1658,7 +1717,8 @@ public interface ProductSerialRepository
                 ord.number                 as productionOrderNumber,
                 icb.fullName               as inputControlByName,
                 acb.fullName               as acceptedByName,
-                crb.fullName               as cellReadyByName
+                crb.fullName               as cellReadyByName,
+                invb.fullName              as inventoryByName
             from ProductSerial serial
             join serial.productClassifier classifier
             left join classifier.sensorCatalog sensor
@@ -1667,6 +1727,7 @@ public interface ProductSerialRepository
             left join serial.inputControlBy icb
             left join serial.acceptedBy acb
             left join serial.cellReadyBy crb
+            left join serial.inventoryBy invb
             where (:classifierId is null or classifier.id = :classifierId)
               and (:productName is null
                    or lower(classifier.name)
@@ -1750,6 +1811,9 @@ public interface ProductSerialRepository
 
         java.time.LocalDateTime getCellReadyAt();
 
+        /** Внесение при инвентаризации: номер предыдущей версии. */
+        java.time.LocalDateTime getInventoryAt();
+
         java.time.LocalDateTime getIssuedAt();
 
         String getIncomingOrderNumber();
@@ -1765,6 +1829,9 @@ public interface ProductSerialRepository
         String getAcceptedByName();
 
         String getCellReadyByName();
+
+        /** Кто внёс позицию при инвентаризации. */
+        String getInventoryByName();
     }
 
     /**

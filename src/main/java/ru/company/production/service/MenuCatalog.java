@@ -153,6 +153,9 @@ public final class MenuCatalog {
         items.add(item("warehouse.instrument-kitting", "Комплектация групп ЗНП на приборы", "/warehouse/instrument-kitting", "warehouse", "Приборы", ICON_DOC));
         items.add(item("warehouse.kitting-device", "Комплектование приборов для передачи на СГП", "/warehouse/kitting-device", "warehouse", "Приборы", ICON_DOC));
         items.add(item("warehouse.quarantine-transfer-cells", "Перемещение из изолятора", "/warehouse/quarantine-transfer/cells", "warehouse", "Ячейки", ICON_DOC));
+        items.add(item("warehouse.inventory.cells", "Ячейки", "/warehouse/inventory/cells", "warehouse", "Инвентаризация склада", ICON_OPERATIONS));
+        items.add(item("warehouse.inventory.subassemblies", "Подсборки", "/warehouse/inventory/subassemblies", "warehouse", "Инвентаризация склада", ICON_OPERATIONS));
+        items.add(item("warehouse.inventory.devices", "Приборы", "/warehouse/inventory/devices", "warehouse", "Инвентаризация склада", ICON_OPERATIONS));
         items.add(item("warehouse.sgp.stock", "Позиции на складе", "/warehouse/sgp/stock", "warehouse", "Склад ГП", ICON_BOX));
         items.add(item("warehouse.sgp.acceptance", "Приёмка на склад", "/warehouse/sgp/acceptance", "warehouse", "Склад ГП", ICON_DOC));
         items.add(item("warehouse.sgp.issue", "Выдача в состав ЗП", "/warehouse/sgp/issue", "warehouse", "Склад ГП", ICON_BOX));
@@ -305,6 +308,9 @@ public final class MenuCatalog {
                     "warehouse.instrument-kitting",
                     "warehouse.kitting-device",
                     "warehouse.quarantine-transfer-cells",
+                    "warehouse.inventory.cells",
+                    "warehouse.inventory.subassemblies",
+                    "warehouse.inventory.devices",
                     "warehouse.sgp.stock",
                     "warehouse.sgp.acceptance",
                     "warehouse.sgp.issue",
@@ -314,6 +320,7 @@ public final class MenuCatalog {
             );
 
             case SGP_EXECUTOR -> List.of(
+                    "warehouse.inventory.devices",
                     "warehouse.sgp.stock",
                     "warehouse.sgp.acceptance",
                     "warehouse.sgp.issue",

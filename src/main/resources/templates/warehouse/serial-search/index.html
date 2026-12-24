@@ -605,6 +605,7 @@
                                 <th>Маршрут</th>
                                 <th>Вх. контроль</th>
                                 <th>Приёмка</th>
+                                <th>Учёт</th>
                                 <th>ЗНП</th>
                                 <th>Поставщик</th>
                                 <th>Передана в</th>
@@ -674,6 +675,34 @@
                                               th:if="${row.acceptedByName != null and row.acceptedByName != '—'}"
                                               th:text="${row.acceptedByName}">
                                             Петров П.П.
+                                        </span>
+                                    </small>
+                                </td>
+
+                                <!--
+                                    Учёт: выдавался ли номер предыдущей
+                                    версией программы и стартовая позиция
+                                    — момент, с которого номер числится
+                                    на складе. У внесённых при
+                                    инвентаризации позиций приёмки нет,
+                                    и «появление на складе» описывает
+                                    именно момент внесения.
+                                -->
+                                <td>
+                                    <small>
+                                        <span class="status work"
+                                              th:if="${row.inventorized}">
+                                            предыдущая версия
+                                        </span>
+                                        <span class="text-muted"
+                                              th:unless="${row.inventorized}">
+                                            —
+                                        </span>
+                                        <br>
+                                        <span class="text-muted"
+                                              th:if="${row.startPositionLabel != '—'}"
+                                              th:text="${row.startPositionLabel}">
+                                            23.12.2026 10:15 · Иванов И.И.
                                         </span>
                                     </small>
                                 </td>

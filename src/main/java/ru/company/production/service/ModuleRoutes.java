@@ -357,14 +357,27 @@ public final class ModuleRoutes {
                      * в котором он ведёт сотрудников и распределение.
                      * Префикс /warehouse/sgp, а не /warehouse: общий
                      * раздел склада полуфабрикатов остаётся чужим.
+                     *
+                     * «Приборы» инвентаризации склада открыты и им:
+                     * приборы на складе готовой продукции вносятся
+                     * напрямую, без перемещения со склада
+                     * полуфабрикатов. Разделы «Ячейки» и «Подсборки»
+                     * в перечень не входят — они им закрыты.
                      */
                     Map.entry(
                             Role.SGP_EXECUTOR,
-                            List.of("/warehouse/sgp")
+                            List.of(
+                                    "/warehouse/sgp",
+                                    "/warehouse/inventory/devices"
+                            )
                     ),
                     Map.entry(
                             Role.SGP_MASTER,
-                            List.of("/workshop", "/warehouse/sgp")
+                            List.of(
+                                    "/workshop",
+                                    "/warehouse/sgp",
+                                    "/warehouse/inventory/devices"
+                            )
                     ),
                     Map.entry(
                             Role.BVK_EXECUTOR,

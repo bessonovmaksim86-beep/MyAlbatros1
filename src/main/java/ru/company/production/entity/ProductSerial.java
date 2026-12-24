@@ -256,6 +256,33 @@ public class ProductSerial {
     )
     private AppUser cellReadyBy;
 
+    /*
+     * Внесение при инвентаризации склада (миграция V133).
+     *
+     * Номер выдан предыдущей версией программы: его нет в реестре,
+     * а ряд нумерации новой программы уже пошёл дальше стартового
+     * номера классификатора. Колонка стоит ОТДЕЛЬНО от accepted_at:
+     * приёмка означает, что кладовщик принял позицию после БВК, а
+     * здесь приёмки не было вовсе — позиция перенесена с прежнего
+     * учёта и сразу легла на полку.
+     *
+     * По ней реестр наличия, поиск номера и паспорт отвечают на
+     * вопрос «этот номер выдавался предыдущей версией?», а момент
+     * внения — на вопрос «с какого числа позиция числится на
+     * складе».
+     */
+    @Column(name = "inventory_at")
+    private LocalDateTime inventoryAt;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(
+            name = "inventory_by",
+            foreignKey = @ForeignKey(
+                    name = "fk_product_serial_inventory_by"
+            )
+    )
+    private AppUser inventoryBy;
+
     @CreationTimestamp
     @Column(name = "issued_at", nullable = false, updatable = false)
     private LocalDateTime issuedAt;
@@ -413,6 +440,15 @@ public class ProductSerial {
         return cellReadyAt != null;
     }
 
+    /**
+     * Номер выдан предыдущей версией программы и внесён при
+     * инвентаризации склада (миграция V133).
+     */
+    @Transient
+    public boolean isInventorized() {
+        return inventoryAt != null;
+    }
+
     /*
      * Диалект Thymeleaf java8time в проект не подключён, поэтому даты
      * для шаблонов форматируют сами сущности — как CellReceivingBatch.
@@ -478,6 +514,31 @@ public class ProductSerial {
         return cellReadyAt == null
                 ? "—"
                 : cellReadyAt.format(DATE_TIME_FORMATTER);
+    }
+
+    /**
+     * Момент внесения при инвентаризации: для строки поиска и
+     * карточки изделия это «позиция появилась на складе».
+     */
+    @Transient
+    public String getFormattedInventoryAt() {
+        return inventoryAt == null
+                ? "—"
+                : inventoryAt.format(DATE_TIME_FORMATTER);
+    }
+
+    /** Внёсшего выводят фамилией, а не логином учётной записи. */
+    @Transient
+    public String getInventoryByName() {
+        if (inventoryBy == null) {
+            return "—";
+        }
+
+        String fullName = inventoryBy.getFullName();
+
+        return fullName == null || fullName.isBlank()
+                ? inventoryBy.getUsername()
+                : fullName;
     }
 
     /** Кладовщика выводят фамилией, а не логином учётной записи. */
