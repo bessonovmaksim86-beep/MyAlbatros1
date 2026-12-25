@@ -5,6 +5,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import ru.company.production.entity.*;
@@ -287,6 +288,295 @@ class ProductionOrderServiceStatusTransitionsTest {
             service.plan(1L);
 
             assertEquals(ProductionOrderStatus.IN_WORK, head.getStatus());
+        }
+
+        /*
+         * Маршрут выгрузки и маршрут планирования могут разойтись
+         * (V112): ЗНП привязан к комплектовочной операции другого
+         * техпроцесса, которой в плане заказа покупателя нет вовсе.
+         * Требовать её подтверждения — значит навсегда заблокировать
+         * взятие в работу, хотя сам заказ покупателя уже в плане.
+         */
+        @Test
+        @DisplayName("plan: операция ЗНП вне плана заказа покупателя не блокирует")
+        void planAllowsChildOperationOutsideOrderPlan() {
+
+            ProductionOrder head = createOrder(1L, ProductionOrderStatus.NEW);
+            ProductionOrder child = createOrder(2L, ProductionOrderStatus.NEW, head);
+            child.setCustomerOrder(customerOrder(37L));
+
+            when(productionOrderRepository.findDetailedById(1L))
+                    .thenReturn(Optional.of(head));
+            when(productionOrderRepository.save(any()))
+                    .thenAnswer(i -> i.getArgument(0));
+            when(productionOrderItemRepository.countByOrderId(1L))
+                    .thenReturn(0L);
+            when(productionOrderItemRepository.countWithoutZnpByOrderId(1L))
+                    .thenReturn(0L);
+            when(productionOrderRepository.findActiveChildren(1L))
+                    .thenReturn(List.of(child));
+            when(productionOrderRepository.findActiveChildren(2L))
+                    .thenReturn(List.of());
+
+            when(serialProductionOrderRepository
+                    .findOperationIdsByProductionOrderId(2L))
+                    .thenReturn(List.of(361L));
+            when(orderScheduleRowRepository.countConfirmedByOrder(
+                    37L, ScheduleRowStatus.CONFIRMED))
+                    .thenReturn(1L);
+            when(orderScheduleRowRepository.countConfirmedByOrderAndOperation(
+                    37L, 361L, ScheduleRowStatus.CONFIRMED))
+                    .thenReturn(0L);
+            when(orderScheduleRowRepository.countByOrderAndOperation(37L, 361L))
+                    .thenReturn(0L);
+
+            service.plan(1L);
+
+            assertEquals(ProductionOrderStatus.IN_WORK, head.getStatus());
+        }
+
+        @Test
+        @DisplayName("plan: операция ЗНП в черновике плана блокирует взятие в работу")
+        void planRefusesChildOperationInDraftPlan() {
+
+            ProductionOrder head = createOrder(1L, ProductionOrderStatus.NEW);
+            ProductionOrder child = createOrder(2L, ProductionOrderStatus.NEW, head);
+            child.setCustomerOrder(customerOrder(37L));
+
+            when(productionOrderRepository.findDetailedById(1L))
+                    .thenReturn(Optional.of(head));
+            when(productionOrderItemRepository.countByOrderId(1L))
+                    .thenReturn(0L);
+            when(productionOrderItemRepository.countWithoutZnpByOrderId(1L))
+                    .thenReturn(0L);
+            when(productionOrderRepository.findActiveChildren(1L))
+                    .thenReturn(List.of(child));
+            when(productionOrderRepository.findActiveChildren(2L))
+                    .thenReturn(List.of());
+
+            when(serialProductionOrderRepository
+                    .findOperationIdsByProductionOrderId(2L))
+                    .thenReturn(List.of(361L));
+            when(orderScheduleRowRepository.countConfirmedByOrder(
+                    37L, ScheduleRowStatus.CONFIRMED))
+                    .thenReturn(1L);
+            when(orderScheduleRowRepository.countConfirmedByOrderAndOperation(
+                    37L, 361L, ScheduleRowStatus.CONFIRMED))
+                    .thenReturn(0L);
+            when(orderScheduleRowRepository.countByOrderAndOperation(37L, 361L))
+                    .thenReturn(1L);
+
+            IllegalStateException ex = assertThrows(IllegalStateException.class,
+                    () -> service.plan(1L));
+
+            assertTrue(ex.getMessage().contains("не поставлены в планирование"),
+                    ex.getMessage());
+            assertEquals(ProductionOrderStatus.NEW, head.getStatus());
+        }
+
+        /*
+         * Маршрут выгрузки и маршрут планирования разошлись (V112):
+         * комплектовочная операция привязанного ЗНП отсутствует в плане
+         * заказа покупателя. Вместо отказа «не поставлены в
+         * планирование» задание на комплектование создаётся в плане, и
+         * взятие в работу проходит.
+         */
+        @Test
+        @DisplayName("plan: недостающее задание на комплектование создаётся")
+        void planCreatesMissingKittingTask() {
+
+            ProductionOrder head = createOrder(1L, ProductionOrderStatus.NEW);
+            ProductionOrder child = createOrder(2L, ProductionOrderStatus.NEW, head);
+
+            CustomerOrder customerOrder = customerOrder(37L);
+            child.setCustomerOrder(customerOrder);
+
+            CustomerOrderItem item = new CustomerOrderItem();
+            item.setId(500L);
+            item.setPosition(22);
+            item.setCustomerOrder(customerOrder);
+
+            ProductSerial serial = createSensorSerial(288L, 1081L);
+            serial.setCustomerOrderItem(item);
+
+            Operation operation = new Operation();
+            operation.setId(361L);
+
+            SerialProductionOrder link = new SerialProductionOrder();
+            link.setSerial(serial);
+            link.setOperation(operation);
+            link.setProductionOrder(child);
+
+            TechProcess route = createRoute(21L);
+
+            TechProcessOperation node = new TechProcessOperation();
+            node.setOperation(operation);
+            node.setTechProcess(route);
+            node.setPosition(30);
+            node.setLaborHours(new BigDecimal("1.000"));
+
+            when(productionOrderRepository.findDetailedById(1L))
+                    .thenReturn(Optional.of(head));
+            when(productionOrderRepository.save(any()))
+                    .thenAnswer(i -> i.getArgument(0));
+            when(productionOrderItemRepository.countByOrderId(1L))
+                    .thenReturn(0L);
+            when(productionOrderItemRepository.countWithoutZnpByOrderId(1L))
+                    .thenReturn(0L);
+            when(productionOrderRepository.findActiveChildren(1L))
+                    .thenReturn(List.of(child));
+            when(productionOrderRepository.findActiveChildren(2L))
+                    .thenReturn(List.of());
+
+            when(serialProductionOrderRepository
+                    .findDetailsByProductionOrderId(1L))
+                    .thenReturn(List.of());
+            when(serialProductionOrderRepository
+                    .findDetailsByProductionOrderId(2L))
+                    .thenReturn(List.of(link));
+
+            /* Операции нет в плане заказа покупателя вовсе. */
+            when(orderScheduleRowRepository.countByOrderAndOperation(
+                    37L, 361L))
+                    .thenReturn(0L);
+
+            when(kittingGroupMatcher.routeOf(1081L))
+                    .thenReturn(route);
+            when(techProcessOperationRepository.findNodeOfProcessAndOperation(
+                    21L, 361L))
+                    .thenReturn(Optional.of(node));
+
+            when(productionOrderItemRepository
+                    .findSerialIdsByCustomerOrderItemOrdered(500L))
+                    .thenReturn(List.of(288L));
+            LocalDate planDate = LocalDate.now().plusDays(2);
+            when(orderScheduleRowRepository.findMaxPlannedDateByOrderAndPosition(
+                    37L, 22, ScheduleRowStatus.CONFIRMED))
+                    .thenReturn(planDate);
+
+            /* Страж планирования после достройки плана тоже проходит. */
+            when(serialProductionOrderRepository
+                    .findOperationIdsByProductionOrderId(2L))
+                    .thenReturn(List.of(361L));
+            when(orderScheduleRowRepository.countConfirmedByOrder(
+                    37L, ScheduleRowStatus.CONFIRMED))
+                    .thenReturn(1L);
+            when(orderScheduleRowRepository.countConfirmedByOrderAndOperation(
+                    37L, 361L, ScheduleRowStatus.CONFIRMED))
+                    .thenReturn(0L);
+
+            ProductionOrderService.PlanResult result = service.planWithResult(1L);
+
+            assertEquals(1, result.kittingTasksCreated());
+            assertEquals(ProductionOrderStatus.IN_WORK, head.getStatus());
+
+            ArgumentCaptor<OrderScheduleRow> captor =
+                    ArgumentCaptor.forClass(OrderScheduleRow.class);
+            verify(orderScheduleRowRepository).save(captor.capture());
+
+            OrderScheduleRow saved = captor.getValue();
+            assertEquals(22, saved.getItemPosition());
+            assertEquals(0, saved.getInstanceIndex());
+            assertEquals(361L, saved.getOperation().getId());
+            assertEquals(37L, saved.getCustomerOrder().getId());
+            assertEquals(ScheduleRowStatus.CONFIRMED, saved.getStatus());
+            assertEquals(planDate, saved.getPlannedDate());
+        }
+
+        /*
+         * Разделы комплектования отбирают строки от today, и строка
+         * «вчера» осталась бы невидимой для склада. Дата нового задания
+         * не может быть раньше сегодняшнего.
+         */
+        @Test
+        @DisplayName("plan: дата задания не может быть раньше сегодняшнего")
+        void planNeverDatesKittingTaskInPast() {
+
+            ProductionOrder head = createOrder(1L, ProductionOrderStatus.NEW);
+            ProductionOrder child = createOrder(2L, ProductionOrderStatus.NEW, head);
+
+            CustomerOrder customerOrder = customerOrder(37L);
+            child.setCustomerOrder(customerOrder);
+
+            CustomerOrderItem item = new CustomerOrderItem();
+            item.setId(500L);
+            item.setPosition(22);
+            item.setCustomerOrder(customerOrder);
+
+            ProductSerial serial = createSensorSerial(288L, 1081L);
+            serial.setCustomerOrderItem(item);
+
+            Operation operation = new Operation();
+            operation.setId(361L);
+
+            SerialProductionOrder link = new SerialProductionOrder();
+            link.setSerial(serial);
+            link.setOperation(operation);
+            link.setProductionOrder(child);
+
+            TechProcess route = createRoute(21L);
+
+            TechProcessOperation node = new TechProcessOperation();
+            node.setOperation(operation);
+            node.setTechProcess(route);
+            node.setPosition(30);
+
+            when(productionOrderRepository.findDetailedById(1L))
+                    .thenReturn(Optional.of(head));
+            when(productionOrderRepository.save(any()))
+                    .thenAnswer(i -> i.getArgument(0));
+            when(productionOrderItemRepository.countByOrderId(1L))
+                    .thenReturn(0L);
+            when(productionOrderItemRepository.countWithoutZnpByOrderId(1L))
+                    .thenReturn(0L);
+            when(productionOrderRepository.findActiveChildren(1L))
+                    .thenReturn(List.of(child));
+            when(productionOrderRepository.findActiveChildren(2L))
+                    .thenReturn(List.of());
+
+            when(serialProductionOrderRepository
+                    .findDetailsByProductionOrderId(1L))
+                    .thenReturn(List.of());
+            when(serialProductionOrderRepository
+                    .findDetailsByProductionOrderId(2L))
+                    .thenReturn(List.of(link));
+
+            when(orderScheduleRowRepository.countByOrderAndOperation(
+                    37L, 361L))
+                    .thenReturn(0L);
+
+            when(kittingGroupMatcher.routeOf(1081L))
+                    .thenReturn(route);
+            when(techProcessOperationRepository.findNodeOfProcessAndOperation(
+                    21L, 361L))
+                    .thenReturn(Optional.of(node));
+
+            when(productionOrderItemRepository
+                    .findSerialIdsByCustomerOrderItemOrdered(500L))
+                    .thenReturn(List.of(288L));
+            /* План позиции стоит вчера — заданию быть раньше не может. */
+            when(orderScheduleRowRepository.findMaxPlannedDateByOrderAndPosition(
+                    37L, 22, ScheduleRowStatus.CONFIRMED))
+                    .thenReturn(LocalDate.now().minusDays(1));
+
+            when(serialProductionOrderRepository
+                    .findOperationIdsByProductionOrderId(2L))
+                    .thenReturn(List.of(361L));
+            when(orderScheduleRowRepository.countConfirmedByOrder(
+                    37L, ScheduleRowStatus.CONFIRMED))
+                    .thenReturn(1L);
+            when(orderScheduleRowRepository.countConfirmedByOrderAndOperation(
+                    37L, 361L, ScheduleRowStatus.CONFIRMED))
+                    .thenReturn(0L);
+
+            service.planWithResult(1L);
+
+            ArgumentCaptor<OrderScheduleRow> captor =
+                    ArgumentCaptor.forClass(OrderScheduleRow.class);
+            verify(orderScheduleRowRepository).save(captor.capture());
+
+            assertFalse(captor.getValue().getPlannedDate()
+                    .isBefore(LocalDate.now()));
         }
 
         @Test
@@ -685,6 +975,13 @@ class ProductionOrderServiceStatusTransitionsTest {
 
     private ProductionOrder createOrder(Long id, ProductionOrderStatus status) {
         return createOrder(id, status, null);
+    }
+
+    /** Заказ покупателя — основание плана, по которому проверяется ЗНП. */
+    private CustomerOrder customerOrder(Long id) {
+        CustomerOrder order = new CustomerOrder();
+        order.setId(id);
+        return order;
     }
 
     private ProductionOrder createOrder(Long id, ProductionOrderStatus status,

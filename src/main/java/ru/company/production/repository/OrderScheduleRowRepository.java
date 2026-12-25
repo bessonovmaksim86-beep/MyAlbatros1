@@ -118,6 +118,83 @@ public interface OrderScheduleRowRepository
             @Param("status") ScheduleRowStatus status
     );
 
+    /**
+     * Есть ли по операции в плане заказа покупателя хоть одна строка —
+     * в любом статусе, включая черновик.
+     *
+     * Нужен проверке планирования ЗНП: маршрут выгрузки и маршрут
+     * планирования могут разойтись (V112), и операция, к которой
+     * привязан ЗНП, в план заказа покупателя не входит вовсе. Ноль
+     * здесь значит «эту операцию этот план не планирует», а не
+     * «черновик ещё не подтверждён» — это различает
+     * {@link #countConfirmedByOrderAndOperation}.
+     */
+    @Query("""
+            select count(row.id)
+            from OrderScheduleRow row
+            where row.customerOrder.id = :orderId
+              and row.operation.id = :operationId
+            """)
+    long countByOrderAndOperation(
+            @Param("orderId") Long orderId,
+            @Param("operationId") Long operationId
+    );
+
+    /**
+     * Внесённые в план строки заказа покупателя в указанном статусе —
+     * «заказ поставлен в план» целиком, без привязки к операции.
+     *
+     * Нужен проверке планирования ЗНП: по нему видно, что заказ
+     * покупателя вообще планировался, и отличие нуля от
+     * {@link #countByOrderAndOperation} значит «операция вне плана»,
+     * а не «плана нет вовсе».
+     */
+    @Query("""
+            select count(row.id)
+            from OrderScheduleRow row
+            where row.customerOrder.id = :orderId
+              and row.status = :status
+            """)
+    long countConfirmedByOrder(
+            @Param("orderId") Long orderId,
+            @Param("status") ScheduleRowStatus status
+    );
+
+    /**
+     * Последняя плановая дата строк указанной позиции заказа.
+     *
+     * Нужен достраиванию недостающего задания на комплектование при
+     * взятии ЗНП в работу: новая строка встаёт в тот же день, что и
+     * остальные работы позиции, а не в произвольную дату.
+     */
+    @Query("""
+            select max(row.plannedDate)
+            from OrderScheduleRow row
+            where row.customerOrder.id = :orderId
+              and row.itemPosition = :itemPosition
+              and row.status = :status
+            """)
+    LocalDate findMaxPlannedDateByOrderAndPosition(
+            @Param("orderId") Long orderId,
+            @Param("itemPosition") Integer itemPosition,
+            @Param("status") ScheduleRowStatus status
+    );
+
+    /**
+     * Последняя плановая дата строк всего заказа покупателя — резервный
+     * ориентир, когда у позиции ещё нет ни одной строки плана.
+     */
+    @Query("""
+            select max(row.plannedDate)
+            from OrderScheduleRow row
+            where row.customerOrder.id = :orderId
+              and row.status = :status
+            """)
+    LocalDate findMaxPlannedDateByOrder(
+            @Param("orderId") Long orderId,
+            @Param("status") ScheduleRowStatus status
+    );
+
     List<OrderScheduleRow> findByCustomerOrderIdAndStatus(
             Long orderId,
             ScheduleRowStatus status

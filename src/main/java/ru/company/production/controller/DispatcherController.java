@@ -75,6 +75,7 @@ import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.*;
+import java.util.function.Supplier;
 
 /**
  * Диспетчерский отдел.
@@ -1573,9 +1574,16 @@ public class DispatcherController {
             RedirectAttributes redirectAttributes
     ) {
         return runProductionAction(
-                () -> productionOrderService.plan(id),
+                () -> {
+                    ProductionOrderService.PlanResult result =
+                            productionOrderService.planWithResult(id);
+
+                    return result.kittingTasksCreated() > 0
+                            ? "Заказ взят в работу, заданий на комплектование "
+                                    + "создано: " + result.kittingTasksCreated()
+                            : "Заказ взят в работу";
+                },
                 id,
-                "Заказ взят в работу",
                 redirectAttributes
         );
     }
@@ -1744,9 +1752,11 @@ public class DispatcherController {
             RedirectAttributes redirectAttributes
     ) {
         return runProductionAction(
-                () -> productionOrderService.complete(id),
+                () -> {
+                    productionOrderService.complete(id);
+                    return "Заказ выполнен, все позиции закрыты";
+                },
                 id,
-                "Заказ выполнен, все позиции закрыты",
                 redirectAttributes
         );
     }
@@ -1760,9 +1770,11 @@ public class DispatcherController {
             RedirectAttributes redirectAttributes
     ) {
         return runProductionAction(
-                () -> productionOrderService.cancel(id),
+                () -> {
+                    productionOrderService.cancel(id);
+                    return "Заказ на производство отменён";
+                },
                 id,
-                "Заказ на производство отменён",
                 redirectAttributes
         );
     }
@@ -1776,9 +1788,12 @@ public class DispatcherController {
             RedirectAttributes redirectAttributes
     ) {
         return runProductionAction(
-                () -> productionOrderService.reopen(id),
+                () -> {
+                    productionOrderService.reopen(id);
+                    return "Заказ-комплектующий возвращён в работу, статус "
+                            + "— «Новый»";
+                },
                 id,
-                "Заказ-комплектующий возвращён в работу, статус — «Новый»",
                 redirectAttributes
         );
     }
@@ -2322,9 +2337,8 @@ public class DispatcherController {
     }
 
     private String runProductionAction(
-            Runnable action,
+            Supplier<String> action,
             Long id,
-            String successMessage,
             RedirectAttributes redirectAttributes
     ) {
         /*
@@ -2344,8 +2358,10 @@ public class DispatcherController {
         boolean stayInList = !"/dispatcher/production-order"
                 .equals(sectionListUrl);
 
+        String successMessage;
+
         try {
-            action.run();
+            successMessage = action.get();
         } catch (
                 EntityNotFoundException
                 | IllegalArgumentException

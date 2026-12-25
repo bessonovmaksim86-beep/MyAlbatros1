@@ -448,6 +448,12 @@ public interface SerialProductionOrderRepository
      * Снятый с работы заказ (active = false) не держит номер: отменённый
      * заказ обязан вернуть ячейку на склад — то же правило, что в
      * складском перечне {@code findFreeOnWarehouse}.
+     *
+     * Закрытый заказ (status = DONE) тоже не держит номер: групповой ЗНП,
+     * состав которого принят на склад, завершил свою работу, и ячейка
+     * должна мочь войти в следующий ЗНП на комплектование. Связь в
+     * матрице при этом сохраняется — информация о групповом ЗНП остаётся
+     * видимой в реестре и карточке позиции.
      */
     @Query("""
             select count(link) > 0
@@ -455,6 +461,8 @@ public interface SerialProductionOrderRepository
             join link.productionOrder ord
             where link.serial.id = :serialId
               and ord.active = true
+              and ord.status <>
+                  ru.company.production.entity.ProductionOrderStatus.DONE
             """)
     boolean existsActiveLinkBySerialId(@Param("serialId") Long serialId);
 

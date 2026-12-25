@@ -42,7 +42,7 @@ spring:
             paths: /**
 
 server:
-  port: ${SERVER_PORT:8081}
+  port: ${SERVER_PORT:8082}
 
 application:
   password-encryption-key: ${PASSWORD_ENCRYPTION_KEY:local-development-key}

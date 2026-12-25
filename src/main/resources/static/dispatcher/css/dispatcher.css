@@ -2002,6 +2002,23 @@ body {
     border-radius: 99px;
 }
 
+/*
+ * Признак плана в паспортной шапке: «Поставлен в план» — зелёный,
+ * пока плана нет — приглушённый. Стоит между статусом и видом
+ * заказа: заказ взят в работу, план внесён, дальше производство.
+ */
+.order-passport__chip--plan {
+    color: #0f3d1f;
+    background: #b9f3c9;
+    border-color: rgba(15, 61, 31, 0.2);
+}
+
+.order-passport__chip--no-plan {
+    color: #ffe2c2;
+    background: rgba(255, 255, 255, 0.06);
+    border-color: rgba(255, 255, 255, 0.22);
+}
+
 .order-passport__metrics {
     position: relative;
     z-index: 1;

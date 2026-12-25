@@ -33,6 +33,7 @@ import ru.company.production.repository.ZnpCellLinkView;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -179,17 +180,20 @@ public class WarehouseKittingService {
          * комплектования ячеек по ЗНП (KITTING_ZNP), детали и
          * материалы — только операции комплектования (KITTING).
          *
-         * Склад готовой продукции берёт только получение прибора для
-         * системы (DEVICE_RECEIPT): прибор не набирают из комплектации
-         * выпуска, его выдаёт отдельная операция маршрута.
+         * Склад готовой продукции берёт получение прибора для системы
+         * (DEVICE_RECEIPT) и комплектование прибора для системы
+         * (KITTING_DEVICE): обе операции закреплены за складом ГП, и
+         * обе являются работой этого склада.
          *
          * Признак живёт в разделе, а не в сервисе: два разреза одного
          * склада и его счётчик обязаны отбирать одну и ту же работу.
          */
         public List<String> operationTypeCodes() {
             return switch (this) {
-                case DEVICE ->
-                        List.of(OperationTypeCode.DEVICE_RECEIPT.name());
+                case DEVICE -> List.of(
+                        OperationTypeCode.DEVICE_RECEIPT.name(),
+                        OperationTypeCode.KITTING_DEVICE.name()
+                );
                 case ZNP ->
                         List.of(OperationTypeCode.KITTING_ZNP.name());
                 case PLAIN ->
@@ -646,6 +650,15 @@ public class WarehouseKittingService {
             String znpNumber = link.getZnpNumber();
 
             boolean completed = row.getCompletedAt() != null;
+
+            /*
+             * Просрочка: срок операции истёк, а факт не внесён.
+             * Проведённая строка просрочена быть не может — для неё
+             * просрочка не подписывается даже при прошедшей дате.
+             */
+            boolean overdue = !completed
+                    && row.getPlannedDate() != null
+                    && row.getPlannedDate().isBefore(LocalDate.now());
             String blocker = blockers.get(row.getId());
 
             String opName = row.getOperation().getOperationName() == null
@@ -705,7 +718,8 @@ public class WarehouseKittingService {
                                     .map(ProductClassifier::getDisplayName)
                                     .toList(),
                             designation,
-                            requiredCells
+                            requiredCells,
+                            overdue
                     ));
 
             numbers.putIfAbsent(

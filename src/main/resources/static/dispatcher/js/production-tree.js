@@ -248,6 +248,20 @@
         if (planForm) {
             planForm.addEventListener('submit', (event) => {
 
+                /*
+                 * Галочки по умолчанию принадлежат этой форме, но
+                 * отправка удаления перепривязывает их к себе;
+                 * возвращаем на место, иначе взятие в работу уйдёт
+                 * без отмеченных заказов.
+                 */
+                document.querySelectorAll('.order-check').forEach(
+                    (checkbox) => {
+                        if (checkbox.checked) {
+                            checkbox.setAttribute('form', 'planSelectedForm');
+                        }
+                    }
+                );
+
                 let any = false;
 
                 checkedBoxes().forEach((checkbox) => {
@@ -272,20 +286,32 @@
         /*
          * Удаление отмеченного: вышестоящий ЗНП уносит поддерево, а
          * строки выгрузки удалённых заказов возвращаются в буфер.
+         *
+         * Чекбоксы принадлежат форме «Взять в работу» (атрибут form в
+         * разметке), поэтому на время отправки формы удаления
+         * перепривязываем отмеченные к ней — иначе сервер получил бы
+         * пустой список и ответил «Не отмечено ни одного заказа».
          */
         const deleteForm = document.getElementById('deleteSelectedForm');
 
         if (deleteForm) {
             deleteForm.addEventListener('submit', (event) => {
 
-                const count = checkedBoxes().length;
+                const checked = checkedBoxes();
+
+                checked.forEach((checkbox) => {
+                    checkbox.setAttribute('form', 'deleteSelectedForm');
+                });
 
                 if (!confirm(
-                    'Удалить отмеченные заказы (' + count + ')? '
+                    'Удалить отмеченные заказы (' + checked.length + ')? '
                     + 'Входящие в отмеченные ЗНП также будут удалены, '
                     + 'а их строки выгрузки вернутся в буфер необработанных.'
                 )) {
                     event.preventDefault();
+                    checked.forEach((checkbox) => {
+                        checkbox.setAttribute('form', 'planSelectedForm');
+                    });
                 }
             });
         }

@@ -92,6 +92,25 @@ public class WorkshopDistributionService {
      * распределения и задаётся отдельным параметром.
      */
     static final int HORIZON_DAYS = 7 * DEFAULT_WEEKS;
+
+    /*
+     * Насколько назад опускается нижняя граница отбора разделов
+     * комплектования склада.
+     *
+     * Прежняя граница шла от сегодняшнего дня, и строка плана с
+     * прошедшей датой исчезала со склада в день, когда её срок
+     * истёк: просроченная работа становилась невидимой, и кладовщик
+     * не мог ни закрыть её, ни увидеть её хвост. Разделы склада
+     * теперь показывают весь незакрытый объём: строка уходит из
+     * списка только после проведения (факта), а не по календарю.
+     *
+     * Нижняя граница всё же остаётся — отбор по дате обязан
+     * использовать индекс, а строки древнее года на экране склада
+     * нечитаемы: годовой хвост отбирается тем же условием, что и
+     * текущий.
+     */
+    static final int KITTING_LOOKBACK_DAYS = 365;
+
     private static final BigDecimal SHIFT_HOURS = new BigDecimal("8");
 
     /** Подпись даты проведения в списках экземпляров. */
@@ -2202,8 +2221,8 @@ public class WorkshopDistributionService {
             return List.of();
         }
 
-        LocalDate from = LocalDate.now();
-        LocalDate to = from.plusDays(HORIZON_DAYS);
+        LocalDate from = LocalDate.now().minusDays(KITTING_LOOKBACK_DAYS);
+        LocalDate to = LocalDate.now().plusDays(HORIZON_DAYS);
 
         return groupAssigned(
                 scheduleRowRepo.findKittingForUnits(
@@ -2237,8 +2256,8 @@ public class WorkshopDistributionService {
             return 0L;
         }
 
-        LocalDate from = LocalDate.now();
-        LocalDate to = from.plusDays(HORIZON_DAYS);
+        LocalDate from = LocalDate.now().minusDays(KITTING_LOOKBACK_DAYS);
+        LocalDate to = LocalDate.now().plusDays(HORIZON_DAYS);
 
         return scheduleRowRepo.countKittingForUnits(
                 ScheduleRowStatus.CONFIRMED,
@@ -2269,8 +2288,8 @@ public class WorkshopDistributionService {
             return List.of();
         }
 
-        LocalDate from = LocalDate.now();
-        LocalDate to = from.plusDays(HORIZON_DAYS);
+        LocalDate from = LocalDate.now().minusDays(KITTING_LOOKBACK_DAYS);
+        LocalDate to = LocalDate.now().plusDays(HORIZON_DAYS);
 
         return scheduleRowRepo.findKittingForUnits(
                 ScheduleRowStatus.CONFIRMED,

@@ -50,6 +50,8 @@ import java.util.List;
  * @param cellDesignation обозначение ячейки из наименования операции
  * @param requiredCells   сколько ячеек требует наименование изделия
  *                        (0 — количество из наименования не задано)
+ * @param overdue        срок операции истёк, а факт не внесён —
+ *                        просрочка подписывается бейджем «Просрочено»
  */
 public record KittingZnpOperationRow(
         Long rowId,
@@ -64,7 +66,8 @@ public record KittingZnpOperationRow(
         List<String> attachedCellNumbers,
         List<String> expectedCellTypes,
         String cellDesignation,
-        Long requiredCells
+        Long requiredCells,
+        boolean overdue
 ) {
 
     /**
@@ -108,6 +111,20 @@ public record KittingZnpOperationRow(
     /** Дата плана в привычном формате — диалект java8time не подключён. */
     public String formattedDate() {
         return plannedDate == null ? "—" : plannedDate.format(RU_DATE);
+    }
+
+    /**
+     * Подпись срока с признаком просрочки: «12.02.2026» или
+     * «12.02.2026 (просрочено)».
+     *
+     * Просроченная работа обязана отличаться в колонке «План»:
+     * иначе кладовщик не видит, что срок уже истёк, и строка с
+     * вчерашней датой читалась бы как обычная работа.
+     */
+    public String plannedDateLabel() {
+        return overdue
+                ? formattedDate() + " (просрочено)"
+                : formattedDate();
     }
 
     /**

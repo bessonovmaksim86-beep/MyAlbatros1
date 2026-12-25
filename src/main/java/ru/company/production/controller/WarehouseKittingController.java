@@ -90,7 +90,23 @@ public class WarehouseKittingController {
 
         addSectionAttributes(section, model);
 
-        model.addAttribute("products", products);
+        /*
+         * Проведённые изделия — отдельная половина списка: у
+         * изделия все операции закрыты фактом, когда проведена
+         * каждая из них. Такие изделия уходят вниз страницы, а
+         * кладовщик видит в основном списке только живую работу.
+         */
+        List<KittingZnpSerialRow> pending = products.stream()
+                .filter(product -> !product.allCompleted())
+                .toList();
+
+        List<KittingZnpSerialRow> completed = products.stream()
+                .filter(KittingZnpSerialRow::allCompleted)
+                .toList();
+
+        model.addAttribute("products", pending);
+        model.addAttribute("completedProducts", completed);
+        model.addAttribute("completedProductCount", completed.size());
 
         return section.getView();
     }
@@ -114,10 +130,7 @@ public class WarehouseKittingController {
                 kittingService.findPlainOperations(section);
 
         addSectionAttributes(section, model);
-
-        model.addAttribute("operations", operations);
-
-        model.addAttribute("instanceCount", countInstances(operations));
+        addCompletedSection(operations, model);
 
         return section.getView();
     }
@@ -140,10 +153,7 @@ public class WarehouseKittingController {
                 kittingService.findOperations(section);
 
         addSectionAttributes(section, model);
-
-        model.addAttribute("operations", operations);
-
-        model.addAttribute("instanceCount", countInstances(operations));
+        addCompletedSection(operations, model);
 
         return section.getView();
     }
@@ -476,33 +486,6 @@ public class WarehouseKittingController {
         return "redirect:/warehouse/kitting-" + target.param();
     }
 
-    /*
-     * Список раздела: операции комплектования его подразделения плюс
-     * подписи заголовка. Горизонт планирования и набор типов операций
-     * заданы сервисом — раздел их не переопределяет, иначе два склада
-     * начали бы считать комплектование по-разному.
-     */
-    private String section(
-            WarehouseKittingService.Section section,
-            Model model
-    ) {
-        List<AssignedOperationView> operations =
-                kittingService.findOperations(section);
-
-        addSectionAttributes(section, model);
-
-        model.addAttribute("operations", operations);
-
-        /*
-         * Список строится поштучно, поэтому в шапке карточки считается
-         * число изделий, а не групп: кладовщику важно, сколько изделий
-         * собрать, а не на сколько операций они легли.
-         */
-        model.addAttribute("instanceCount", countInstances(operations));
-
-        return section.getView();
-    }
-
     /**
      * Подписи раздела: заголовок, описание и ключ активной страницы.
      *
@@ -531,5 +514,36 @@ public class WarehouseKittingController {
                 .filter(Objects::nonNull)
                 .mapToLong(List::size)
                 .sum();
+    }
+
+    /**
+     * Проведённые работы — отдельная половина списка раздела.
+     *
+     * Группа уходит в «Проведённые», когда закрыты ВСЕ её
+     * экземпляры (тот же порог, что в «Мои операции»): строка
+     * списка — это «операция + дата плана», и разрезать группу
+     * между половинами означало бы показать кладовщику строку без
+     * части её экземпляров. Группа, где закрыт хотя бы один
+     * экземпляр, остаётся в основном списке — там виден и прогресс,
+     * и то, что ещё осталось.
+     *
+     * Половины собираются разрезом одного и того же списка, поэтому
+     * сумма цифр сходится с тем, что кладовщик видит на экране.
+     */
+    private void addCompletedSection(
+            List<AssignedOperationView> operations,
+            Model model
+    ) {
+        List<AssignedOperationView> completed = operations.stream()
+                .filter(AssignedOperationView::allCompleted)
+                .toList();
+
+        List<AssignedOperationView> pending = operations.stream()
+                .filter(op -> !op.allCompleted())
+                .toList();
+
+        model.addAttribute("completedOperations", completed);
+        model.addAttribute("completedCount", countInstances(completed));
+        model.addAttribute("pendingOperations", pending);
     }
 }

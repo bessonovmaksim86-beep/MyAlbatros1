@@ -300,6 +300,60 @@ class OrderPassportMarkupTest {
     }
 
     @Test
+    @DisplayName("карточка заказа: признак «Поставлен в план» между статусом и видом заказа")
+    void passportShowsPlanChipBetweenStatusAndType() {
+
+        CustomerOrder order = new CustomerOrder();
+
+        order.setNumber("ЗП-2026-014");
+        order.setCustomer(customer("ООО «Заказчик»"));
+        order.setOrderDate(LocalDate.of(2026, 3, 2));
+        order.setDueDate(LocalDate.of(2026, 6, 30));
+        order.setStatus(CustomerOrderStatus.IN_WORK);
+        order.setOrderType(CustomerOrderType.PRODUCTION);
+
+        Map<String, Object> variables = customerVariables(
+                order,
+                List.of(
+                        customerItem(
+                                1,
+                                1212,
+                                "ДУУ2М-100",
+                                new BigDecimal("10"),
+                                new BigDecimal("4"),
+                                CustomerOrderItemStatus.IN_WORK,
+                                "Датчик давления"
+                        )
+                ),
+                new LinkedHashMap<>()
+        );
+
+        variables.put("planConfirmed", true);
+
+        String html = render("dispatcher/order/view", variables);
+
+        int statusAt = html.indexOf("В работе");
+        int planAt = html.indexOf("Поставлен в план");
+        int typeAt = html.indexOf("Производство");
+
+        assertTrue(planAt >= 0,
+                "чип «Поставлен в план» не отрисован: " + html);
+
+        assertTrue(statusAt >= 0 && planAt > statusAt,
+                "чип плана не встал после статуса «В работе»: " + html);
+
+        assertTrue(typeAt >= 0 && planAt < typeAt,
+                "чип плана не встал перед видом заказа «Производство»: " + html);
+
+        variables.put("planConfirmed", false);
+
+        String unplanned = render("dispatcher/order/view", variables);
+
+        assertTrue(unplanned.contains("План не внесён"),
+                "признак отсутствия плана не показан: " + unplanned);
+    }
+
+    @Test
     @DisplayName("паспорт ЗНП: шапка выпуска и карточки изделий")
     void productionOrderPassportShowsWholeItems() {
 

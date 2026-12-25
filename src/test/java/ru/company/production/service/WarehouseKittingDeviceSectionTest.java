@@ -73,11 +73,14 @@ class WarehouseKittingDeviceSectionTest {
     }
 
     @Test
-    @DisplayName("склад ГП берёт только получение прибора для системы")
+    @DisplayName("склад ГП берёт получение и комплектование прибора для системы")
     void deviceSectionTakesDeviceReceiptOnly() {
 
         assertEquals(
-                List.of(OperationTypeCode.DEVICE_RECEIPT.name()),
+                List.of(
+                        OperationTypeCode.DEVICE_RECEIPT.name(),
+                        OperationTypeCode.KITTING_DEVICE.name()
+                ),
                 WarehouseKittingService.Section.DEVICE.operationTypeCodes()
         );
 
@@ -133,7 +136,10 @@ class WarehouseKittingDeviceSectionTest {
 
         verify(distributionService).findKittingOperations(
                 List.of(10L),
-                List.of(OperationTypeCode.DEVICE_RECEIPT.name())
+                List.of(
+                        OperationTypeCode.DEVICE_RECEIPT.name(),
+                        OperationTypeCode.KITTING_DEVICE.name()
+                )
         );
     }
 

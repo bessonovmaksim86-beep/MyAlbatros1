@@ -99,12 +99,11 @@
             </div>
 
             <span class="badge"
-                  th:if="${operations != null and !#lists.isEmpty(operations)}">
+                  th:if="${pendingOperations != null and !#lists.isEmpty(pendingOperations)}">
 
                 Операций:
 
-                <strong th:text="${instanceCount != null
-                        ? instanceCount : #lists.size(operations)}">
+                <strong th:text="${#lists.size(pendingOperations)}">
                     0
                 </strong>
             </span>
@@ -113,7 +112,7 @@
         <div class="card-body">
 
             <div class="alert danger"
-                 th:if="${operations == null or #lists.isEmpty(operations)}">
+                 th:if="${pendingOperations == null or #lists.isEmpty(pendingOperations)}">
 
                 <p th:text="${sectionKey == 'device'
                         ? 'Получения прибора в маршрутах нет: склад готовой продукции не комплектует, пока технолог не поставит эту операцию в техпроцесс'
@@ -125,7 +124,7 @@
 
             </div>
 
-            <th:block th:unless="${operations == null or #lists.isEmpty(operations)}">
+            <th:block th:unless="${pendingOperations == null or #lists.isEmpty(pendingOperations)}">
 
                 <!--
                     Поиск по списку: ЗНП, название операции, заказ
@@ -184,12 +183,12 @@
 
                         <tbody>
 
-                        <th:block th:each="operation : ${operations}">
+                        <th:block th:each="operation : ${pendingOperations}">
 
                             <tr th:each="inst : ${operation.instances}"
                                 class="kitting-plain-row"
-                                th:classappend="${inst.blocked()}
-                                        ? ' is-blocked' : ''">
+                                th:classappend="${operation.overdue()}
+                                        ? ' is-overdue' : ''">
 
                                 <td th:text="${inst.znpLabel()}">
                                     ЗНП-2026-014
@@ -207,8 +206,22 @@
                                     ЗП-12
                                 </td>
 
-                                <td th:text="${operation.formattedDate()}">
-                                    12.02.2026
+                                <td>
+                                    <span th:text="${operation.plannedDateLabel()}">
+                                        12.02.2026
+                                    </span>
+
+                                    <!--
+                                        Просрочка: срок истёк, а факт
+                                        не внесён. Бейдж показывает
+                                        кладовщику, что работа
+                                        просрочена.
+                                    -->
+                                    <span class="badge badge--danger"
+                                          th:if="${operation.overdue()}"
+                                          style="margin-left: 8px;">
+                                        Просрочено
+                                    </span>
                                 </td>
 
                                 <td class="kitting-plain-action">
@@ -278,6 +291,111 @@
                 </div>
 
             </th:block>
+
+        </div>
+    </section>
+
+    <!--
+        Проведённые работы — отдельная карточка под основным
+        списком. Группа уходит сюда, когда закрыты все её
+        экземпляры: кладовщик видит историю проведённой работы
+        склада и не путает её с текущими заданиями.
+    -->
+    <section class="card"
+             th:if="${completedOperations != null and !#lists.isEmpty(completedOperations)}">
+
+        <div class="card-head">
+
+            <div>
+
+                <h2>Проведённые</h2>
+
+                <small>
+                    Работы склада, по которым внесён факт проведения.
+                    Группа показывается здесь, когда закрыты все её
+                    экземпляры
+                </small>
+
+            </div>
+
+            <span class="badge badge--success">
+
+                Проведено операций:
+
+                <strong th:text="${completedCount}">
+                    0
+                </strong>
+            </span>
+        </div>
+
+        <div class="card-body">
+
+            <div class="table-wrap">
+
+                <table class="data-table kitting-plain-table">
+
+                    <colgroup>
+                        <col class="col-znp">
+                        <col class="col-op">
+                        <col class="col-orders">
+                        <col class="col-date">
+                        <col class="col-toggle">
+                    </colgroup>
+
+                    <thead>
+
+                    <tr>
+                        <th>ЗНП</th>
+                        <th>Операция</th>
+                        <th>Заказ покупателя</th>
+                        <th>План</th>
+                        <th>Проведено</th>
+                    </tr>
+
+                    </thead>
+
+                    <tbody>
+
+                    <th:block th:each="operation : ${completedOperations}">
+
+                        <tr th:each="inst : ${operation.instances}"
+                            class="kitting-plain-row">
+
+                            <td th:text="${inst.znpLabel()}">
+                                ЗНП-2026-014
+                            </td>
+
+                            <td class="cell-op">
+                                <strong th:text="${operation.title()}">
+                                    Комплектование
+                                </strong>
+                            </td>
+
+                            <td th:text="${inst.orderNumber != null
+                                    and !inst.orderNumber.isBlank()
+                                    ? inst.orderNumber : '—'}">
+                                ЗП-12
+                            </td>
+
+                            <td th:text="${operation.formattedDate()}">
+                                12.02.2026
+                            </td>
+
+                            <td>
+                                <span class="badge badge--success"
+                                      th:text="'Проведён ' + ${inst.completedLabel()}">
+                                    Проведён 12.02.2026 14:05
+                                </span>
+                            </td>
+
+                        </tr>
+
+                    </th:block>
+
+                    </tbody>
+                </table>
+
+            </div>
 
         </div>
     </section>

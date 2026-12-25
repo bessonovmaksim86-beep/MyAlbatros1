@@ -618,6 +618,26 @@
                                 Новый
                             </span>
 
+                            <!--
+                                Поставлен ли заказ в план: в плане есть
+                                подтверждённые строки графика. Чип стоит
+                                между статусом и видом заказа — это и
+                                есть этап жизненного цикла: заказ взят в
+                                работу, план внесён, дальше производство.
+                                Два span, а не classappend: имя класса с
+                                двойным подчёркиванием Thymeleaf принял бы
+                                за препроцессинг выражения.
+                            -->
+                            <span class="order-passport__chip order-passport__chip--plan"
+                                  th:if="${planConfirmed}">
+                                Поставлен в план
+                            </span>
+
+                            <span class="order-passport__chip order-passport__chip--no-plan"
+                                  th:unless="${planConfirmed}">
+                                План не внесён
+                            </span>
+
                             <span class="order-passport__chip"
                                   th:text="${order.orderTypeDisplayName}">
                                 Вид заказа

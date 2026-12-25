@@ -70,4 +70,38 @@ public record KittingZnpSerialRow(
         return operations.stream()
                 .anyMatch(KittingZnpOperationRow::canComplete);
     }
+
+    /**
+     * Есть ли просроченная операция: срок истёк, а факт не внесён.
+     *
+     * По этой цифре главная строка изделия помечается бейджем
+     * «просрочено»: кладовщик видит, что работа изделия просрочена,
+     * ещё до раскрытия панели операций.
+     */
+    public boolean hasOverdue() {
+        if (operations == null) {
+            return false;
+        }
+
+        return operations.stream()
+                .anyMatch(KittingZnpOperationRow::overdue);
+    }
+
+    /**
+     * Закрыты ли все операции изделия — признак «проведённое»
+     * изделие.
+     *
+     * Изделие уходит из основного списка в проведённые, когда
+     * закрыта каждая его операция: порог «все», а не «хотя бы
+     * одна», — иначе остаток работы изделия потерялся бы за
+     * проведённой частью.
+     */
+    public boolean allCompleted() {
+        if (operations == null || operations.isEmpty()) {
+            return false;
+        }
+
+        return operations.stream()
+                .allMatch(KittingZnpOperationRow::completed);
+    }
 }

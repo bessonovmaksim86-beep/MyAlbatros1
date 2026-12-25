@@ -159,11 +159,42 @@ public record AssignedOperationView(
         return plannedDate == null ? "" : plannedDate.toString();
     }
 
-    /** Заказы группы одной строкой: «ЗП-12, ЗП-18». */
+    /**
+     * Заказы группы одной строкой: «ЗП-12, ЗП-18».
+     */
     public String ordersLabel() {
         return orderNumbers == null || orderNumbers.isEmpty()
                 ? "—"
                 : String.join(", ", orderNumbers);
+    }
+
+    /**
+     * Срок группы истёк, а факт не внесён — просрочка.
+     *
+     * Группа считается просроченной, если хотя бы один её
+     * незакрытый экземпляр стоит с плановой датой в прошедшем:
+     * закрытые экземпляры просрочены быть не могут, и строка, где
+     * всё уже проведено, не несёт этого признака.
+     */
+    public boolean overdue() {
+        if (instances == null || instances.isEmpty()
+                || plannedDate == null
+                || !plannedDate.isBefore(LocalDate.now())) {
+            return false;
+        }
+
+        return instances.stream()
+                .anyMatch(inst -> !inst.completed());
+    }
+
+    /**
+     * Дата плана с признаком просрочки: «12.02.2026» или
+     * «12.02.2026 (просрочено)».
+     */
+    public String plannedDateLabel() {
+        return overdue()
+                ? formattedDate() + " (просрочено)"
+                : formattedDate();
     }
 
     /**

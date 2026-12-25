@@ -72,6 +72,34 @@ public interface TechProcessOperationRepository
     );
 
     /**
+     * Узлы всех действующих маршрутов, где встречается операция.
+     *
+     * Нужен достраиванию задания на комплектование при взятии ЗНП в
+     * работу: маршрут изделия ({@code ZnpKittingGroupMatcher#routeOf})
+     * может не содержать привязанную операцию — тогда маршрут выгрузки
+     * и маршрут планирования разошлись. В этом случае узел берут из
+     * любого действующего маршрута, в котором операция участвует, —
+     * главное, чтобы позиция в маршруте и трудоёмкость были настоящими.
+     */
+    @EntityGraph(attributePaths = {
+            "operation",
+            "operation.operationName",
+            "operation.operationType",
+            "techProcess"
+    })
+    @Query("""
+            select node
+            from TechProcessOperation node
+            join node.techProcess techProcess
+            where node.operation.id = :operationId
+              and techProcess.active = true
+            order by techProcess.id asc, node.position asc
+            """)
+    List<TechProcessOperation> findActiveNodesByOperation(
+            @Param("operationId") Long operationId
+    );
+
+    /**
      * Комплектовочные операции базового техпроцесса, назначенного
      * классификатору серийника.
      *

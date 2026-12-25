@@ -12,6 +12,7 @@ import ru.company.production.entity.CustomerOrderItem;
 import ru.company.production.entity.KittingType;
 import ru.company.production.entity.Operation;
 import ru.company.production.entity.OperationTypeCode;
+import ru.company.production.entity.OrderScheduleRow;
 import ru.company.production.entity.ProductClassifier;
 import ru.company.production.entity.ProductSerial;
 import ru.company.production.entity.ProductSerialStatus;
@@ -56,6 +57,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -1231,6 +1233,18 @@ public class ProductionOrderService {
      */
     @Transactional
     public ProductionOrder plan(Long id) {
+        return planWithResult(id).order();
+    }
+
+    /**
+     * Взятие заказа на производство в работу с итогом по комплектованию.
+     *
+     * {@code kittingTasksCreated} — сколько недостающих заданий на
+     * комплектование завёл план: контроллер показывает их число
+     * диспетчеру, чтобы взятие в работу не было «молчаливым».
+     */
+    @Transactional
+    public PlanResult planWithResult(Long id) {
 
         ProductionOrder order = requireActiveOrder(id);
 
@@ -1295,6 +1309,8 @@ public class ProductionOrderService {
          * обязан вернуться до любых изменений статуса, иначе часть дерева
          * осталась бы переведённой.
          */
+        int kittingTasksCreated = planMissingKittingTasks(order);
+
         requireChildrenPlanned(order);
 
         /*
@@ -1349,7 +1365,198 @@ public class ProductionOrderService {
             orderSchedulingService.confirmProductionOrder(order.getId());
         }
 
-        return order;
+        return new PlanResult(order, kittingTasksCreated);
+    }
+
+    /** Итог взятия заказа на производство в работу. */
+    public record PlanResult(ProductionOrder order, int kittingTasksCreated) {
+    }
+
+    /**
+     * Заводит недостающие задания на комплектование в план заказа
+     * покупателя.
+     *
+     * Маршрут выгрузки и маршрут планирования могут разойтись (V112):
+     * комплектовочная операция, к которой привязан ЗНП, может
+     * отсутствовать в плане заказа покупателя вовсе. Тогда страж «всё
+     * спланировано» заблокировал бы взятие в работу навсегда, хотя сам
+     * заказ покупателя уже в плане. Вместо отказа строка плана создаётся
+     * здесь — по каждому привязанному ЗНП, у которого операция не имеет
+     * ни одной строки в плане, — и склад видит работу по каждому из них.
+     *
+     * Операция, у которой в плане уже есть хоть одна строка (хотя бы
+     * черновик), не трогается: она уже спланирована или ждёт
+     * подтверждения, и дублировать её значит удвоить задание склада.
+     *
+     * @return число созданных строк плана
+     */
+    private int planMissingKittingTasks(ProductionOrder order) {
+
+        int created = 0;
+        Set<String> handled = new HashSet<>();
+
+        for (ProductionOrder node : subtree(order)) {
+
+            if (node.getId() == null || isClosed(node.getStatus())) {
+                continue;
+            }
+
+            List<SerialProductionOrder> links =
+                    serialProductionOrderRepository
+                            .findDetailsByProductionOrderId(node.getId());
+
+            if (links == null) {
+                continue;
+            }
+
+            for (SerialProductionOrder link : links) {
+
+                Operation operation = link.getOperation();
+                ProductSerial serial = link.getSerial();
+
+                if (operation == null || operation.getId() == null
+                        || serial == null) {
+                    continue;
+                }
+
+                CustomerOrderItem item = serial.getCustomerOrderItem();
+
+                if (item == null || item.getPosition() == null) {
+                    continue;
+                }
+
+                CustomerOrder customerOrder = item.getCustomerOrder();
+
+                if (customerOrder == null || customerOrder.getId() == null) {
+                    continue;
+                }
+
+                Long orderId = customerOrder.getId();
+                Long operationId = operation.getId();
+
+                if (!handled.add(orderId + ":" + operationId)) {
+                    continue;
+                }
+
+                /*
+                 * В плане уже есть строка этой операции — хотя бы
+                 * черновик: операция спланирована или ждёт подтверждения,
+                 * новая строка только удвоила бы задание склада.
+                 */
+                if (orderScheduleRowRepository
+                        .countByOrderAndOperation(orderId, operationId) > 0) {
+                    continue;
+                }
+
+                TechProcessOperation routeNode = routeNodeFor(
+                        serial.getProductClassifier(), operationId);
+
+                if (routeNode == null) {
+                    continue;
+                }
+
+                OrderScheduleRow row = new OrderScheduleRow();
+
+                row.setCustomerOrder(customerOrder);
+                row.setItemPosition(item.getPosition());
+                row.setInstanceIndex(
+                        instanceIndexOf(item.getId(), serial.getId()));
+                row.setTechProcess(routeNode.getTechProcess());
+                row.setOperation(operation);
+                row.setOrganizationUnit(operation.getOrganizationUnit());
+                row.setSeq(routeNode.getPosition() == null
+                        ? 0
+                        : routeNode.getPosition());
+                row.setPlannedDate(
+                        plannedDateFor(orderId, item.getPosition()));
+                row.setLaborHours(routeNode.getLaborHours() == null
+                        ? BigDecimal.ZERO
+                        : routeNode.getLaborHours());
+                row.setStatus(ScheduleRowStatus.CONFIRMED);
+
+                orderScheduleRowRepository.save(row);
+                created++;
+            }
+        }
+
+        return created;
+    }
+
+    /**
+     * Узел маршрута для комплектовочной операции: сначала маршрут
+     * изделия серийника, а при его несовпадении — любой действующий
+     * маршрут, в котором операция участвует (маршрут выгрузки и маршрут
+     * планирования могли разойтись).
+     */
+    private TechProcessOperation routeNodeFor(
+            ProductClassifier classifier,
+            Long operationId
+    ) {
+        if (classifier != null && classifier.getId() != null) {
+            TechProcess route =
+                    kittingGroupMatcher.routeOf(classifier.getId());
+
+            if (route != null && route.getId() != null) {
+                TechProcessOperation node = techProcessOperationRepository
+                        .findNodeOfProcessAndOperation(
+                                route.getId(), operationId)
+                        .orElse(null);
+
+                if (node != null) {
+                    return node;
+                }
+            }
+        }
+
+        List<TechProcessOperation> nodes =
+                techProcessOperationRepository.findActiveNodesByOperation(
+                        operationId);
+
+        return nodes == null || nodes.isEmpty() ? null : nodes.get(0);
+    }
+
+    /** 0-based номер экземпляра серийника внутри его позиции. */
+    private int instanceIndexOf(Long customerOrderItemId, Long serialId) {
+
+        List<Long> serialIds = productionOrderItemRepository
+                .findSerialIdsByCustomerOrderItemOrdered(customerOrderItemId);
+
+        if (serialIds == null) {
+            return 0;
+        }
+
+        int index = serialIds.indexOf(serialId);
+
+        return index < 0 ? 0 : index;
+    }
+
+    /**
+     * Плановая дата новой строки: день последней работы позиции, при его
+     * отсутствии — день последней работы заказа, иначе сегодня.
+     */
+    private LocalDate plannedDateFor(Long orderId, Integer itemPosition) {
+
+        LocalDate today = LocalDate.now();
+
+        LocalDate date = orderScheduleRowRepository
+                .findMaxPlannedDateByOrderAndPosition(
+                        orderId, itemPosition, ScheduleRowStatus.CONFIRMED);
+
+        if (date == null) {
+            date = orderScheduleRowRepository.findMaxPlannedDateByOrder(
+                    orderId, ScheduleRowStatus.CONFIRMED);
+        }
+
+        /*
+         * Дата не может быть раньше сегодняшнего: разделы комплектования
+         * отбирают строки от today по горизонт, и строка «вчера» осталась бы
+         * невидимой для склада, хотя работа только что выдана.
+         */
+        if (date == null || date.isBefore(today)) {
+            return today;
+        }
+
+        return date;
     }
 
     /**
@@ -1575,15 +1782,46 @@ public class ProductionOrderService {
             return false;
         }
 
+        /*
+         * Подтверждён ли план заказа покупателя вообще: без этой
+         * проверки «операции нет в плане» означало бы просто «плана
+         * ещё нет», и страж перестал бы работать до планирования.
+         */
+        boolean orderPlanned =
+                orderScheduleRowRepository.countConfirmedByOrder(
+                        customerOrderId,
+                        ScheduleRowStatus.CONFIRMED
+                ) > 0;
+
         for (Long operationId : operationIds) {
 
             if (orderScheduleRowRepository.countConfirmedByOrderAndOperation(
                     customerOrderId,
                     operationId,
                     ScheduleRowStatus.CONFIRMED
-            ) == 0) {
-                return false;
+            ) > 0) {
+                continue;
             }
+
+            /*
+             * Операции нет в плане заказа покупателя вовсе (ни одной
+             * строки, даже черновика): маршрут выгрузки и маршрут
+             * планирования разошлись (V112), и ЗНП привязан к операции
+             * другого техпроцесса. В этом плане такой операции не будет
+             * никогда — требовать её подтверждения значит навсегда
+             * заблокировать заказ, хотя сам заказ покупателя уже в
+             * плане. Черновик (DRAFT) — другое дело: строка есть, но
+             * план не подтверждён, и заказ ждёт.
+             */
+            if (orderPlanned
+                    && orderScheduleRowRepository.countByOrderAndOperation(
+                            customerOrderId,
+                            operationId
+                    ) == 0) {
+                continue;
+            }
+
+            return false;
         }
 
         return true;

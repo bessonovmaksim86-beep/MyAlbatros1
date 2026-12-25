@@ -1844,6 +1844,41 @@ body {
     background: #fdf3e6;
 }
 
+/*
+ * Просроченная работа: строка подсвечена красным — срок истёк, а
+ * факт не внесён. Тот же приём, что у is-blocked, но цвет
+ * предупреждает о просрочке, а не о блокировке.
+ */
+.kitting-plain-row.is-overdue {
+    background: #fff0f1;
+    box-shadow: inset 3px 0 0 #c73a43;
+}
+
+.kitting-plain-row.is-overdue:hover {
+    background: #ffe4e7;
+}
+
+/*
+ * Модификаторы бейджей разделов комплектования. Базовый .badge
+ * задан в technology.css и по умолчанию зелёный; модификаторы
+ * переопределяют цвет под вердикт: просрочка — красная, ожидание
+ * — янтарная, проведённая работа — зелёная.
+ */
+.badge--danger {
+    background: #fff0f1;
+    color: #c73a43;
+}
+
+.badge--attention {
+    background: #fff1dd;
+    color: #a45c00;
+}
+
+.badge--success {
+    background: #e8f5ee;
+    color: #18794e;
+}
+
 .kitting-plain-action {
     text-align: right;
     white-space: nowrap;

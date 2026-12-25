@@ -99,6 +99,26 @@ public interface ProductionOrderItemRepository
     );
 
     /**
+     * Серийники позиции заказа покупателя в порядке позиций выпуска.
+     *
+     * Нужен восстановлению {@code instanceIndex} строки графика для
+     * комплектовочной операции, привязанной к конкретному серийнику
+     * (при взятии ЗНП в работу): план заказа покупателя различает
+     * экземпляры одной позиции именно этим номером, а состав выпуска
+     * задаёт его порядком {@code position}. Индекс номера в этом списке
+     * и есть 0-based номер экземпляра.
+     */
+    @Query("""
+            select item.serial.id
+            from ProductionOrderItem item
+            where item.customerOrderItem.id = :customerOrderItemId
+            order by item.position asc
+            """)
+    List<Long> findSerialIdsByCustomerOrderItemOrdered(
+            @Param("customerOrderItemId") Long customerOrderItemId
+    );
+
+    /**
      * Серийники выпуска для набора заказов на производство — колонка
      * «Серийник(и)» списка заказов и фильтр по типу изделия.
      *

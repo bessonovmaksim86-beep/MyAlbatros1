@@ -668,6 +668,10 @@ public interface ProductSerialRepository
      * отменённый заказ деактивируется и обязан вернуть ячейку на склад,
      * иначе заказ, которого больше нет, держал бы номер занятым.
      *
+     * Закрытый заказ (status = DONE) тоже не держит номер: групповой ЗНП,
+     * состав которого принят на склад, завершил работу, и ячейка должна
+     * мочь войти в следующий ЗНП на комплектование.
+     *
      * Внесённые в конкретный ЗНП ячейки читаются не отсюда, а прямо из
      * матрицы этого заказа (см. SerialProductionOrderRepository
      * .findByProductionOrderId): перечню склада они уже не принадлежат.
@@ -689,6 +693,8 @@ public interface ProductSerialRepository
                     join link.productionOrder ord
                     where link.serial.id = serial.id
                       and ord.active = true
+                      and ord.status <>
+                          ru.company.production.entity.ProductionOrderStatus.DONE
               )
             order by serial.productClassifier.code asc,
                      serial.serial asc
@@ -719,6 +725,9 @@ public interface ProductSerialRepository
      * внесённую в другой заказ, принять вторично нельзя, иначе один
      * номер попал бы в два заказа.
      *
+     * Закрытый заказ (status = DONE) тоже не держит номер: групповой ЗНП
+     * завершил работу, и подсборка должна мочь войти в следующий ЗНП.
+     *
      * Классификатор подтянут fetch-join'ом: строка перечня печатает
      * полный номер и наименование, а open-in-view выключен.
      */
@@ -738,6 +747,8 @@ public interface ProductSerialRepository
                     join link.productionOrder ord
                     where link.serial.id = serial.id
                       and ord.active = true
+                      and ord.status <>
+                          ru.company.production.entity.ProductionOrderStatus.DONE
               )
             order by classifier.code asc, serial.serial asc
             """)
