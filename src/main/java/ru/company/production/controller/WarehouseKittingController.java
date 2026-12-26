@@ -8,9 +8,10 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseBody;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 import ru.company.production.dto.AssignedOperationView;
-import ru.company.production.dto.KittingZnpSerialRow;
+import ru.company.production.dto.KittingZnpOperationRow;
 import ru.company.production.entity.AppUser;
 import ru.company.production.repository.UserRepository;
 import ru.company.production.service.CustomerOrderSuspensionService;
@@ -20,7 +21,9 @@ import ru.company.production.service.OperationControlParamService;
 import ru.company.production.service.WorkshopDistributionService;
 
 import java.time.LocalDate;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -74,39 +77,39 @@ public class WarehouseKittingController {
     /**
      * Комплектование ЗНП — работы склада комплектования.
      *
-     * Список разрезан «изделие → операции»: серийный номер принадлежит
-     * экземпляру, а не группе операций, поэтому главной строкой идёт
-     * изделие, а его операции раскрываются по клику. Операции без
-     * поднятого заказа-комплектующего в список не попадают — проводить
-     * их не под что.
+     * Плоский список операций, как у «Комплектования деталей и
+     * материалов»: строка таблицы — одно проведение, первая колонка —
+     * номер заказа-комплектующего (ЗНП), далее операция, заказ
+     * покупателя, состав ЗНП с полем внесения ячейки, план и
+     * проведение. Операции без поднятого заказа-комплектующего в
+     * список не попадают — проводить их не под что.
      */
     @GetMapping({"/kitting-znp", "/kitting-znp/"})
     public String znp(Model model) {
         WarehouseKittingService.Section section =
                 WarehouseKittingService.Section.ZNP;
 
-        List<KittingZnpSerialRow> products =
-                kittingService.findZnpProducts(section);
+        List<KittingZnpOperationRow> operations =
+                kittingService.findZnpOperations(section);
 
         addSectionAttributes(section, model);
 
         /*
-         * Проведённые изделия — отдельная половина списка: у
-         * изделия все операции закрыты фактом, когда проведена
-         * каждая из них. Такие изделия уходят вниз страницы, а
-         * кладовщик видит в основном списке только живую работу.
+         * Проведённые операции — отдельная половина списка: строка
+         * уходит вниз страницы, когда факт внесён, и кладовщик видит
+         * в основном списке только живую работу.
          */
-        List<KittingZnpSerialRow> pending = products.stream()
-                .filter(product -> !product.allCompleted())
+        List<KittingZnpOperationRow> pending = operations.stream()
+                .filter(operation -> !operation.completed())
                 .toList();
 
-        List<KittingZnpSerialRow> completed = products.stream()
-                .filter(KittingZnpSerialRow::allCompleted)
+        List<KittingZnpOperationRow> completed = operations.stream()
+                .filter(KittingZnpOperationRow::completed)
                 .toList();
 
-        model.addAttribute("products", pending);
-        model.addAttribute("completedProducts", completed);
-        model.addAttribute("completedProductCount", completed.size());
+        model.addAttribute("operations", pending);
+        model.addAttribute("completedOperations", completed);
+        model.addAttribute("completedCount", completed.size());
 
         return section.getView();
     }
@@ -484,6 +487,59 @@ public class WarehouseKittingController {
         }
 
         return "redirect:/warehouse/kitting-" + target.param();
+    }
+
+    /**
+     * Внесение ячейки без перезагрузки страницы.
+     *
+     * Тот же {@link WarehouseKittingService#attachCellToZnp}, что и у
+     * обычной формы, но ответ — JSON: раздел обновляет строку на
+     * месте, кладовщик остаётся в том же окне и может вписать
+     * следующую ячейку, не теряя место в списке. Успешный ответ несёт
+     * состав заказа после внесения — из него строка пересчитывает
+     * подсказку «внесено/осталось» и номера состава. Отказ несёт
+     * причину, которую раздел показывает окном.
+     */
+    @PostMapping("/kitting/attach-cell-json")
+    @ResponseBody
+    public Map<String, Object> attachCellJson(
+            @RequestParam("rowId") Long rowId,
+            @RequestParam("cellNumber") String cellNumber,
+            Authentication authentication
+    ) {
+        AppUser user = userRepository
+                .findWithUnitsByUsernameIgnoreCase(
+                        authentication.getName()
+                )
+                .orElseThrow(() -> new IllegalStateException(
+                        "Учётная запись пользователя не найдена"
+                ));
+
+        Map<String, Object> body = new LinkedHashMap<>();
+
+        try {
+            WarehouseKittingService.KittingResult result =
+                    kittingService.attachCellToZnp(
+                            rowId, cellNumber, user);
+
+            body.put("ok", result.completed());
+            body.put("message", result.message());
+
+            if (result.completed()) {
+                body.put("attachedNumbers", result.attachedNumbers());
+                body.put("attachedCount", result.attachedCount());
+            }
+        } catch (RuntimeException ex) {
+            body.put("ok", false);
+            body.put(
+                    "message",
+                    ex.getMessage() == null
+                            ? "Не удалось привязать ячейку"
+                            : ex.getMessage()
+            );
+        }
+
+        return body;
     }
 
     /**

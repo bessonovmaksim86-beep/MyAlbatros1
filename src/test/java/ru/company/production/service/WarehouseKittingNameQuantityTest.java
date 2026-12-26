@@ -23,12 +23,14 @@ import ru.company.production.repository.ProductClassifierRepository;
 import ru.company.production.repository.ProductSerialRepository;
 import ru.company.production.repository.ProductionOrderItemRepository;
 import ru.company.production.repository.SerialProductionOrderRepository;
+import ru.company.production.repository.ZnpCellLinkView;
 
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -162,6 +164,29 @@ class WarehouseKittingNameQuantityTest {
         return user;
     }
 
+    /** Строка матрицы «ячейка вошла в заказ» — ответ состава заказа. */
+    private static ZnpCellLinkView cellLink(String znpNumber,
+                                            String cellNumber) {
+
+        return new ZnpCellLinkView() {
+
+            @Override
+            public String getZnpNumber() {
+                return znpNumber;
+            }
+
+            @Override
+            public Long getSerialId() {
+                return 2L;
+            }
+
+            @Override
+            public String getCellNumber() {
+                return cellNumber;
+            }
+        };
+    }
+
     /** Общие заглушки привязки: номер проходит все проверки склада. */
     private void stubAttach(long already) {
 
@@ -190,7 +215,7 @@ class WarehouseKittingNameQuantityTest {
     }
 
     @Test
-    @DisplayName("шестнадцатая ячейка по наименованию привязывается")
+    @DisplayName("шестнадцать ячеек по наименованию привязываются")
     void attachesCellWhenNameQuantityNotReached() {
 
         stubAttach(15L);
@@ -198,11 +223,21 @@ class WarehouseKittingNameQuantityTest {
         when(scheduleRowRepository.countRowsOfProductionOrderAndOperation(
                 any(), any())).thenReturn(0L);
 
+        /*
+         * Успешный ответ несёт состав заказа: раздел вносит номер
+         * без перезагрузки страницы и обновляет список ячеек и
+         * подсказку «внесено/осталось» прямо по ответу сервиса.
+         */
+        when(serialProductionOrderRepository.findCellsByZnpNumbers(
+                List.of("ЗНП-16")))
+                .thenReturn(List.of(cellLink("ЗНП-16", CELL_NUMBER)));
+
         WarehouseKittingService.KittingResult result =
                 service.attachCellToZnp(ROW_ID, CELL_NUMBER, executor());
 
         assertTrue(result.completed(), result.message());
         verify(serialProductionOrderRepository).save(any());
+        assertEquals(List.of(CELL_NUMBER), result.attachedNumbers());
     }
 
     @Test
@@ -212,18 +247,26 @@ class WarehouseKittingNameQuantityTest {
         stubAttach(1L);
 
         /*
-         * План серийного ЗНП считает экземпляры изделия: один датчик —
-         * одна строка графика. Но в датчике шестнадцать ячеек, и вторая
-         * ячейка обязана пройти — иначе склад останавливается на первой.
+         * План серийного ЗНП считает экземпляры изделия: один
+         * датчик — одна строка графика. Шестнадцать ячеек, и вторая
+         * ячейка обязана пройти — иначе склад останавливался на
+         * первой.
          */
         when(scheduleRowRepository.countRowsOfProductionOrderAndOperation(
                 any(), any())).thenReturn(1L);
+
+        when(serialProductionOrderRepository.findCellsByZnpNumbers(
+                List.of("ЗНП-16")))
+                .thenReturn(List.of(
+                        cellLink("ЗНП-16", "510200052"),
+                        cellLink("ЗНП-16", CELL_NUMBER)));
 
         WarehouseKittingService.KittingResult result =
                 service.attachCellToZnp(ROW_ID, CELL_NUMBER, executor());
 
         assertTrue(result.completed(), result.message());
         verify(serialProductionOrderRepository).save(any());
+        assertEquals(2, result.attachedCount());
     }
 
     @Test

@@ -39,6 +39,9 @@ import java.util.List;
  * @param rowId          строка графика — ключ проведения
  * @param operationName  наименование операции («Комплектование»)
  * @param znpNumber      номер привязанного ЗНП (заказ в работе)
+ * @param orderNumber    номер заказа покупателя, ради которого ведётся
+ *                       работа — колонка «Заказ покупателя» плоского
+ *                       списка; пустое значение — прочерк
  * @param plannedDate    дата плана этой операции
  * @param completed      операция уже проведена
  * @param completedLabel дата проведения для подписи
@@ -57,6 +60,7 @@ public record KittingZnpOperationRow(
         Long rowId,
         String operationName,
         String znpNumber,
+        String orderNumber,
         LocalDate plannedDate,
         boolean completed,
         String completedLabel,
@@ -106,6 +110,17 @@ public record KittingZnpOperationRow(
         return znpNumber == null || znpNumber.isBlank()
                 ? "—"
                 : znpNumber.trim();
+    }
+
+    /**
+     * Номер заказа покупателя отдельной подписью; пустое значение —
+     * прочерк. Работа склада ведётся по строке плана заказа
+     * покупателя, и кладовщик видит, ради какого заказа она поднята.
+     */
+    public String orderLabel() {
+        return orderNumber == null || orderNumber.isBlank()
+                ? "—"
+                : orderNumber.trim();
     }
 
     /** Дата плана в привычном формате — диалект java8time не подключён. */
@@ -198,6 +213,52 @@ public record KittingZnpOperationRow(
         return requiresFromName()
                 ? "Нужно по наименованию: " + required() + " яч."
                 : "";
+    }
+
+    /** Сколько ячеек осталось до требования наименования. */
+    public long remaining() {
+        return Math.max(0L, required() - attachedCount());
+    }
+
+    /**
+     * Подсказка в пустом поле ввода: сколько ячеек уже внесено и
+     * сколько осталось.
+     *
+     * Кладовщик вносит состав по номерам подряд, и счётчик в поле
+     * показывает прогресс без ручного подсчёта: «Внесено 3 из 16,
+     * осталось 13». Когда требование наименования не задано, поле
+     * предлагает «Ещё ячейка: 9 цифр», а до первого внесения —
+     * «Ячейка: 9 цифр».
+     */
+    public String attachPlaceholder() {
+        long count = attachedCount();
+
+        if (count <= 0) {
+            return "Ячейка: 9 цифр";
+        }
+
+        if (requiresFromName()) {
+            return "Внесено " + count + " из " + required()
+                    + ", осталось " + remaining();
+        }
+
+        return "Ещё ячейка: 9 цифр";
+    }
+
+    /**
+     * Подпись прогресса под полем ввода: «Внесено: 3 из 16 ·
+     * осталось: 13». Пустая — если требование наименования не
+     * задано и ячеек ещё нет: тогда подписывать нечего.
+     */
+    public String attachProgressLabel() {
+        long count = attachedCount();
+
+        if (requiresFromName()) {
+            return "Внесено: " + count + " из " + required()
+                    + " · осталось: " + remaining();
+        }
+
+        return count > 0 ? "Внесено: " + count : "";
     }
 
     /**

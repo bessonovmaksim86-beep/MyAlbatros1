@@ -1825,6 +1825,40 @@ body {
 .kitting-plain-table col.col-date   { width: 10%; }
 .kitting-plain-table col.col-toggle { width: 20%; }
 
+/* =============================================================
+   Комплектование ячеек по ЗНП: плоский список операций
+
+   Столбцы: ЗНП, Операция, Заказ покупателя, Состав ЗНП, План,
+   Статус, Действие. Строка таблицы — одно проведение, раскрытия
+   нет: кнопка проведения и поле внесения ячейки стоят прямо в
+   строке. Колонка состава шире остальных — в ней живут номера
+   ячеек и поле ввода.
+   ============================================================= */
+.kitting-znp-flat-table {
+    table-layout: fixed;
+}
+
+.kitting-znp-flat-table col.col-znp         { width: 13%; }
+.kitting-znp-flat-table col.col-op          { width: 16%; }
+.kitting-znp-flat-table col.col-orders      { width: 11%; }
+.kitting-znp-flat-table col.col-composition { width: 28%; }
+.kitting-znp-flat-table col.col-date        { width: 9%; }
+.kitting-znp-flat-table col.col-status      { width: 12%; }
+.kitting-znp-flat-table col.col-action      { width: 11%; }
+
+.kitting-znp-flat-table .znp-composition-cell {
+    vertical-align: top;
+}
+
+.kitting-znp-flat-table .kitting-znp-status {
+    white-space: normal;
+}
+
+.kitting-znp-flat-table .kitting-znp-action {
+    text-align: right;
+    white-space: nowrap;
+}
+
 /* Строка чуть выше обычной: в ней стоит кнопка проведения. */
 .kitting-plain-row > td {
     padding-top: 14px;

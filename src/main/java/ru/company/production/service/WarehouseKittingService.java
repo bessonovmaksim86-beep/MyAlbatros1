@@ -8,7 +8,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.company.production.dto.AssignedOperationView;
 import ru.company.production.dto.KittingZnpOperationRow;
-import ru.company.production.dto.KittingZnpSerialRow;
 import ru.company.production.entity.AppUser;
 import ru.company.production.entity.ClassifierInclusion;
 import ru.company.production.entity.Operation;
@@ -469,11 +468,11 @@ public class WarehouseKittingService {
     /**
      * Комплектование ячеек по ЗНП разрезом «изделие → его операции».
      *
-     * Плоский список операций заставлял кладовщика собирать картину
-     * изделия из строк разных групп: серийный номер повторялся в
-     * каждой строке группы, а порядок сборки терялся. Здесь наоборот —
-     * одна строка это одно изделие, а внутри раскрытия лежат операции
-     * комплектования, под которые поднят заказ-комплектующий.
+     * Плоский список операций: первая колонка — номер ЗНП, под
+     * который диспетчер поднял заказ-комплектующий, затем операция,
+     * заказ покупателя, состав ЗНП с полем внесения ячейки, план и
+     * проведение. Тот же разрез, что у «Комплектования деталей и
+     * материалов»: строка таблицы — одно проведение, раскрытия нет.
      *
      * В список попадают только операции с активным ЗНП: строка без
      * такого заказа складу не видна, потому что проводить её не под
@@ -487,7 +486,7 @@ public class WarehouseKittingService {
      * показывать один и тот же объём работы.
      */
     @Transactional(readOnly = true)
-    public List<KittingZnpSerialRow> findZnpProducts(Section section) {
+    public List<KittingZnpOperationRow> findZnpOperations(Section section) {
         List<Long> unitIds = unitIds(section);
 
         if (unitIds.isEmpty()) {
@@ -613,11 +612,7 @@ public class WarehouseKittingService {
             }
         }
 
-        Map<Long, List<KittingZnpOperationRow>> bySerial =
-                new LinkedHashMap<>();
-
-        Map<Long, String> numbers = new HashMap<>();
-        Map<Long, String> names = new HashMap<>();
+        List<KittingZnpOperationRow> result = new ArrayList<>();
 
         /*
          * Кэш поиска по обозначению: одна операция встречается в
@@ -696,49 +691,30 @@ public class WarehouseKittingService {
                     displayName
             );
 
-            bySerial
-                    .computeIfAbsent(
-                            serial.getSerialId(),
-                            key -> new ArrayList<>()
-                    )
-                    .add(new KittingZnpOperationRow(
-                            row.getId(),
-                            opName,
-                            znpNumber,
-                            row.getPlannedDate(),
-                            completed,
-                            completed
-                                    ? row.getCompletedAt().format(RU_DATE_TIME)
-                                    : null,
-                            blocker != null,
-                            blocker,
-                            !completed && blocker == null,
-                            cellsByZnp.getOrDefault(znpNumber, List.of()),
-                            cellKinds.stream()
-                                    .map(ProductClassifier::getDisplayName)
-                                    .toList(),
-                            designation,
-                            requiredCells,
-                            overdue
-                    ));
-
-            numbers.putIfAbsent(
-                    serial.getSerialId(), serial.getFullNumber()
-            );
-
-            names.putIfAbsent(serial.getSerialId(), displayName);
+            result.add(new KittingZnpOperationRow(
+                    row.getId(),
+                    opName,
+                    znpNumber,
+                    row.getCustomerOrder() == null
+                            ? null
+                            : row.getCustomerOrder().getNumber(),
+                    row.getPlannedDate(),
+                    completed,
+                    completed
+                            ? row.getCompletedAt().format(RU_DATE_TIME)
+                            : null,
+                    blocker != null,
+                    blocker,
+                    !completed && blocker == null,
+                    cellsByZnp.getOrDefault(znpNumber, List.of()),
+                    cellKinds.stream()
+                            .map(ProductClassifier::getDisplayName)
+                            .toList(),
+                    designation,
+                    requiredCells,
+                    overdue
+            ));
         }
-
-        List<KittingZnpSerialRow> result = new ArrayList<>();
-
-        bySerial.forEach((serialId, operations) -> result.add(
-                new KittingZnpSerialRow(
-                        serialId,
-                        numbers.get(serialId),
-                        names.get(serialId),
-                        operations
-                )
-        ));
 
         return result;
     }
@@ -1270,9 +1246,22 @@ public class WarehouseKittingService {
          */
         handoverService.openForOrder(List.of(cell), order, operation, executor);
 
+        /*
+         * Обновлённый состав заказа: раздел вносит ячейку без
+         * перезагрузки страницы и подставляет номера в строку прямо
+         * из ответа, поэтому сервис читает матрицу заново — уже с
+         * только что сохранённой связью.
+         */
+        List<String> attachedNumbers = serialProductionOrderRepository
+                .findCellsByZnpNumbers(List.of(order.getNumber()))
+                .stream()
+                .map(ZnpCellLinkView::getCellNumber)
+                .toList();
+
         return KittingResult.accepted(
                 "Ячейка " + number + " вошла в заказ «" + order.getNumber()
-                        + "»"
+                        + "»",
+                attachedNumbers
         );
     }
 
@@ -1703,15 +1692,38 @@ public class WarehouseKittingService {
      * переиспользуется намеренно: та несёт размер внесённого состава,
      * а разделу нужен только ответ кладовщику — одна ячейка за раз, и
      * число в сообщении ничего бы не добавило.
+     *
+     * {@code attachedNumbers} — состав заказа после успешного
+     * внесения: раздел вносит номер без перезагрузки страницы и
+     * обновляет список ячеек и подсказку «внесено/осталось» прямо по
+     * ответу сервиса. У отказа список пуст.
      */
-    public record KittingResult(boolean completed, String message) {
+    public record KittingResult(boolean completed,
+                                String message,
+                                List<String> attachedNumbers) {
 
         public static KittingResult accepted(String message) {
-            return new KittingResult(true, message);
+            return new KittingResult(true, message, List.of());
+        }
+
+        public static KittingResult accepted(String message,
+                                             List<String> attachedNumbers) {
+            return new KittingResult(
+                    true,
+                    message,
+                    attachedNumbers == null
+                            ? List.of()
+                            : attachedNumbers
+            );
         }
 
         public static KittingResult rejected(String message) {
-            return new KittingResult(false, message);
+            return new KittingResult(false, message, List.of());
+        }
+
+        /** Сколько ячеек вошло в заказ — для подсказки «внесено/осталось». */
+        public long attachedCount() {
+            return attachedNumbers == null ? 0L : attachedNumbers.size();
         }
     }
 }
