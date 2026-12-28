@@ -207,6 +207,30 @@ public interface ProductionOrderRepository
             Pageable pageable
     );
 
+    /**
+     * Поиск заказов на производство для раздела «Очистка данных» —
+     * включая снятые с работы.
+     *
+     * Диспетчерский {@link #search} отдаёт только действующие заказы
+     * ({@code active = true}): мягко снятый заказ в списках не
+     * показывается. Но именно такие записи администратор и обязан
+     * находить — диспетчерское удаление оставляет заказ в базе, и
+     * стереть его физически можно только отсюда. Фильтра «active»
+     * здесь нет намеренно.
+     */
+    @Query("""
+            select distinct ord
+            from ProductionOrder ord
+            left join fetch ord.parentProductionOrder
+            left join fetch ord.productClassifier
+            where lower(ord.number) like lower(:pattern)
+            order by ord.orderDate desc, ord.number desc
+            """)
+    List<ProductionOrder> searchForCleanup(
+            @Param("pattern") String pattern,
+            Pageable pageable
+    );
+
     boolean existsByNumberAndIdNot(String number, Long id);
 
     /**

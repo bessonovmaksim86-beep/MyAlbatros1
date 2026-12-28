@@ -66,6 +66,7 @@ public class AdminDataCleanupController {
         model.addAttribute("orders", cleanupService.findOrders(query));
         model.addAttribute("customerOrders", cleanupService.findCustomerOrders(query));
         model.addAttribute("batches", cleanupService.findBatches(query));
+        model.addAttribute("importRows", cleanupService.findZnpImportRows(query));
 
         model.addAttribute("deletions", cleanupService.history());
         model.addAttribute("deletionCount", cleanupService.historyCount());
@@ -93,6 +94,17 @@ public class AdminDataCleanupController {
                 case PRODUCTION_ORDER -> cleanupService.previewOrder(id);
                 case RECEIVING_BATCH -> cleanupService.previewBatch(id);
                 case CUSTOMER_ORDER -> cleanupService.previewCustomerOrder(id);
+
+                /*
+                 * Строка выгрузки не проходит предпросмотр: она ничего
+                 * не тянет за собой (единственная связь — потомки в том
+                 * же буфере, их ссылки сервис разрывает сам), и
+                 * удаление подтверждается прямо на странице поиска.
+                 */
+                case ZNP_IMPORT_ROW -> throw new IllegalArgumentException(
+                        "Строка выгрузки ЗНП удаляется с поиска страницы, "
+                                + "предпросмотр не нужен"
+                );
             };
         } catch (
                 IllegalArgumentException
@@ -274,6 +286,50 @@ public class AdminDataCleanupController {
             );
 
             return "redirect:/admin/cleanup/preview/batch/" + id;
+        }
+
+        return "redirect:/admin/cleanup";
+    }
+
+    /**
+     * Жёсткое удаление строки выгрузки ЗНП.
+     *
+     * Нужна, когда заказ по строке уже удалён: строка осталась в
+     * буфере со статусом DONE и блокирует повторный импорт этого
+     * номера. Строка с привязанным заказом не удаляется — сначала
+     * удаляют заказ.
+     */
+    @PostMapping("/import-row/{id}/delete")
+    public String deleteImportRow(
+            @PathVariable("id") Long id,
+            @RequestParam(value = "note", required = false) String note,
+            Authentication authentication,
+            HttpSession session,
+            RedirectAttributes redirectAttributes
+    ) {
+        try {
+            String number = cleanupService.deleteZnpImportRow(
+                    id,
+                    note,
+                    actor(authentication),
+                    impersonatedBy(session)
+            );
+
+            redirectAttributes.addFlashAttribute(
+                    "successMessage",
+                    "Строка выгрузки «" + number + "» удалена из буфера"
+            );
+        } catch (
+                IllegalArgumentException
+                | IllegalStateException
+                | EntityNotFoundException exception
+        ) {
+            redirectAttributes.addFlashAttribute(
+                    "errorMessage",
+                    exception.getMessage()
+            );
+
+            return "redirect:/admin/cleanup";
         }
 
         return "redirect:/admin/cleanup";

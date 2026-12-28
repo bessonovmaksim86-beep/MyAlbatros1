@@ -1,5 +1,6 @@
 package ru.company.production.repository;
 
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -158,5 +159,31 @@ public interface ZnpImportRowRepository extends JpaRepository<ZnpImportRow, Long
             """)
     int returnToPending(
             @Param("orderIds") Collection<Long> orderIds
+    );
+
+    /**
+     * Поиск строк выгрузки для раздела «Очистка данных» — все статусы.
+     *
+     * Нужен администратору, чтобы найти строку, чей заказ уже удалён:
+     * такая строка остаётся в буфере со статусом DONE и пустой
+     * ссылкой на заказ, в списках её не видно, и повторный импорт
+     * того же номера она блокирует. Поэтому выборка идёт без фильтра
+     * статуса и без фильтра «привязана к заказу».
+     *
+     * Fetch join по созданному заказу обязателен: по нему проверяют,
+     * можно ли удалять строку, а при open-in-view: false ленивая
+     * связь вне сессии дала бы LazyInitializationException.
+     */
+    @Query("""
+            select row
+            from ZnpImportRow row
+            left join fetch row.productionOrder created
+            where lower(row.orderNumber) like lower(:pattern)
+               or lower(row.parentNumber) like lower(:pattern)
+            order by row.orderNumber desc, row.id desc
+            """)
+    List<ZnpImportRow> searchForCleanup(
+            @Param("pattern") String pattern,
+            Pageable pageable
     );
 }

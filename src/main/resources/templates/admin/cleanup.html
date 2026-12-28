@@ -86,7 +86,10 @@
                         <p>
                             Заказ — по номеру (ЗП-2026-014, ЗНП-2026-007),
                             партия прихода — по приходному ордеру или
-                            поставщику. Пустая строка даёт последние записи.
+                            поставщику. Снятые с работы заказы тоже
+                            находятся: их и стирают, когда запись
+                            заведена ошибочно. Пустая строка даёт
+                            последние записи.
                         </p>
                     </div>
                 </div>
@@ -200,6 +203,11 @@
                                           th:text="${order.statusDisplayName}">
                                         В работе
                                     </span>
+
+                                    <small class="field-hint"
+                                           th:if="${!order.active}">
+                                        снят с работы
+                                    </small>
                                 </td>
 
                                 <td th:text="${order.productTypeName}">
@@ -422,6 +430,123 @@
 
                                         Откатить
                                     </a>
+                                </td>
+                            </tr>
+                            </tbody>
+                        </table>
+                    </div>
+
+                </div>
+
+            </section>
+
+            <!-- ============ СТРОКИ ВЫГРУЗКИ ЗНП ============ -->
+            <section class="card gap">
+
+                <div class="card-head">
+
+                    <div>
+
+                        <h2>Строки выгрузки ЗНП</h2>
+
+                        <p>
+                            Заказ по строке мог быть удалён — строка
+                            выгрузки остаётся в буфере со статусом
+                            «Обработана» и блокирует повторный импорт
+                            этого номера. Здесь такие строки видны и
+                            удаляются, чтобы номер разнесли заново.
+                            Строку с привязанным заказом стереть
+                            нельзя: сначала удаляют заказ.
+                        </p>
+                    </div>
+
+                    <span class="badge"
+                          th:text="${#lists.size(importRows) + ' найд.'}">
+                        3 найд.
+                    </span>
+                </div>
+
+                <div class="card-body">
+
+                    <p class="empty-inline"
+                       th:if="${#lists.isEmpty(importRows)}">
+                        Строк выгрузки по этому запросу нет.
+                    </p>
+
+                    <div class="table-wrap"
+                         th:unless="${#lists.isEmpty(importRows)}">
+
+                        <table>
+                            <thead>
+                            <tr>
+                                <th>Номер 1С</th>
+                                <th>Изделие</th>
+                                <th>Статус</th>
+                                <th>Заказ</th>
+                                <th>Загружено</th>
+                                <th></th>
+                            </tr>
+                            </thead>
+
+                            <tbody>
+                            <tr th:each="row : ${importRows}">
+
+                                <td>
+                                    <strong th:text="${row.orderNumber}">
+                                        00000009113
+                                    </strong>
+
+                                    <small class="field-hint"
+                                           th:if="${row.parentNumber != null}"
+                                           th:text="'родитель ' + ${row.parentNumber}">
+                                        родитель 00000009112
+                                    </small>
+                                </td>
+
+                                <td th:text="${row.productLabel}">
+                                    Измеритель температуры ДТМ3
+                                </td>
+
+                                <td>
+                                    <span class="badge"
+                                          th:text="${row.statusDisplayName}">
+                                        Обработана
+                                    </span>
+                                </td>
+
+                                <td>
+                                    <span th:if="${row.productionOrder != null}"
+                                          th:text="${row.productionOrder.number}">
+                                        ЗНП-2026-00000009113
+                                    </span>
+
+                                    <span th:unless="${row.productionOrder != null}"
+                                          class="empty-inline">
+                                        —
+                                    </span>
+                                </td>
+
+                                <td th:text="${#temporals.format(row.createdAt, 'dd.MM.yyyy HH:mm')}">
+                                    23.12.2026 09:41
+                                </td>
+
+                                <td>
+                                    <form th:if="${row.productionOrder == null}"
+                                          th:action="@{/admin/cleanup/import-row/{id}/delete(id=${row.id})}"
+                                          method="post"
+                                          th:attr="data-confirm=${'Удалить строку выгрузки «' + row.orderNumber + '» из буфера?'}"
+                                          onsubmit="return confirm(this.getAttribute('data-confirm'));">
+
+                                        <button type="submit"
+                                                class="btn danger compact">
+                                            Удалить
+                                        </button>
+                                    </form>
+
+                                    <small class="field-hint"
+                                           th:if="${row.productionOrder != null}">
+                                        привязана к заказу
+                                    </small>
                                 </td>
                             </tr>
                             </tbody>

@@ -18,6 +18,7 @@ import ru.company.production.entity.DeletionTargetKind;
 import ru.company.production.entity.ProductSerial;
 import ru.company.production.entity.ProductionOrder;
 import ru.company.production.entity.ProductionOrderStatus;
+import ru.company.production.entity.ZnpImportRow;
 import ru.company.production.repository.AdminDeletionRepository;
 import ru.company.production.repository.CellInstrumentBindingRepository;
 import ru.company.production.repository.CellReceivingBatchRepository;
@@ -1349,6 +1350,9 @@ public class AdminDataCleanupService {
                     DeletionGroupKind.QUARANTINE_TRANSFERS,
                     DeletionGroupKind.BATCH_HEADER
             );
+
+            /* Строка выгрузки групп состава не имеет — удаляется целиком. */
+            case ZNP_IMPORT_ROW -> EnumSet.noneOf(DeletionGroupKind.class);
         };
     }
 
@@ -1356,13 +1360,21 @@ public class AdminDataCleanupService {
      * Поиск записей для удаления
      * ================================================================ */
 
-    /** Действующие заказы по номеру — список выбора. */
+    /**
+     * Заказы на производство по номеру — список выбора, включая
+     * снятые с работы.
+     *
+     * Диспетчерский поиск ({@code search}) фильтрует {@code active =
+     * true}, и мягко удалённый заказ в нём не находится — а именно
+     * такие записи чаще всего и стирают физически. Поэтому выборка
+     * идёт без фильтра «действующий».
+     */
     @Transactional(readOnly = true)
     public List<ProductionOrder> findOrders(String term) {
 
         String pattern = "%" + (term == null ? "" : term.trim()) + "%";
 
-        return productionOrderRepository.search(
+        return productionOrderRepository.searchForCleanup(
                 pattern,
                 org.springframework.data.domain.PageRequest.of(0, 30)
         );
@@ -1399,6 +1411,107 @@ public class AdminDataCleanupService {
                         || batch.getSupplierName().toLowerCase().contains(needle))
                 .limit(30)
                 .toList();
+    }
+
+    /**
+     * Строки выгрузки 1С по номеру заказа — все статусы.
+     *
+     * Нужны для строк, чей заказ уже удалён: они остаются в буфере со
+     * статусом DONE и пустой ссылкой на заказ, в списках их не видно,
+     * и повторный импорт того же номера они блокируют. Администратор
+     * должен найти и стереть такую строку, чтобы номер разнесли заново.
+     */
+    @Transactional(readOnly = true)
+    public List<ZnpImportRow> findZnpImportRows(String term) {
+
+        String pattern = "%" + (term == null ? "" : term.trim()) + "%";
+
+        return importRowRepository.searchForCleanup(
+                pattern,
+                org.springframework.data.domain.PageRequest.of(0, 30)
+        );
+    }
+
+    /**
+     * Удаляет строку выгрузки 1С.
+     *
+     * Строка уходит только если её заказ уже удалён: пока строка
+     * привязана к действующему заказу, она — свидетельство того, из
+     * какой выгрузки заказ появился, и удаляется вместе с ним
+     * (см. {@code deleteOrder}).
+     *
+     * Подчинённость хранится ссылкой на строку-родителя
+     * ({@code parent_row_id}), поэтому ссылки потомков разрываются
+     * до удаления — иначе внешний ключ не отдал бы строку (V100).
+     * Номер родителя ({@code parent_number}) в самой строке
+     * сохраняется, и иерархию разрыв не теряет.
+     */
+    @Transactional
+    public String deleteZnpImportRow(Long rowId,
+                                     String note,
+                                     AppUser actor,
+                                     String impersonatedBy) {
+
+        ZnpImportRow row = importRowRepository.findById(rowId)
+                .orElseThrow(() -> new EntityNotFoundException(
+                        "Строка выгрузки ЗНП не найдена"
+                ));
+
+        if (row.getProductionOrder() != null) {
+            throw new IllegalStateException(
+                    "Строка привязана к заказу «"
+                            + row.getProductionOrder().getNumber()
+                            + "» — сначала удалите этот заказ"
+            );
+        }
+
+        List<ZnpImportRow> children =
+                importRowRepository.findByParentRowIdIn(List.of(rowId));
+
+        if (!children.isEmpty()) {
+            children.forEach(child -> child.setParentRow(null));
+            importRowRepository.saveAll(children);
+            importRowRepository.flush();
+        }
+
+        importRowRepository.delete(row);
+
+        recordImportRow(row, note, actor, impersonatedBy);
+
+        return row.getOrderNumber();
+    }
+
+    /**
+     * Запись удаления строки выгрузки в журнал.
+     *
+     * Отдельный метод, а не {@link #record}: строка не проходит
+     * предпросмотр и не имеет групп состава, а журнал обязан
+     * ответить, кто и когда стёр номер ЗНП из буфера.
+     */
+    private void recordImportRow(ZnpImportRow row,
+                                 String note,
+                                 AppUser actor,
+                                 String impersonatedBy) {
+
+        AdminDeletion deletion = new AdminDeletion();
+
+        deletion.setTargetKind(DeletionTargetKind.ZNP_IMPORT_ROW);
+        deletion.setTargetId(row.getId());
+        deletion.setTargetLabel(shorten(row.getOrderNumber(), 200));
+        deletion.setAction(DeletionAction.HARD_DELETE);
+        deletion.setAffectedCounts("Статус: "
+                + row.getStatus().getDisplayName());
+        deletion.setNote(shorten(trimToNull(note), 2000));
+        deletion.setImpersonatedBy(shorten(impersonatedBy, 255));
+        deletion.setActorId(actor == null ? null : actor.getId());
+        deletion.setActorName(actor == null
+                ? "Система"
+                : shorten(actor.getFullName() == null
+                        ? actor.getUsername()
+                        : actor.getFullName(), 255));
+        deletion.setPerformedAt(LocalDateTime.now());
+
+        deletionRepository.save(deletion);
     }
 
     /* ================================================================
@@ -1645,6 +1758,10 @@ public class AdminDataCleanupService {
     }
 
     private static String orderSubtitle(ProductionOrder order) {        StringBuilder subtitle = new StringBuilder(order.getLevelDisplayName());
+
+        if (!order.isActive()) {
+            subtitle.append(" · снят с работы");
+        }
 
         subtitle.append(" · ").append(order.getStatusDisplayName());
 
